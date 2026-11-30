@@ -59,9 +59,15 @@ let globalCachedRemindersSummary = {
 };
 
 export default function InsuranceView() {
-  const { data: session } = useSession() || {};
+  const { data: session, status: sessionStatus } = useSession() || {};
   const userRole = session?.user?.role || "";
-  const isExternalInsurance = userRole === "ASSURANCE";
+  const userEmail = (session?.user?.email || "").toLowerCase();
+  const isExternalInsurance =
+    sessionStatus !== "authenticated" ||
+    !userRole ||
+    userRole === "ASSURANCE" ||
+    userEmail === "assurance@gocab.io" ||
+    userEmail.includes("fidelisassurances");
 
   const [claims, setClaims] = useState<AccidentClaim[]>(() => {
     if (globalCachedClaims && globalCachedClaims.length > 0) return globalCachedClaims;
@@ -94,6 +100,14 @@ export default function InsuranceView() {
 
   // Tabs: "master-detail" (main insurance & claims view) vs "reminders" (repair reminders list)
   const [viewMode, setViewMode] = useState<"master-detail" | "reminders">("master-detail");
+
+  useEffect(() => {
+    if (isExternalInsurance) {
+      if (viewMode === "reminders") setViewMode("master-detail");
+      if (isReminderModalOpen) setIsReminderModalOpen(false);
+      setReminders([]);
+    }
+  }, [isExternalInsurance, viewMode, isReminderModalOpen]);
 
   // Left List Filter: "open" (in progress) vs "restored" (completed) vs "all"
   const [leftTabFilter, setLeftTabFilter] = useState<"open" | "restored" | "all">("open");

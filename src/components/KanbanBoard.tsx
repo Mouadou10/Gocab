@@ -1994,24 +1994,28 @@ export default function KanbanBoard() {
                 </div>
               )}
 
-              {/* Agent Activity Log Button */}
-              <button
-                type="button"
-                onClick={() => setIsAgentLogOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 shadow-2xs transition-all cursor-pointer"
-                title={language === "fr" ? "Consulter mon journal d'activité" : language === "ar" ? "سجل نشاطي" : language === "ru" ? "Мой журнал активности" : "My Activity Log"}
-              >
-                <span>📋</span>
-                <span className="hidden sm:inline">
-                  {language === "fr" ? "Mon Journal" : language === "ar" ? "سجلي" : language === "ru" ? "Мой Журнал" : "My Log"}
-                </span>
-              </button>
+              {/* Agent Activity Log Button & Recall Bell (Hidden for external ASSURANCE role) */}
+              {userRole !== "ASSURANCE" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsAgentLogOpen(true)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 shadow-2xs transition-all cursor-pointer"
+                    title={language === "fr" ? "Consulter mon journal d'activité" : language === "ar" ? "سجل نشاطي" : language === "ru" ? "Мой журнал активности" : "My Activity Log"}
+                  >
+                    <span>📋</span>
+                    <span className="hidden sm:inline">
+                      {language === "fr" ? "Mon Journal" : language === "ar" ? "سجلي" : language === "ru" ? "Мой Журнал" : "My Log"}
+                    </span>
+                  </button>
 
-              {/* Notification Icon for Due Reminders */}
-              <ReminderAlert
-                leads={leads}
-                onSelectLead={(lead) => setSelectedLead(lead as any)}
-              />
+                  {/* Notification Icon for Due Reminders */}
+                  <ReminderAlert
+                    leads={leads}
+                    onSelectLead={(lead) => setSelectedLead(lead as any)}
+                  />
+                </>
+              )}
             </div>
           </div>
         </header>

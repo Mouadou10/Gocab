@@ -14,10 +14,27 @@ import { touchSyncState } from "@/lib/sync";
 
 export const dynamic = "force-dynamic";
 
+function isBlockedExternalInsurer(session: any): boolean {
+  if (!session?.user) return true;
+  const role = session.user.role || "";
+  const email = (session.user.email || "").toLowerCase();
+  return (
+    role === "ASSURANCE" ||
+    email === "assurance@gocab.io" ||
+    email.includes("fidelisassurances")
+  );
+}
+
 export async function GET(request: NextRequest) {
   try {
     const session = await auth().catch(() => null);
-    if (session?.user?.role === "ASSURANCE") {
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: "Authentification requise." },
+        { status: 401 }
+      );
+    }
+    if (isBlockedExternalInsurer(session)) {
       return NextResponse.json(
         { success: false, error: "Accès refusé: Les agents assurance externes n'ont pas accès aux rappels réparations.", reminders: [], summary: { total: 0, pending: 0, due_today: 0, overdue: 0, due_or_overdue: 0, in_repair: 0, completed: 0 } },
         { status: 403 }
@@ -206,8 +223,14 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await auth();
-    if (session?.user?.role === "ASSURANCE") {
+    const session = await auth().catch(() => null);
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: "Authentification requise." },
+        { status: 401 }
+      );
+    }
+    if (isBlockedExternalInsurer(session)) {
       return NextResponse.json(
         { success: false, error: "Accès refusé: Les agents assurance externes n'ont pas accès aux rappels réparations." },
         { status: 403 }

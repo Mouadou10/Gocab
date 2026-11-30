@@ -13,12 +13,35 @@ import { touchSyncState } from "@/lib/sync";
 
 export const dynamic = "force-dynamic";
 
+function isBlockedExternalInsurer(session: any): boolean {
+  if (!session?.user) return true;
+  const role = session.user.role || "";
+  const email = (session.user.email || "").toLowerCase();
+  return (
+    role === "ASSURANCE" ||
+    email === "assurance@gocab.io" ||
+    email.includes("fidelisassurances")
+  );
+}
+
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await auth();
+    const session = await auth().catch(() => null);
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: "Authentification requise." },
+        { status: 401 }
+      );
+    }
+    if (isBlockedExternalInsurer(session)) {
+      return NextResponse.json(
+        { success: false, error: "Accès refusé: Les agents assurance externes n'ont pas accès aux rappels réparations." },
+        { status: 403 }
+      );
+    }
     const { id } = await context.params;
     const body = await request.json();
 
@@ -107,6 +130,19 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const session = await auth().catch(() => null);
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: "Authentification requise." },
+        { status: 401 }
+      );
+    }
+    if (isBlockedExternalInsurer(session)) {
+      return NextResponse.json(
+        { success: false, error: "Accès refusé: Les agents assurance externes n'ont pas accès aux rappels réparations." },
+        { status: 403 }
+      );
+    }
     const { id } = await context.params;
 
     const existing = await (prisma as any).repairReminder.findUnique({
