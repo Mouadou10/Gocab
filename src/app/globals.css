@@ -110,6 +110,25 @@ body {
                     radial-gradient(circle at bottom right, rgba(91,108,40,0.1) 0%, transparent 40%);
 }
 
+/* ─── Glassy Sidebar Subtle Scrollbar ─── */
+.glass-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+.glass-scrollbar::-webkit-scrollbar {
+  width: 4px;
+}
+.glass-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.glass-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 9999px;
+}
+.glass-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
+}
+
 /* ─── Custom Animations ─── */
 @keyframes fade-in {
   from { opacity: 0; }

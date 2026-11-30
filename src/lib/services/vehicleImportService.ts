@@ -190,8 +190,10 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       return undefined;
     };
 
-    // 1. Pre-fetch all existing vehicles in 1 query
-    const allExistingVehicles = await prisma.vehicle.findMany();
+    // 1. Pre-fetch all existing vehicles in 1 query (omit base64 documents blob to prevent multi-MB socket drops)
+    const allExistingVehicles = await prisma.vehicle.findMany({
+      omit: { documents: true },
+    });
     const vehicleByPlate = new Map<string, typeof allExistingVehicles[0]>();
     const vehicleByNorm = new Map<string, typeof allExistingVehicles[0]>();
     const vehicleByVin = new Map<string, typeof allExistingVehicles[0]>();

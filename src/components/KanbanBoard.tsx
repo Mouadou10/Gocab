@@ -55,6 +55,8 @@ import WhatsAppCrmView from "./WhatsAppCrmView";
 import AgentActivityModal from "./AgentActivityModal";
 import ZakariaOnboardingView from "./ZakariaOnboardingView";
 import GoCabLogo from "./GoCabLogo";
+import GlassySidebar from "./GlassySidebar";
+import { Menu } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 import { generateThankYouURL } from "@/lib/whatsapp";
 import { parseTargetHistory, getTargetForDate } from "@/lib/target-history";
@@ -294,6 +296,7 @@ export default function KanbanBoard() {
   }
 
   const [isAgentLogOpen, setIsAgentLogOpen] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [customAvatar, setCustomAvatar] = useState<string | null>(null);
   const [customName, setCustomName] = useState<string | null>(null);
@@ -1882,6 +1885,36 @@ export default function KanbanBoard() {
     ).length;
   }, [leads]);
 
+  const zakariaCount = useMemo(() => {
+    return leads.filter(
+      (l) =>
+        (l.campaign_source && l.campaign_source.toLowerCase().includes("zakaria")) ||
+        ((l as any).referrer_name && (l as any).referrer_name.toLowerCase().includes("zakaria"))
+    ).length;
+  }, [leads]);
+
+  const activeTabTitle = useMemo(() => {
+    const labels: Record<TabType, string> = {
+      dashboard: (t as any).dashboard || t.executiveDashboard || "Tableau de Bord Exécutif",
+      "kpi-dashboard": "KPI Analytics",
+      leads: t.leads || "Prospects",
+      training: t.training || "Formation",
+      "zakaria-onboarding": t.zakariaOnboarding || "Candidats Zakaria",
+      drivers: t.drivers || "Chauffeurs",
+      "flagged-drivers": t.flaggedDrivers || "Chauffeurs Signalés",
+      fleet: t.fleet || "Flotte",
+      "vehicle-ops": t.vehicleOps || "Journal Flotte",
+      tickets: t.support || "Support",
+      performance: t.perf || "Encaissements & Perf",
+      field: t.field || "Terrain",
+      "field-missions": t.fieldMissions || "Missions Telegram",
+      insurance: t.insurance || "Assurance",
+      whatsapp: "WhatsApp CRM",
+      settings: t.settings || "Paramètres",
+    };
+    return labels[activeTab] || "GoCab CRM";
+  }, [activeTab, t]);
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-screen bg-gray-50">
@@ -1894,400 +1927,94 @@ export default function KanbanBoard() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 flex flex-col">
-      {/* Top Header & Navigation Bar (Minimalist) */}
-      <header className="bg-white/80 backdrop-blur-lg border-b border-gray-200/50 sticky top-0 z-30 shadow-sm">
-        <div className="max-w-[1600px] mx-auto px-6 py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-6">
-          
-          {/* Logo + Title */}
-          <div className="flex items-center gap-4">
-            <GoCabLogo className="w-10 h-10" />
-            <div>
-              <h1 className="text-gray-900 text-lg font-extrabold tracking-tight">{t.appName}</h1>
-              <p className="text-gray-500 text-[10px] font-semibold tracking-widest uppercase">
-                {t.appSubtitle}
-              </p>
+    <div className="min-h-screen bg-gradient-to-br from-[#EEF2F8] via-[#F4F6FB] to-[#EAEEF5] flex">
+      {/* Floating Glassy Left Sidebar (Glassy SideBar V5 with GoCab Navy & Olive chart) */}
+      <GlassySidebar
+        activeTab={activeTab}
+        allowedTabs={allowedTabs}
+        onSelectTab={handleSelectTab}
+        leadsCount={leadsCount}
+        trainingCount={trainingCount}
+        zakariaCount={zakariaCount}
+        unreadWhatsAppCount={unreadWhatsAppCount}
+        language={language as "fr" | "ar" | "en" | "ru"}
+        onChangeLanguage={(lang) => setLanguage(lang)}
+        dir={dir as "ltr" | "rtl"}
+        t={t as Record<string, any>}
+        userName={effectiveUserName}
+        userEmail={session?.user?.email || undefined}
+        userRoleLabel={roleLabels[userRole] || DEFAULT_ROLE_LABELS[userRole] || userRole}
+        userInitials={userInitials}
+        effectiveAvatar={effectiveAvatar}
+        isCustomAvatar={isCustomAvatar}
+        isPresetAvatar={isPresetAvatar}
+        onOpenProfile={() => setIsProfileModalOpen(true)}
+        onSignOut={() => signOut({ callbackUrl: "/login" })}
+        mobileOpen={isMobileSidebarOpen}
+        onCloseMobile={() => setIsMobileSidebarOpen(false)}
+      />
+
+      {/* Right Content Workspace */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+        {/* Slim Contextual Top Bar */}
+        <header className="bg-white/75 backdrop-blur-xl border-b border-slate-200/60 sticky top-0 z-30">
+          <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setIsMobileSidebarOpen(true)}
+                className="lg:hidden p-2 rounded-xl bg-navy/10 text-navy hover:bg-navy/15 transition-colors cursor-pointer"
+                aria-label="Ouvrir le menu"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <div className="lg:hidden shrink-0">
+                <GoCabLogo className="w-7 h-7" />
+              </div>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight truncate">
+                {activeTabTitle}
+              </h2>
             </div>
-          </div>
 
-          {/* Navigation Tabs - Pill Shaped with Role Gating */}
-          <div className="flex flex-wrap items-center bg-gray-100/80 p-1.5 rounded-2xl border border-gray-200/50">
-            {allowedTabs.includes("dashboard") && (
-              <button
-                onClick={() => handleSelectTab("dashboard")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "dashboard"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                🏠 {(t as any).dashboard || t.executiveDashboard || "Dashboard"}
-              </button>
-            )}
-
-            {allowedTabs.includes("kpi-dashboard") && (
-              <button
-                onClick={() => handleSelectTab("kpi-dashboard")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "kpi-dashboard"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                📊 KPI Analytics
-              </button>
-            )}
-
-            {allowedTabs.includes("leads") && (
-              <button
-                onClick={() => handleSelectTab("leads")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "leads"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                💼 {t.leads}
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-full ${
-                    activeTab === "leads" ? "bg-navy/10 text-navy" : "bg-gray-200 text-gray-500"
-                  }`}
-                >
-                  {leadsCount}
-                </span>
-              </button>
-            )}
-
-            {allowedTabs.includes("training") && (
-              <button
-                onClick={() => handleSelectTab("training")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "training"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                🎓 {t.training}
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-full ${
-                    activeTab === "training" ? "bg-navy/10 text-navy" : "bg-gray-200 text-gray-500"
-                  }`}
-                >
-                  {trainingCount}
-                </span>
-              </button>
-            )}
-
-            {allowedTabs.includes("zakaria-onboarding") && (
-              <button
-                onClick={() => handleSelectTab("zakaria-onboarding")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "zakaria-onboarding"
-                    ? "bg-white text-emerald-800 shadow-sm ring-1 ring-emerald-300 font-bold"
-                    : "text-gray-600 hover:text-emerald-800 hover:bg-emerald-50/60"
-                }`}
-                title="Candidats transmis par Zakaria (Validation Présence, Véhicule & Précommande)"
-              >
-                🤝 {t.zakariaOnboarding || "Candidats Zakaria"}
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                    activeTab === "zakaria-onboarding"
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-gray-200 text-gray-500"
-                  }`}
-                >
-                  {leads.filter(l => (l.campaign_source && l.campaign_source.toLowerCase().includes("zakaria")) || ((l as any).referrer_name && (l as any).referrer_name.toLowerCase().includes("zakaria"))).length}
-                </span>
-              </button>
-            )}
-
-            {allowedTabs.includes("drivers") && (
-              <button
-                onClick={() => handleSelectTab("drivers")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "drivers"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                🚖 {t.drivers || "Chauffeurs"}
-              </button>
-            )}
-
-            {allowedTabs.includes("flagged-drivers") && (
-              <button
-                onClick={() => handleSelectTab("flagged-drivers")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "flagged-drivers"
-                    ? "bg-rose-50 text-rose-700 shadow-sm ring-1 ring-rose-300 font-bold"
-                    : "text-gray-600 hover:text-rose-700 hover:bg-rose-50/50"
-                }`}
-              >
-                🚩 {t.flaggedDrivers || "Chauffeurs Signalés"}
-              </button>
-            )}
-
-            {allowedTabs.includes("fleet") && (
-              <button
-                onClick={() => handleSelectTab("fleet")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "fleet"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                🚗 {t.fleet}
-              </button>
-            )}
-
-            {allowedTabs.includes("vehicle-ops") && (
-              <button
-                onClick={() => handleSelectTab("vehicle-ops")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "vehicle-ops"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                🚘 {t.vehicleOps || "Journal Flotte"}
-              </button>
-            )}
-
-            {allowedTabs.includes("tickets") && (
-              <button
-                onClick={() => handleSelectTab("tickets")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "tickets"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                🔧 {t.support}
-              </button>
-            )}
-
-            {allowedTabs.includes("performance") && (
-              <button
-                onClick={() => handleSelectTab("performance")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "performance"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                📈 {t.perf}
-              </button>
-            )}
-
-            {allowedTabs.includes("field") && (
-              <button
-                onClick={() => handleSelectTab("field")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "field"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                🛡️ {t.field}
-              </button>
-            )}
-
-            {allowedTabs.includes("field-missions") && (
-              <button
-                onClick={() => handleSelectTab("field-missions")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "field-missions"
-                    ? "bg-sky-600 text-white shadow-sm font-bold ring-1 ring-sky-500"
-                    : "text-gray-600 hover:text-sky-700 hover:bg-sky-50"
-                }`}
-              >
-                📱 {t.fieldMissions || "Missions Telegram"}
-              </button>
-            )}
-
-            {allowedTabs.includes("insurance") && (
-              <button
-                onClick={() => handleSelectTab("insurance")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "insurance"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                📝 {t.insurance}
-              </button>
-            )}
-
-            {allowedTabs.includes("whatsapp") && (
-              <button
-                onClick={() => handleSelectTab("whatsapp")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "whatsapp"
-                    ? "bg-emerald-600 text-white shadow-sm font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                💬 WhatsApp CRM
-                {unreadWhatsAppCount > 0 && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-black ${
-                      activeTab === "whatsapp"
-                        ? "bg-white text-emerald-700"
-                        : "bg-emerald-600 text-white animate-pulse"
-                    }`}
+            <div className="flex items-center gap-2.5 shrink-0">
+              {(activeTab === "leads" || activeTab === "training") && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsAddLeadModalOpen(true)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#5D6B2D] hover:bg-[#4E5A25] text-white shadow-2xs transition-all cursor-pointer"
+                    title={language === "fr" ? "Ajouter un prospect manuellement" : language === "ar" ? "إضافة مرشح جديد يدوياً" : language === "ru" ? "Добавить лида вручную" : "Add lead manually"}
                   >
-                    {unreadWhatsAppCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {allowedTabs.includes("settings") && (
-              <button
-                onClick={() => handleSelectTab("settings")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeTab === "settings"
-                    ? "bg-white text-navy shadow-sm ring-1 ring-gray-200/50 font-bold"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
-                }`}
-              >
-                ⚙️ {t.settings}
-              </button>
-            )}
-          </div>
-
-          {/* Right side: Language Selector + CSV uploader + User badge + Sign out */}
-          <div className="flex items-center gap-3">
-            {/* Language Switcher Pill */}
-            <div className="flex items-center bg-gray-100/90 p-1 rounded-xl border border-gray-200/60 shadow-inner">
-              <button
-                type="button"
-                onClick={() => setLanguage("fr")}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                  language === "fr" ? "bg-white text-navy shadow-sm" : "text-gray-500 hover:text-gray-900"
-                }`}
-                title="Français"
-              >
-                🇫🇷 FR
-              </button>
-              <button
-                type="button"
-                onClick={() => setLanguage("ar")}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                  language === "ar" ? "bg-white text-navy shadow-sm font-semibold" : "text-gray-500 hover:text-gray-900"
-                }`}
-                title="العربية (Arabic)"
-              >
-                🇲🇦 عربي
-              </button>
-              <button
-                type="button"
-                onClick={() => setLanguage("en")}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                  language === "en" ? "bg-white text-navy shadow-sm" : "text-gray-500 hover:text-gray-900"
-                }`}
-                title="English"
-              >
-                🇬🇧 EN
-              </button>
-              <button
-                type="button"
-                onClick={() => setLanguage("ru")}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                  language === "ru" ? "bg-white text-navy shadow-sm" : "text-gray-500 hover:text-gray-900"
-                }`}
-                title="Русский (Russian)"
-              >
-                🇷🇺 RU
-              </button>
-            </div>
-
-            {(activeTab === "leads" || activeTab === "training") && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsAddLeadModalOpen(true)}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-all hover:shadow cursor-pointer"
-                  title={language === "fr" ? "Ajouter un prospect manuellement" : language === "ar" ? "إضافة مرشح جديد يدوياً" : language === "ru" ? "Добавить лида вручную" : "Add lead manually"}
-                >
-                  <span>👤➕</span>
-                  <span>{language === "fr" ? "Nouveau Prospect" : language === "ar" ? "إضافة مرشح" : language === "ru" ? "Новый Лид" : "Add Lead"}</span>
-                </button>
-                <CSVUploader onUploadComplete={fetchLeads} />
-              </div>
-            )}
-
-            {/* Agent Activity Log Button */}
-            <button
-              type="button"
-              onClick={() => setIsAgentLogOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 shadow-2xs hover:shadow-xs transition-all cursor-pointer"
-              title={language === "fr" ? "Consulter mon journal d'activité" : language === "ar" ? "سجل نشاطي" : language === "ru" ? "Мой журнал активности" : "My Activity Log"}
-            >
-              <span>📋</span>
-              <span className="hidden sm:inline">
-                {language === "fr" ? "Mon Journal" : language === "ar" ? "سجلي" : language === "ru" ? "Мой Журнал" : "My Log"}
-              </span>
-            </button>
-
-            {/* Notification Icon for Due Reminders */}
-            <ReminderAlert
-              leads={leads}
-              onSelectLead={(lead) => setSelectedLead(lead as any)}
-            />
-            
-            {/* User Profile Pill & Trigger */}
-            {effectiveUserName && (
-              <div className="flex items-center gap-1.5 pl-2 sm:pl-3 border-l border-gray-200">
-                <button
-                  type="button"
-                  onClick={() => setIsProfileModalOpen(true)}
-                  className="flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-2xl hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-all cursor-pointer group text-left shadow-2xs"
-                  title={language === "fr" ? "Mon Profil (Nom, Photo, Mot de passe)" : language === "ru" ? "Мой профиль (Имя, Фото, Пароль)" : "My Profile (Name, Photo, Password)"}
-                >
-                  <div className="relative shrink-0">
-                    <div className="w-8 h-8 rounded-2xl overflow-hidden bg-gradient-to-tr from-navy to-blue-600 text-white flex items-center justify-center font-bold text-xs ring-2 ring-navy/15 group-hover:ring-navy/30 transition-all shadow-xs">
-                      {isCustomAvatar ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={effectiveAvatar!}
-                          alt={effectiveUserName}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : isPresetAvatar ? (
-                        <span className="text-base select-none">{effectiveAvatar}</span>
-                      ) : (
-                        <span>{userInitials}</span>
-                      )}
-                    </div>
-                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white" />
-                  </div>
-
-                  <div className="hidden lg:block text-left leading-tight">
-                    <p className="text-xs font-bold text-gray-800 group-hover:text-navy transition-colors truncate max-w-[130px]">
-                      {effectiveUserName}
-                    </p>
-                    <span className={`inline-block text-[9px] font-semibold px-1.5 py-0.2 rounded-full ${ROLE_COLORS[userRole] || "bg-gray-100 text-gray-600"}`}>
-                      {roleLabels[userRole] || DEFAULT_ROLE_LABELS[userRole] || userRole}
+                    <span>👤➕</span>
+                    <span className="hidden sm:inline">
+                      {language === "fr" ? "Nouveau Prospect" : language === "ar" ? "إضافة مرشح" : language === "ru" ? "Новый Лид" : "Add Lead"}
                     </span>
-                  </div>
-                </button>
+                  </button>
+                  <CSVUploader onUploadComplete={fetchLeads} />
+                </div>
+              )}
 
-                <button
-                  onClick={() => signOut({ callbackUrl: "/login" })}
-                  title={t.signOut}
-                  className="text-gray-400 hover:text-red-500 transition-colors p-1.5 rounded-xl hover:bg-red-50 cursor-pointer shrink-0"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                  </svg>
-                </button>
-              </div>
-            )}
+              {/* Agent Activity Log Button */}
+              <button
+                type="button"
+                onClick={() => setIsAgentLogOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 shadow-2xs transition-all cursor-pointer"
+                title={language === "fr" ? "Consulter mon journal d'activité" : language === "ar" ? "سجل نشاطي" : language === "ru" ? "Мой журнал активности" : "My Activity Log"}
+              >
+                <span>📋</span>
+                <span className="hidden sm:inline">
+                  {language === "fr" ? "Mon Journal" : language === "ar" ? "سجلي" : language === "ru" ? "Мой Журнал" : "My Log"}
+                </span>
+              </button>
+
+              {/* Notification Icon for Due Reminders */}
+              <ReminderAlert
+                leads={leads}
+                onSelectLead={(lead) => setSelectedLead(lead as any)}
+              />
+            </div>
           </div>
-
-        </div>
-      </header>
+        </header>
 
       {/* Leads/Training Toolbar */}
       {(activeTab === "leads" || activeTab === "training") && (
@@ -2797,6 +2524,7 @@ export default function KanbanBoard() {
           </div>
         )}
       </main>
+      </div>
 
       {/* Sliding Sidebar Drawer Detail View */}
       {selectedLead && (
