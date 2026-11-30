@@ -260,7 +260,7 @@ export default function FleetPerformanceView() {
   const [soldeFilter, setSoldeFilter] = useState<"ALL" | "NEGATIVE" | "LE_NEG_500" | "LE_NEG_1000" | "LE_NEG_2000" | "POSITIVE_OR_ZERO" | "CUSTOM">("ALL");
   const [soldeMinInput, setSoldeMinInput] = useState("");
   const [soldeMaxInput, setSoldeMaxInput] = useState("");
-  const [sortField, setSortField] = useState<"name" | "solde" | "expected" | "cleared" | "unpaid">("name");
+  const [sortField, setSortField] = useState<"name" | "solde" | "expected" | "cleared" | "unpaid">("solde");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
 
   // Multi-select & Bulk WhatsApp states
