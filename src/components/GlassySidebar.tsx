@@ -153,6 +153,113 @@ export default function GlassySidebar({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isCollapsed]);
 
+  const activeModuleSubtitle = useMemo(() => {
+    const map: Record<
+      SidebarTabType,
+      { fr: string; ar: string; en: string; ru: string }
+    > = {
+      dashboard: {
+        fr: "Pilotage Exécutif",
+        ar: "القيادة التنفيذية",
+        en: "Executive Workspace",
+        ru: "Панель Управления",
+      },
+      "kpi-dashboard": {
+        fr: "Performance & Primes",
+        ar: "الأداء والمكافآت",
+        en: "KPIs & Bonuses",
+        ru: "KPI и Бонусы",
+      },
+      leads: {
+        fr: "Prospection & Acquisition",
+        ar: "استقطاب المرشحين",
+        en: "Lead Acquisition",
+        ru: "Привлечение Лидов",
+      },
+      training: {
+        fr: "Formation & KYC",
+        ar: "التكوين والتحقق",
+        en: "Training & KYC",
+        ru: "Обучение и KYC",
+      },
+      "zakaria-onboarding": {
+        fr: "Partenaires & Réseau",
+        ar: "الشركاء والإحالات",
+        en: "Partner Onboarding",
+        ru: "Партнёрская Сеть",
+      },
+      drivers: {
+        fr: "Répertoire Chauffeurs",
+        ar: "سجل السائقين",
+        en: "Drivers Directory",
+        ru: "Реестр Водителей",
+      },
+      "flagged-drivers": {
+        fr: "Conformité & Vigilance",
+        ar: "المراقبة والتنبيهات",
+        en: "Risk & Compliance",
+        ru: "Контроль Рисков",
+      },
+      fleet: {
+        fr: "Parc Automobile",
+        ar: "إدارة الأسطول",
+        en: "Fleet Management",
+        ru: "Управление Флотом",
+      },
+      "vehicle-ops": {
+        fr: "Exploitation Flotte",
+        ar: "عمليات المركبات",
+        en: "Vehicle Operations",
+        ru: "Журнал Автопарка",
+      },
+      tickets: {
+        fr: "Maintenance & Support",
+        ar: "الصيانة والدعم",
+        en: "Maintenance & Support",
+        ru: "ТО и Поддержка",
+      },
+      performance: {
+        fr: "Encaissements & Soldes",
+        ar: "التحصيل والأرصدة",
+        en: "Collections & Ledgers",
+        ru: "Сборы и Балансы",
+      },
+      field: {
+        fr: "Supervision Terrain",
+        ar: "الإشراف الميداني",
+        en: "Field Supervision",
+        ru: "Полевой Контроль",
+      },
+      "field-missions": {
+        fr: "Missions Terrain",
+        ar: "المهام الميدانية",
+        en: "Field Missions",
+        ru: "Полевые Миссии",
+      },
+      insurance: {
+        fr: "Assurance & Sinistres",
+        ar: "التأمين والحوادث",
+        en: "Insurance & Claims",
+        ru: "Страхование и ДТП",
+      },
+      whatsapp: {
+        fr: "Messagerie Client",
+        ar: "مراسلة واتساب",
+        en: "WhatsApp Workspace",
+        ru: "WhatsApp Центр",
+      },
+      settings: {
+        fr: "Administration & Accès",
+        ar: "الإعدادات والصلاحيات",
+        en: "System & Access",
+        ru: "Настройки и Доступ",
+      },
+    };
+    const entry = map[activeTab];
+    if (!entry) return t.appSubtitle || "Growth & Fleet Workspace";
+    return entry[language] || entry.fr;
+  }, [activeTab, language, t]);
+
   const mainItems = useMemo<NavItemDef[]>(() => {
     const raw: NavItemDef[] = [
       {
@@ -442,7 +549,10 @@ export default function GlassySidebar({
             type="button"
             onClick={toggleCollapsed}
             onMouseEnter={(e) =>
-              handleIconMouseEnter(e, `${t.appName || "GoCab CRM"}`)
+              handleIconMouseEnter(
+                e,
+                `${t.appName || "GoCab CRM"} — ${activeModuleSubtitle}`
+              )
             }
             className="w-11 h-11 rounded-full bg-white/95 flex items-center justify-center shadow-[0_6px_16px_rgba(15,23,42,0.28)] ring-2 ring-white/40 shrink-0 cursor-pointer hover:scale-105 transition-transform"
           >
@@ -457,8 +567,8 @@ export default function GlassySidebar({
               <h1 className="text-[15px] font-bold tracking-tight text-white truncate leading-tight">
                 {t.appName || "GoCab CRM"}
               </h1>
-              <p className="text-[11px] text-slate-300/80 truncate font-medium mt-0.5">
-                {t.appSubtitle || "Growth & Fleet Workspace"}
+              <p className="text-[11px] text-slate-300/85 truncate font-medium mt-0.5 transition-all">
+                {activeModuleSubtitle}
               </p>
             </div>
           </div>
