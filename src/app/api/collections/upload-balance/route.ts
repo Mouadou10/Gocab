@@ -985,19 +985,24 @@ export async function POST(request: NextRequest) {
         }
         const uniqueDriverUpdates = Array.from(uniqueDriverMap.values());
 
-        // 3. Update driver profiles atomically within the transaction
-        for (const d of uniqueDriverUpdates) {
-          await tx.driverProfile.update({
-            where: { id: d.id },
-            data: {
-              currentArrearsMAD: Number.isFinite(d.arrears) ? d.arrears : 0,
-              consecutiveUnpaidDays: Number.isFinite(d.unpaidDays) ? Math.round(d.unpaidDays) : 0,
-              ...(d.lastPaymentDate ? { lastPaymentDate: d.lastPaymentDate } : {}),
-            },
-          });
+        // 3. Update driver profiles in parallel chunks inside the transaction to prevent P2028 timeouts
+        for (let i = 0; i < uniqueDriverUpdates.length; i += 15) {
+          const chunk = uniqueDriverUpdates.slice(i, i + 15);
+          await Promise.all(
+            chunk.map((d) =>
+              tx.driverProfile.update({
+                where: { id: d.id },
+                data: {
+                  currentArrearsMAD: Number.isFinite(d.arrears) ? d.arrears : 0,
+                  consecutiveUnpaidDays: Number.isFinite(d.unpaidDays) ? Math.round(d.unpaidDays) : 0,
+                  ...(d.lastPaymentDate ? { lastPaymentDate: d.lastPaymentDate } : {}),
+                },
+              })
+            )
+          );
         }
       }
-    }, { timeout: 30000 });
+    }, { timeout: 60000, maxWait: 10000 });
 
     // Non-blocking cloud flush and sync touch so API response returns instantly
     void flushDatabaseSync().catch(() => {});
