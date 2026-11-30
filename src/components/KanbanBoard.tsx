@@ -1862,16 +1862,18 @@ export default function KanbanBoard() {
   // Active columns arrays based on current tab
   const activeColumns = activeTab === "leads" ? leadsColumns : trainingColumns;
 
-  // Tab count indicators
+  // Tab count indicators: Prospects shows only leads left to call (New Lead, No response 1, To Recall)
   const leadsCount = useMemo(() => {
-    return leads.filter(
-      (l) =>
-        l.board_column === "NEW_LEADS" ||
-        l.board_column === "BRAND_PRE_FILTER" ||
-        l.board_column === "TRAINING_PIPELINE" ||
-        l.board_column === "VEHICLE_ASSIGNMENT" ||
-        (l.brand_status || "").toLowerCase() === "training fixed"
-    ).length;
+    return leads.filter((l) => {
+      const status = (l.brand_status || "").toLowerCase();
+      if (l.board_column === "NEW_LEADS") {
+        return !status || status === "no response 1" || status === "to recall";
+      }
+      if (l.board_column === "BRAND_PRE_FILTER") {
+        return status === "no response 1" || status === "to recall";
+      }
+      return false;
+    }).length;
   }, [leads]);
 
   const trainingCount = useMemo(() => {
