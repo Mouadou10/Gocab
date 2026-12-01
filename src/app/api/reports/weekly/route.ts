@@ -16,10 +16,10 @@ export async function GET() {
     // 1. Fetch data in parallel
     const [leads, vehicles, tickets, inspections, accidents, churnEvents, tasks] = await Promise.all([
       prisma.lead.findMany(),
-      prisma.vehicle.findMany(),
+      prisma.vehicle.findMany({ omit: { documents: true } }),
       prisma.maintenanceTicket.findMany(),
       prisma.fieldInspectionNew.findMany(),
-      prisma.accidentClaim.findMany(),
+      prisma.accidentClaim.findMany({ omit: { documents: true } }),
       prisma.churnEvent.findMany(),
       prisma.fieldTask.findMany(),
     ]);

@@ -4,20 +4,24 @@
  */
 
 const gLeads = globalThis as unknown as {
-  __gocabLeadsCache?: { leads: any[]; timestamp: number } | null;
+  __gocabLeadsCache?: { leads: any[]; timestamp: number; syncTs?: number } | null;
   __gocabLastRecallCheckAt?: number;
 };
 
-export function getCachedLeads(): any[] | null {
+export function getCachedLeads(expectedSyncTs?: number): any[] | null {
   const cached = gLeads.__gocabLeadsCache;
-  if (cached && Date.now() - cached.timestamp < 15000) {
+  if (
+    cached &&
+    Date.now() - cached.timestamp < 45000 &&
+    (expectedSyncTs === undefined || cached.syncTs === undefined || cached.syncTs === expectedSyncTs)
+  ) {
     return cached.leads;
   }
   return null;
 }
 
-export function setCachedLeads(leads: any[]): void {
-  gLeads.__gocabLeadsCache = { leads, timestamp: Date.now() };
+export function setCachedLeads(leads: any[], syncTs?: number): void {
+  gLeads.__gocabLeadsCache = { leads, timestamp: Date.now(), syncTs };
 }
 
 export function invalidateLeadsCache(): void {

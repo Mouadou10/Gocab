@@ -10,9 +10,70 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
-import { touchSyncState } from "@/lib/sync";
+import { touchSyncState, getSyncState } from "@/lib/sync";
 
 export const dynamic = "force-dynamic";
+
+const gRepairPhotosMeta = globalThis as unknown as {
+  __repairPhotosMetaCache?: {
+    ticketsSyncTs: number;
+    fetchedAt: number;
+    byReminderId: Map<string, string>;
+  };
+};
+
+async function getRepairPhotosMetaMap(ticketsSyncTs: number): Promise<Map<string, string>> {
+  const cached = gRepairPhotosMeta.__repairPhotosMetaCache;
+  if (
+    cached &&
+    cached.ticketsSyncTs === ticketsSyncTs &&
+    Date.now() - cached.fetchedAt < 120_000
+  ) {
+    return cached.byReminderId;
+  }
+
+  const byReminderId = new Map<string, string>();
+  try {
+    const rows: any[] = await prisma.$queryRawUnsafe(`
+      SELECT r.id,
+        COALESCE((
+          SELECT json_group_array(
+            json_object(
+              'id', COALESCE(json_extract(j.value, '$.id'), CAST(j.key AS TEXT)),
+              'name', json_extract(j.value, '$.name'),
+              'fileType', json_extract(j.value, '$.fileType'),
+              'size', json_extract(j.value, '$.size'),
+              'uploaded_at', json_extract(j.value, '$.uploaded_at'),
+              'fileUrl', CASE
+                WHEN substr(COALESCE(json_extract(j.value, '$.fileUrl'), ''), 1, 5) = 'data:'
+                THEN '/api/insurance/repair-reminders/' || r.id || '/photos/' || COALESCE(json_extract(j.value, '$.id'), CAST(j.key AS TEXT))
+                ELSE json_extract(j.value, '$.fileUrl')
+              END
+            )
+          )
+          FROM json_each(CASE WHEN json_valid(r.photos) THEN r.photos ELSE '[]' END) AS j
+        ), '[]') AS photos_meta
+      FROM RepairReminder r
+      WHERE r.photos IS NOT NULL AND r.photos != '[]' AND r.photos != ''
+    `);
+
+    for (const row of rows) {
+      if (row?.id) {
+        byReminderId.set(String(row.id), String(row.photos_meta || "[]"));
+      }
+    }
+
+    gRepairPhotosMeta.__repairPhotosMetaCache = {
+      ticketsSyncTs,
+      fetchedAt: Date.now(),
+      byReminderId,
+    };
+  } catch (err) {
+    console.warn("RepairReminder photos_meta projection fallback:", err);
+  }
+
+  return byReminderId;
+}
 
 function isBlockedExternalInsurer(session: any): boolean {
   if (!session?.user) return true;
@@ -61,9 +122,14 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const [remindersRaw, allVehicles, redFlagsLookup] = await Promise.all([
+    const syncState = await getSyncState();
+
+    const [remindersRaw, allVehicles, redFlagsLookup, photosMetaById] = await Promise.all([
       (prisma as any).repairReminder.findMany({
         where,
+        omit: {
+          photos: true,
+        },
         orderBy: [
           { reminder_date: "asc" },
           { created_at: "desc" },
@@ -92,6 +158,7 @@ export async function GET(request: NextRequest) {
         },
       }),
       getActiveRedFlagsLookup(),
+      getRepairPhotosMetaMap(syncState.tickets),
     ]);
 
     // Map vehicles by ID and plate
@@ -141,11 +208,12 @@ export async function GET(request: NextRequest) {
         completedCount++;
       }
 
-      // Parse photos safely
+      // Parse lightweight photos metadata safely
       let parsedPhotos: any[] = [];
       try {
-        if (item.photos) {
-          parsedPhotos = typeof item.photos === "string" ? JSON.parse(item.photos) : item.photos;
+        const metaJson = photosMetaById.get(String(item.id));
+        if (metaJson) {
+          parsedPhotos = JSON.parse(metaJson);
           if (!Array.isArray(parsedPhotos)) parsedPhotos = [];
         }
       } catch {

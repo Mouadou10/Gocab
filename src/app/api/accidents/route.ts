@@ -1,17 +1,86 @@
 import { NextResponse } from "next/server";
 import { prisma, flushDatabaseSync, ensureDatabaseSynced } from "@/lib/prisma";
-import { touchSyncState } from "@/lib/sync";
+import { touchSyncState, getSyncState } from "@/lib/sync";
 import { requireAuth } from "@/lib/api-auth";
 import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
 import { notifyFleetManagerOfAccident } from "@/lib/services/fleetAccidentNotifyService";
 
 export const dynamic = "force-dynamic";
 
+const gAccidentsMeta = globalThis as unknown as {
+  __accidentDocsMetaCache?: {
+    ticketsSyncTs: number;
+    fetchedAt: number;
+    byClaimId: Map<string, string>;
+  };
+};
+
+async function getClaimDocumentsMetaMap(ticketsSyncTs: number): Promise<Map<string, string>> {
+  const cached = gAccidentsMeta.__accidentDocsMetaCache;
+  if (
+    cached &&
+    cached.ticketsSyncTs === ticketsSyncTs &&
+    Date.now() - cached.fetchedAt < 120_000
+  ) {
+    return cached.byClaimId;
+  }
+
+  const byClaimId = new Map<string, string>();
+  try {
+    const rows: any[] = await prisma.$queryRawUnsafe(`
+      SELECT c.id,
+        COALESCE((
+          SELECT json_group_array(
+            json_object(
+              'id', COALESCE(json_extract(j.value, '$.id'), CAST(j.key AS TEXT)),
+              'name', json_extract(j.value, '$.name'),
+              'fileType', json_extract(j.value, '$.fileType'),
+              'category', json_extract(j.value, '$.category'),
+              'stage', json_extract(j.value, '$.stage'),
+              'size', json_extract(j.value, '$.size'),
+              'author', json_extract(j.value, '$.author'),
+              'created_at', json_extract(j.value, '$.created_at'),
+              'fileUrl', CASE
+                WHEN substr(COALESCE(json_extract(j.value, '$.fileUrl'), ''), 1, 5) = 'data:'
+                THEN '/api/accidents/' || c.id || '/documents/' || COALESCE(json_extract(j.value, '$.id'), CAST(j.key AS TEXT))
+                ELSE json_extract(j.value, '$.fileUrl')
+              END
+            )
+          )
+          FROM json_each(CASE WHEN json_valid(c.documents) THEN c.documents ELSE '[]' END) AS j
+        ), '[]') AS docs_meta
+      FROM AccidentClaim c
+      WHERE c.documents IS NOT NULL AND c.documents != '[]' AND c.documents != ''
+    `);
+
+    for (const r of rows) {
+      if (r?.id) {
+        byClaimId.set(String(r.id), String(r.docs_meta || "[]"));
+      }
+    }
+
+    gAccidentsMeta.__accidentDocsMetaCache = {
+      ticketsSyncTs,
+      fetchedAt: Date.now(),
+      byClaimId,
+    };
+  } catch (err) {
+    console.warn("AccidentClaim docs_meta projection fallback:", err);
+  }
+
+  return byClaimId;
+}
+
 export async function GET() {
   try {
-    // Parallelize all queries concurrently for ultra-fast response
-    const [allClaims, fieldTasks, redFlagsLookup] = await Promise.all([
+    const syncState = await getSyncState();
+
+    // Parallelize all queries concurrently — omit 37.8MB base64 `documents` column!
+    const [allClaims, fieldTasks, redFlagsLookup, docsMetaByClaimId] = await Promise.all([
       prisma.accidentClaim.findMany({
+        omit: {
+          documents: true,
+        },
         include: {
           vehicle: {
             select: {
@@ -49,6 +118,7 @@ export async function GET() {
         take: 200,
       }),
       getActiveRedFlagsLookup(),
+      getClaimDocumentsMetaMap(syncState.tickets),
     ]);
 
     const fieldTasksByClaimId = new Map<string, (typeof fieldTasks)[0]>();
@@ -68,6 +138,7 @@ export async function GET() {
 
       return {
         ...claim,
+        documents: docsMetaByClaimId.get(claim.id) || "[]",
         is_driver_red_flagged: Boolean(claim.driver?.isRedFlagged || flagCheck.isRedFlagged),
         driver_red_flag_reason: claim.driver?.redFlagReason || flagCheck.reason,
         fieldTask: fieldTasksByClaimId.get(claim.id) || null,

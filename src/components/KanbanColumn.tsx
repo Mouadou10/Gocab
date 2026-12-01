@@ -7,7 +7,7 @@
  * @dnd-kit and renders a list of LeadCards.
  */
 
-import React, { useState } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -193,10 +193,46 @@ function KanbanColumnComponent({
   onToggleSelectColumn,
 }: KanbanColumnProps) {
   const safeLeads = Array.isArray(leads) ? leads : [];
-  const columnLeadIds = safeLeads.map((l) => l.id);
+  const selectedSet = useMemo(() => new Set(selectedLeadIds), [selectedLeadIds]);
+  const columnLeadIds = useMemo(() => safeLeads.map((l) => l.id), [safeLeads]);
   const allColumnSelected =
-    columnLeadIds.length > 0 && columnLeadIds.every((id) => selectedLeadIds.includes(id));
-  const someColumnSelected = columnLeadIds.some((id) => selectedLeadIds.includes(id));
+    columnLeadIds.length > 0 && columnLeadIds.every((id) => selectedSet.has(id));
+  const someColumnSelected = columnLeadIds.some((id) => selectedSet.has(id));
+
+  // Windowed progressive rendering so columns with 3,000+ leads stay instant (<35ms mount)
+  const INITIAL_VISIBLE_CARDS = 60;
+  const LOAD_MORE_STEP = 60;
+  const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_CARDS);
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_CARDS);
+  }, [columnId, trainingDateFilter]);
+
+  const visibleLeads = useMemo(
+    () =>
+      safeLeads.length > visibleCount
+        ? safeLeads.slice(0, visibleCount)
+        : safeLeads,
+    [safeLeads, visibleCount]
+  );
+
+  const visibleLeadIds = useMemo(
+    () => visibleLeads.map((l) => l.id),
+    [visibleLeads]
+  );
+
+  const hasMoreCards = safeLeads.length > visibleLeads.length;
+
+  const handleColumnScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (!hasMoreCards) return;
+      const el = e.currentTarget;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 300) {
+        setVisibleCount((prev) => Math.min(safeLeads.length, prev + LOAD_MORE_STEP));
+      }
+    },
+    [hasMoreCards, safeLeads.length]
+  );
 
   const { setNodeRef, isOver, attributes, listeners, transform, transition } = useSortable({
     id: columnId,
@@ -368,7 +404,10 @@ function KanbanColumnComponent({
       )}
 
       {/* Drop Zone + Card List */}
-      <div className="flex-1 p-3 space-y-2.5 overflow-y-auto">
+      <div
+        onScroll={handleColumnScroll}
+        className="flex-1 p-3 space-y-2.5 overflow-y-auto max-h-[calc(100vh-14.5rem)]"
+      >
         {/* Goal Achieved Compact Victory Ribbon */}
         {isNewLeadsColumn && isDailyGoalAchieved && (
           <div className="p-2.5 bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-100/70 border border-emerald-300 rounded-2xl shadow-2xs mb-2 transition-all">
@@ -414,20 +453,32 @@ function KanbanColumnComponent({
         )}
 
         <SortableContext
-          items={safeLeads.map((l) => l.id)}
+          items={visibleLeadIds}
           strategy={verticalListSortingStrategy}
         >
-          {safeLeads.map((lead) => (
+          {visibleLeads.map((lead) => (
             <LeadCard
               key={lead.id}
               lead={lead}
               onClick={() => onCardClick(lead)}
               onLeadUpdate={onLeadUpdate}
-              isSelected={Boolean(selectedLeadIds?.includes(lead.id))}
+              isSelected={selectedSet.has(lead.id)}
               onToggleSelect={() => onToggleSelectLead?.(lead.id)}
             />
           ))}
         </SortableContext>
+
+        {hasMoreCards && (
+          <button
+            type="button"
+            onClick={() =>
+              setVisibleCount((prev) => Math.min(safeLeads.length, prev + LOAD_MORE_STEP))
+            }
+            className="w-full py-2 px-3 rounded-xl text-xs font-bold text-slate-600 bg-white/80 hover:bg-white border border-slate-200/80 shadow-3xs transition-colors cursor-pointer"
+          >
+            Afficher plus ({visibleLeads.length} / {safeLeads.length})
+          </button>
+        )}
 
         {/* Empty state */}
         {safeLeads.length === 0 && (

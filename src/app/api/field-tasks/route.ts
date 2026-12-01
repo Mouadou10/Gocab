@@ -142,7 +142,18 @@ async function syncRecoveryTasksAndOrphans() {
     // 4. Auto-sync any open READY_FOR_PICKUP accident claims into FieldTask (GARAGE_PICKUP)
     const readyAccidentClaims = await prisma.accidentClaim.findMany({
       where: { timeline_step: "READY_FOR_PICKUP" },
-      include: { vehicle: true },
+      select: {
+        id: true,
+        vehicle_id: true,
+        driver_name: true,
+        driver_phone: true,
+        vehicle: {
+          select: {
+            id: true,
+            plate_number: true,
+          },
+        },
+      },
     });
 
     for (const claim of readyAccidentClaims) {

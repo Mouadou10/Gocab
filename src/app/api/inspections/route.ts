@@ -26,6 +26,7 @@ export async function GET(request: Request) {
     const vehicleIds = Array.from(new Set(inspections.map((i) => i.vehicle_id)));
     const vehicles = await prisma.vehicle.findMany({
       where: { id: { in: vehicleIds } },
+      omit: { documents: true },
       include: { driverProfile: true },
     });
 

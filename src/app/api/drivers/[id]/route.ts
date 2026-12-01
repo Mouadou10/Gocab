@@ -26,10 +26,10 @@ export async function GET(
     const driver = await prisma.driverProfile.findUnique({
       where: { id },
       include: {
-        assignedVehicle: true,
+        assignedVehicle: { omit: { documents: true } },
         tickets: true,
         payments: true,
-        accidentClaims: true,
+        accidentClaims: { omit: { documents: true } },
         comments: {
           orderBy: { createdAt: "desc" },
         },

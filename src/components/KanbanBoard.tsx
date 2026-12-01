@@ -30,30 +30,12 @@ import {
   type CollisionDetection,
 } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy } from "@dnd-kit/sortable";
+import dynamic from "next/dynamic";
 import KanbanColumn from "./KanbanColumn";
 import CSVUploader from "./CSVUploader";
-import FleetView from "./FleetView";
-import SupportTicketsView from "./SupportTicketsView";
-import FleetPerformanceView from "./FleetPerformanceView";
-import FieldSupervisorView from "./FieldSupervisorView";
-import FieldMissionsView from "./FieldMissionsView";
-import SharedVehicleHubView from "./SharedVehicleHubView";
-import LeadDrawer from "./LeadDrawer";
-import SettingsView from "./SettingsView";
 import ReminderAlert from "./ReminderAlert";
 import LeadsScorecard from "./LeadsScorecard";
 import TrainingScorecard from "./TrainingScorecard";
-import InsuranceView from "./InsuranceView";
-import DashboardView from "./DashboardView";
-import DriversView from "./DriversView";
-import FlaggedDriversView from "./FlaggedDriversView";
-import PasswordChangeModal from "./PasswordChangeModal";
-import UserProfileModal from "./UserProfileModal";
-import AddLeadModal from "./AddLeadModal";
-import PowerBiDashboardView from "./PowerBiDashboardView";
-import WhatsAppCrmView from "./WhatsAppCrmView";
-import AgentActivityModal from "./AgentActivityModal";
-import ZakariaOnboardingView from "./ZakariaOnboardingView";
 import AgentPersonalPageView from "./AgentPersonalPageView";
 import GoCabLogo from "./GoCabLogo";
 import GlassySidebar from "./GlassySidebar";
@@ -61,6 +43,35 @@ import { Menu } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 import { generateThankYouURL } from "@/lib/whatsapp";
 import { parseTargetHistory, getTargetForDate } from "@/lib/target-history";
+
+function ViewLoadingSkeleton() {
+  return (
+    <div className="w-full py-16 flex flex-col items-center justify-center gap-3">
+      <div className="w-9 h-9 border-3 border-[#35588F]/20 border-t-[#35588F] rounded-full animate-spin" />
+      <p className="text-xs font-semibold text-slate-400">Chargement du module…</p>
+    </div>
+  );
+}
+
+const FleetView = dynamic(() => import("./FleetView"), { loading: ViewLoadingSkeleton });
+const SupportTicketsView = dynamic(() => import("./SupportTicketsView"), { loading: ViewLoadingSkeleton });
+const FleetPerformanceView = dynamic(() => import("./FleetPerformanceView"), { loading: ViewLoadingSkeleton });
+const FieldSupervisorView = dynamic(() => import("./FieldSupervisorView"), { loading: ViewLoadingSkeleton });
+const FieldMissionsView = dynamic(() => import("./FieldMissionsView"), { loading: ViewLoadingSkeleton });
+const SharedVehicleHubView = dynamic(() => import("./SharedVehicleHubView"), { loading: ViewLoadingSkeleton });
+const LeadDrawer = dynamic(() => import("./LeadDrawer"));
+const SettingsView = dynamic(() => import("./SettingsView"), { loading: ViewLoadingSkeleton });
+const InsuranceView = dynamic(() => import("./InsuranceView"), { loading: ViewLoadingSkeleton });
+const DashboardView = dynamic(() => import("./DashboardView"), { loading: ViewLoadingSkeleton });
+const DriversView = dynamic(() => import("./DriversView"), { loading: ViewLoadingSkeleton });
+const FlaggedDriversView = dynamic(() => import("./FlaggedDriversView"), { loading: ViewLoadingSkeleton });
+const PasswordChangeModal = dynamic(() => import("./PasswordChangeModal"));
+const UserProfileModal = dynamic(() => import("./UserProfileModal"));
+const AddLeadModal = dynamic(() => import("./AddLeadModal"));
+const PowerBiDashboardView = dynamic(() => import("./PowerBiDashboardView"), { loading: ViewLoadingSkeleton });
+const WhatsAppCrmView = dynamic(() => import("./WhatsAppCrmView"), { loading: ViewLoadingSkeleton });
+const AgentActivityModal = dynamic(() => import("./AgentActivityModal"));
+const ZakariaOnboardingView = dynamic(() => import("./ZakariaOnboardingView"), { loading: ViewLoadingSkeleton });
 
 interface Lead {
   id: string;
@@ -376,10 +387,11 @@ export default function KanbanBoard() {
   const [whatsappMissingDocsTemplate, setWhatsappMissingDocsTemplate] = useState("");
   const [unreadWhatsAppCount, setUnreadWhatsAppCount] = useState(0);
 
-  // Poll unread WhatsApp count
+  // Poll unread WhatsApp count via lightweight aggregate endpoint (~40ms, 50B)
   const fetchWhatsAppUnread = useCallback(async () => {
+    if (typeof document !== "undefined" && document.hidden) return;
     try {
-      const res = await fetch("/api/whatsapp/conversations?filter=UNREAD");
+      const res = await fetch("/api/whatsapp/conversations?summary=unread");
       if (res.ok) {
         const data = await res.json();
         setUnreadWhatsAppCount(data.totalUnread || 0);
@@ -389,9 +401,12 @@ export default function KanbanBoard() {
 
   useEffect(() => {
     if (sessionStatus === "loading" || userRole === "ASSURANCE") return;
-    fetchWhatsAppUnread();
-    const interval = setInterval(fetchWhatsAppUnread, 12000);
-    return () => clearInterval(interval);
+    const initialTimer = setTimeout(fetchWhatsAppUnread, 400);
+    const interval = setInterval(fetchWhatsAppUnread, 20000);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
   }, [fetchWhatsAppUnread, sessionStatus, userRole]);
 
   // Filters
@@ -727,8 +742,14 @@ export default function KanbanBoard() {
       setIsLoading(false);
       return;
     }
-    fetchLeads();
     fetchSettings();
+    // Prioritize active page's primary API call before background-fetching 6,000+ Kanban leads
+    const delayMs = activeTab === "leads" || activeTab === "training" ? 0 : 220;
+    const tId = setTimeout(() => {
+      fetchLeads();
+    }, delayMs);
+    return () => clearTimeout(tId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchLeads, fetchSettings, sessionStatus, userRole]);
 
   // Automated background lead recycling check (No response 1/2 after 24h & To Recall on due day)
@@ -1932,17 +1953,6 @@ export default function KanbanBoard() {
     return labels[activeTab] || "GoCab CRM";
   }, [activeTab, language, t]);
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-screen bg-gray-50">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 border-4 border-navy/20 border-t-navy rounded-full animate-spin" />
-          <p className="text-sm text-gray-500">Loading leads…</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#EEF2F8] via-[#F4F6FB] to-[#EAEEF5] flex">
       {/* Floating Glassy Left Sidebar (Glassy SideBar V5 with GoCab Navy & Olive chart) */}
@@ -2333,6 +2343,8 @@ export default function KanbanBoard() {
           <ZakariaOnboardingView />
         ) : activeTab === "whatsapp" ? (
           <WhatsAppCrmView />
+        ) : isLoading && leads.length === 0 ? (
+          <ViewLoadingSkeleton />
         ) : activeTab === "training" && trainingSubpage === "zakaria" ? (
           <div className="flex flex-col flex-1">
             {/* Training Page Subpage Switcher */}

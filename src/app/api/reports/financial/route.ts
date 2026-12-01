@@ -17,12 +17,17 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getSyncState } from "@/lib/sync";
 import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
 import { getMoroccanWorkingDays } from "@/lib/moroccoCalendar";
 import { isMehdiPlate } from "@/lib/fleet-managers";
 import { getTargetsForRange, parseTargetHistory, getTargetForDate } from "@/lib/target-history";
 
 export const dynamic = "force-dynamic";
+
+const gFinReportCache = globalThis as unknown as {
+  __finReportCache?: Map<string, { payload: any; syncUpdatedAt: number; expiresAt: number }>;
+};
 
 const DAILY_OPPORTUNITY_COST_MAD = 250; // 250 MAD / day lost revenue per inactive vehicle
 
@@ -87,6 +92,20 @@ export async function GET(request: NextRequest) {
 
     const dateFilter = { gte: startDate, lte: endDate };
 
+    const syncState = await getSyncState();
+    const cacheKey = `${startDate.toISOString()}|${endDate.toISOString()}|${periodPreset}`;
+    if (!gFinReportCache.__finReportCache) {
+      gFinReportCache.__finReportCache = new Map();
+    }
+    const cachedFin = gFinReportCache.__finReportCache.get(cacheKey);
+    if (
+      cachedFin &&
+      cachedFin.syncUpdatedAt === syncState.updatedAt &&
+      cachedFin.expiresAt > Date.now()
+    ) {
+      return NextResponse.json(cachedFin.payload);
+    }
+
     const [
       vehicles,
       expenses,
@@ -105,6 +124,7 @@ export async function GET(request: NextRequest) {
     ] = await Promise.all([
       prisma.vehicle.findMany({
         where: { is_archived: false },
+        omit: { documents: true },
         include: {
           driverProfile: true,
           expenses: {
@@ -1334,7 +1354,7 @@ export async function GET(request: NextRequest) {
       },
     };
 
-    return NextResponse.json({
+    const responsePayload = {
       period: {
         preset: periodPreset,
         startDate: startDate.toISOString().split("T")[0],
@@ -1444,7 +1464,18 @@ export async function GET(request: NextRequest) {
       churnedDriversLedger: enrichedChurnLedger,
       agentTargets,
       vehicles: vehiclesFinancial,
+    };
+
+    if (gFinReportCache.__finReportCache.size > 15) {
+      gFinReportCache.__finReportCache.clear();
+    }
+    gFinReportCache.__finReportCache.set(cacheKey, {
+      payload: responsePayload,
+      syncUpdatedAt: syncState.updatedAt,
+      expiresAt: Date.now() + 20_000,
     });
+
+    return NextResponse.json(responsePayload);
   } catch (error: any) {
     console.error("GET /api/reports/financial error:", error);
     return NextResponse.json(

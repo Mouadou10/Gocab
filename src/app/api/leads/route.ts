@@ -6,8 +6,8 @@
  */
 
 import { NextResponse } from "next/server";
-import { prisma, ensureDatabaseSynced } from "@/lib/prisma";
-import { touchSyncState } from "@/lib/sync";
+import { prisma } from "@/lib/prisma";
+import { touchSyncState, getSyncState } from "@/lib/sync";
 import { getCachedLeads, setCachedLeads, invalidateLeadsCache, shouldRunRecallCheck } from "@/lib/leads-cache";
 import { requireAuth } from "@/lib/api-auth";
 import { matchNationalBlacklist } from "@/lib/services/nationalBlacklistMatcher";
@@ -22,12 +22,15 @@ export const dynamic = "force-dynamic";
  */
 export async function GET() {
   try {
-    const authResult = await requireAuth();
+    const [authResult, syncState] = await Promise.all([
+      requireAuth(),
+      getSyncState(),
+    ]);
     if ("error" in authResult) {
       return authResult.error;
     }
-    // Return cached leads immediately if fresh (15s TTL)
-    const cached = getCachedLeads();
+    // Return cached leads immediately if fresh (45s TTL & sync-consistent)
+    const cached = getCachedLeads(syncState.leads);
     if (cached) {
       return NextResponse.json(
         { leads: cached },
@@ -39,18 +42,6 @@ export async function GET() {
       );
     }
 
-    // Sync cross-container WAL before reading DB (tight 350ms non-blocking cap)
-    try {
-      await Promise.race([
-        ensureDatabaseSynced(false),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("WAL sync timeout")), 350)
-        ),
-      ]);
-    } catch (syncErr: any) {
-      console.warn("Non-blocking WAL sync skipped on GET /api/leads:", syncErr?.message);
-    }
-
     // Automated lead recycling runs non-blocking in the background (throttled every 5m)
     if (shouldRunRecallCheck()) {
       void autoRecycleDueLeads(false).catch((recycleErr: any) => {
@@ -60,6 +51,36 @@ export async function GET() {
 
     const leads = await prisma.lead.findMany({
       where: { is_archived: false },
+      select: {
+        id: true,
+        raw_name: true,
+        sanitized_phone: true,
+        board_column: true,
+        campaign_source: true,
+        created_at: true,
+        updated_at: true,
+        city: true,
+        brand_status: true,
+        training_status: true,
+        reminder_date: true,
+        preorder_amount: true,
+        status_changed_at: true,
+        handled_by: true,
+        has_cin: true,
+        has_fiche_anthropometrique: true,
+        has_confirmation_adresse: true,
+        has_permis: true,
+        presence_confirmed: true,
+        presence_confirmed_at: true,
+        whatsapp_invite_sent: true,
+        whatsapp_invite_sent_at: true,
+        referrer_name: true,
+        referrer_phone: true,
+        notes: true,
+        age: true,
+        permis_seniority_years: true,
+        is_resident: true,
+      },
       orderBy: [
         { updated_at: "desc" },
         { created_at: "desc" },
@@ -106,7 +127,7 @@ export async function GET() {
       return item;
     });
 
-    setCachedLeads(enrichedLeads);
+    setCachedLeads(enrichedLeads, syncState.leads);
 
     return NextResponse.json(
       { leads: enrichedLeads },

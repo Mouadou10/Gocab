@@ -80,7 +80,25 @@ export async function PATCH(
     if (title !== undefined) updateData.title = title;
     if (description !== undefined) updateData.description = description;
     if (photos !== undefined) {
-      updateData.photos = JSON.stringify(Array.isArray(photos) ? photos : []);
+      const incoming = Array.isArray(photos) ? photos : [];
+      let prevPhotos: any[] = [];
+      try {
+        prevPhotos = existing.photos ? JSON.parse(existing.photos) : [];
+      } catch {
+        prevPhotos = [];
+      }
+      const prevMap = new Map(prevPhotos.map((p: any) => [String(p?.id), p]));
+      const restored = incoming.map((p: any) => {
+        if (
+          typeof p?.fileUrl === "string" &&
+          p.fileUrl.startsWith("/api/insurance/repair-reminders/") &&
+          prevMap.has(String(p?.id))
+        ) {
+          return { ...p, fileUrl: prevMap.get(String(p.id))?.fileUrl || p.fileUrl };
+        }
+        return p;
+      });
+      updateData.photos = JSON.stringify(restored);
     }
     if (estimated_cost_mad !== undefined) {
       updateData.estimated_cost_mad = Number(estimated_cost_mad) || 0;

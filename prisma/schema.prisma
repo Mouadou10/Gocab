@@ -46,6 +46,8 @@ model Lead {
 
   @@index([board_column])
   @@index([sanitized_phone])
+  @@index([is_archived, updated_at])
+  @@index([status_changed_at])
 }
 
 /// A physical vehicle asset in the GoCab fleet.
@@ -365,6 +367,7 @@ model PaymentLedger {
   loggedAt        DateTime      @default(now())
 
   @@index([driverId, paymentDate])
+  @@index([paymentDate])
 }
 
 model WeeklyObjective {

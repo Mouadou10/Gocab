@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getSyncState } from "@/lib/sync";
 import { getMoroccanWorkingDays, getWorkingDaysInFullMonth } from "@/lib/moroccoCalendar";
 import { getTargetsForRange, parseTargetHistory, getTargetForDate } from "@/lib/target-history";
 import { isMehdiPlate } from "@/lib/fleet-managers";
 
 export const dynamic = "force-dynamic";
+
+const gKpiCache = globalThis as unknown as {
+  __kpiPerfResponseCache?: Map<
+    string,
+    { payload: any; syncUpdatedAt: number; expiresAt: number }
+  >;
+};
 
 interface DepartmentTargets {
   target_daily_calls: number;
@@ -131,6 +139,24 @@ export async function GET(request: NextRequest) {
     const endDate = endDateParam
       ? new Date(`${endDateParam}T23:59:59.999Z`)
       : new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999));
+
+    const syncState = await getSyncState();
+    const cacheKey = `${startDate.toISOString()}|${endDate.toISOString()}|${hubCity || "ALL"}|${role || ""}`;
+    if (!gKpiCache.__kpiPerfResponseCache) {
+      gKpiCache.__kpiPerfResponseCache = new Map();
+    }
+    const cachedKpi = gKpiCache.__kpiPerfResponseCache.get(cacheKey);
+    if (
+      cachedKpi &&
+      cachedKpi.syncUpdatedAt === syncState.updatedAt &&
+      cachedKpi.expiresAt > Date.now()
+    ) {
+      return NextResponse.json(cachedKpi.payload, {
+        headers: {
+          "Cache-Control": "private, max-age=10, stale-while-revalidate=30",
+        },
+      });
+    }
 
     // Moroccan business calendar calculation (Mon-Fri, excluding statutory holidays)
     const moroccanDaysInfo = getMoroccanWorkingDays(startDate, endDate);
@@ -783,7 +809,18 @@ export async function GET(request: NextRequest) {
       }),
       prisma.accidentClaim.findMany({
         where: { timeline_step: { not: "VEHICLE_BACK" } },
-        include: {
+        select: {
+          id: true,
+          vehicle_id: true,
+          driver_id: true,
+          driver_name: true,
+          driver_phone: true,
+          severity: true,
+          fault: true,
+          timeline_step: true,
+          step_updated_at: true,
+          created_at: true,
+          updated_at: true,
           vehicle: {
             select: {
               id: true,
@@ -1504,7 +1541,7 @@ export async function GET(request: NextRequest) {
       curr.setDate(curr.getDate() + 1);
     }
 
-    return NextResponse.json({
+    const responsePayload = {
       period: {
         startDate: startDate.toISOString().split("T")[0],
         endDate: endDate.toISOString().split("T")[0],
@@ -1837,9 +1874,20 @@ export async function GET(request: NextRequest) {
       leaderboard,
       dailyTimeline,
       users,
-    }, {
+    };
+
+    if (gKpiCache.__kpiPerfResponseCache.size > 20) {
+      gKpiCache.__kpiPerfResponseCache.clear();
+    }
+    gKpiCache.__kpiPerfResponseCache.set(cacheKey, {
+      payload: responsePayload,
+      syncUpdatedAt: syncState.updatedAt,
+      expiresAt: Date.now() + 25_000,
+    });
+
+    return NextResponse.json(responsePayload, {
       headers: {
-        "Cache-Control": "public, s-maxage=10, stale-while-revalidate=30",
+        "Cache-Control": "private, max-age=10, stale-while-revalidate=30",
       },
     });
   } catch (error: any) {

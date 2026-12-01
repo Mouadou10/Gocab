@@ -24,6 +24,7 @@
 - [`MEM-2026-11-20-019`](#mem-2026-11-20-019-driverprofile-createmany-created_at-schema-mismatch--weekly-autonomous-cto-audit): DriverProfile createMany `created_at` Schema Mismatch & Weekly Autonomous CTO Audit
 - [`MEM-2026-11-23-020`](#mem-2026-11-23-020-autonomous-executive-operations-watchdog-agent--3h-sla-schedule): Autonomous Executive Operations Watchdog Agent & 3h SLA Schedule
 - [`MEM-2026-11-25-021`](#mem-2026-11-25-021-missed-collection-recovery-sop-via-fleet-transactions): Missed Collection Recovery SOP via Fleet Transactions
+- [`MEM-2026-12-01-022`](#mem-2026-12-01-022-crm-wide-page-load-acceleration--base64-blob-streaming-architecture): CRM-Wide Page Load Acceleration & Base64 Blob Streaming Architecture
 
 ---
 
@@ -450,6 +451,23 @@
   - Backfilled `2026-11-24`: `82` active fleet drivers, `26` paid, `17,650 MAD` collected (`8,600 MAD` new-driver deposits & `1,037 MAD` P2P adjustments excluded).
   - `node --import tsx scripts/executive-watchdog.ts`: `HEALTHY` (`0` missed days in 5d).
   - `npx tsc --noEmit`: 0 errors.
+
+### `MEM-2026-12-01-022` CRM-Wide Page Load Acceleration & Base64 Blob Streaming Architecture
+- **Date**: 2026-12-01
+- **Layer**: Full-Stack (Database Indexes, Backend API Projections & Caching, Frontend Code-Splitting & Kanban Windowing)
+- **Symptom**: Agents experienced multi-second delays when switching tabs or loading page content across GoCab CRM (`Mon Espace`, `KPI Analytics`, `Prospects`, `Encaissements`, `Support`, `Terrain`, `Assurance`, `Tableau de Bord Exécutif`).
+- **Root Cause**:
+  1. `AccidentClaim.documents` stored **37.8 MB** of inline base64 PDFs/images (`3,279ms` Turso scan), which was fetched un-omitted inside `/api/accidents`, `/api/kpis/performance`, `/api/tickets`, and `/api/field-tasks`.
+  2. `RepairReminder.photos` stored **6.6 MB** of inline base64 photos (`2,595ms` Turso scan), and `Vehicle.documents` stored multi-MB base64 blobs still included inside `/api/collections/driver-daily`, `/api/reports/financial`, `/api/inspections`, `/api/drivers/[id]`, and `/api/whatsapp/conversations`.
+  3. `KanbanBoard.tsx` polled `/api/whatsapp/conversations?filter=UNREAD` every 12s, triggering full-table `LIKE` scans across 6,060 leads + 830 conversations + `Vehicle.documents`, and blocked the entire UI behind a full-screen `Loading leads…` spinner while eagerly bundling all 16 modules and mounting 3,400+ `@dnd-kit/sortable` cards in `NEW_LEADS`.
+- **Applied Solution**:
+  1. Added on-demand binary streaming endpoints (`/api/accidents/[id]/documents/[docId]` and `/api/insurance/repair-reminders/[id]/photos/[photoId]`) with `Cache-Control: private, max-age=86400, immutable` and omitted `documents` / `photos` across all list/KPI/ticket/collection/report routes using SQLite `json_each` metadata projections.
+  2. Added fast-path `/api/whatsapp/conversations?summary=unread` (`~40ms`, 50 bytes) and sync-aware server-side caches on `/api/leads`, `/api/kpis/performance`, `/api/collections/driver-daily`, `/api/reports/financial`, and `/api/drivers`.
+  3. Created composite & range indexes on Turso (`Lead(is_archived, updated_at)`, `Lead(status_changed_at)`, `PaymentLedger(paymentDate)`).
+  4. Converted secondary views & modals in `KanbanBoard.tsx` to `next/dynamic`, removed the full-screen `Loading leads…` gate, added SWR `sessionStorage` hydration on `AgentPersonalPageView.tsx`, and added 60-card progressive scroll windowing in `KanbanColumn.tsx`.
+- **Anti-Regression Guardrail**:
+  - Never query `Vehicle`, `AccidentClaim`, or `RepairReminder` list endpoints without `omit: { documents: true }` / `omit: { photos: true }` or explicit `select`.
+  - Never block non-Kanban pages on `GET /api/leads` completion.
 
 ---
 

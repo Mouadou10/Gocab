@@ -15,10 +15,14 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, flushDatabaseSync } from "@/lib/prisma";
-import { touchSyncState } from "@/lib/sync";
+import { touchSyncState, getSyncState } from "@/lib/sync";
 import { invalidateDriverCache } from "@/lib/driverCache";
 import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
 import { isMehdiPlate, resolveVehicleFleetManager, resolveDriverFleetManager } from "@/lib/fleet-managers";
+
+const gDriverDailyCache = globalThis as unknown as {
+  __driverDailyCache?: Map<string, { payload: any; syncTs: number; expiresAt: number }>;
+};
 
 export async function GET(request: NextRequest) {
   try {
@@ -32,6 +36,21 @@ export async function GET(request: NextRequest) {
       const temp = startDateStr;
       startDateStr = endDateStr;
       endDateStr = temp;
+    }
+
+    const managerQueryParam = searchParams.get("manager") || "ALL";
+    const syncState = await getSyncState();
+    const cacheKey = `${startDateStr}|${endDateStr}|${managerQueryParam}`;
+    if (!gDriverDailyCache.__driverDailyCache) {
+      gDriverDailyCache.__driverDailyCache = new Map();
+    }
+    const cachedDaily = gDriverDailyCache.__driverDailyCache.get(cacheKey);
+    if (
+      cachedDaily &&
+      cachedDaily.syncTs === syncState.collections &&
+      cachedDaily.expiresAt > Date.now()
+    ) {
+      return NextResponse.json(cachedDaily.payload);
     }
 
     const isRange = startDateStr !== endDateStr;
@@ -75,7 +94,9 @@ export async function GET(request: NextRequest) {
           ],
         },
         include: {
-          assignedVehicle: true,
+          assignedVehicle: {
+            omit: { documents: true },
+          },
           payments: {
             where: {
               paymentDate: {
@@ -535,7 +556,7 @@ export async function GET(request: NextRequest) {
     const unassignedCount = unassignedDebtAgg._count.id || 0;
     const globalSystemArrearsMAD = subArrearsAllMAD + unassignedArrearsMAD;
 
-    return NextResponse.json({
+    const responsePayload = {
       date: startDateStr,
       startDate: startDateStr,
       endDate: endDateStr,
@@ -575,7 +596,18 @@ export async function GET(request: NextRequest) {
         endDate: endDateStr,
       },
       drivers: targetDriverSet,
+    };
+
+    if (gDriverDailyCache.__driverDailyCache.size > 20) {
+      gDriverDailyCache.__driverDailyCache.clear();
+    }
+    gDriverDailyCache.__driverDailyCache.set(cacheKey, {
+      payload: responsePayload,
+      syncTs: syncState.collections,
+      expiresAt: Date.now() + 20_000,
     });
+
+    return NextResponse.json(responsePayload);
   } catch (error: any) {
     console.error("GET /api/collections/driver-daily error:", error);
     return NextResponse.json(

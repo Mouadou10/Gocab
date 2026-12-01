@@ -15,14 +15,45 @@ import {
   syncAllWhatsAppConversations,
 } from "@/lib/services/whatsappApiService";
 
+const gWaUnread = globalThis as unknown as {
+  __waUnreadSummaryCache?: { totalUnread: number; expiresAt: number };
+};
+
 export async function GET(request: NextRequest) {
   try {
+    const { searchParams } = new URL(request.url);
+    const summaryMode = searchParams.get("summary");
+
+    // Ultra-fast badge poll path (~40ms, 50 bytes) — avoids full 830-thread + 6,060-lead scan!
+    if (summaryMode === "unread") {
+      const now = Date.now();
+      if (gWaUnread.__waUnreadSummaryCache && gWaUnread.__waUnreadSummaryCache.expiresAt > now) {
+        return NextResponse.json({
+          success: true,
+          totalUnread: gWaUnread.__waUnreadSummaryCache.totalUnread,
+        });
+      }
+      await ensureWhatsAppTables();
+      const agg = await getDbConv()
+        .aggregate({
+          where: { is_archived: false, unread_count: { gt: 0 } },
+          _sum: { unread_count: true },
+        })
+        .catch(() => ({ _sum: { unread_count: 0 } }));
+
+      const totalUnread = Number(agg?._sum?.unread_count || 0);
+      gWaUnread.__waUnreadSummaryCache = {
+        totalUnread,
+        expiresAt: now + 5000,
+      };
+      return NextResponse.json({ success: true, totalUnread });
+    }
+
     await ensureWhatsAppTables();
 
     const session = await auth();
     const userRole = ((session?.user as any)?.role || "").toUpperCase();
 
-    const { searchParams } = new URL(request.url);
     const search = searchParams.get("search")?.toLowerCase().trim() || "";
     const filter = searchParams.get("filter") || "ALL"; // ALL, FLEET_SUPPORT, LEAD_ACQUISITION, DRIVERS, LEADS, ARREARS, UNREAD
 
@@ -161,7 +192,7 @@ export async function GET(request: NextRequest) {
                   : []),
               ],
             },
-            include: { assignedVehicle: true },
+            include: { assignedVehicle: { omit: { documents: true } } },
           })
         : [],
       leadIds.length > 0 || unlinkedShortPhones.length > 0
@@ -180,6 +211,7 @@ export async function GET(request: NextRequest) {
       vehicleIds.length > 0
         ? prisma.vehicle.findMany({
             where: { id: { in: vehicleIds } },
+            omit: { documents: true },
             include: { driverProfile: true },
           })
         : [],

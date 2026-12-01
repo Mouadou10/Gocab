@@ -29,11 +29,9 @@ export async function GET(request: NextRequest) {
 
     const isSimpleFetch = !unassignedOnly && !currentVehicleId && !query && !stage && !showArchived;
 
-    await ensureDatabaseSynced();
-
-    // Return from in-memory server cache if fresh (3s TTL) and no WAL invalidation occurred
+    // Return from in-memory server cache if fresh (25s TTL) and no invalidation occurred
     const cached = getDriverCache();
-    if (isSimpleFetch && cached && Date.now() - cached.timestamp < 3000) {
+    if (isSimpleFetch && cached && Date.now() - cached.timestamp < 25000) {
       return NextResponse.json(
         { drivers: cached.data },
         {

@@ -124,23 +124,44 @@ export default function AgentPersonalPageView({
   }, [kpiData?.users, isMouad, previewEmail, sessionEmail, sessionName, sessionRole, session?.user]);
 
   const fetchPersonalKpis = useCallback(async () => {
-    setIsLoading(true);
+    const cacheKey = `gocab_personal_kpi_${startDate}_${endDate}`;
+    let hasHydratedCache = false;
+    if (typeof window !== "undefined") {
+      try {
+        const raw = sessionStorage.getItem(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.users) {
+            setKpiData(parsed);
+            setIsLoading(false);
+            hasHydratedCache = true;
+          }
+        }
+      } catch {}
+    }
+
+    if (!hasHydratedCache) {
+      setIsLoading(true);
+    }
+
     try {
       const params = new URLSearchParams({ startDate, endDate });
-      if (activeUserObj?.id) {
-        params.set("userId", activeUserObj.id);
-      }
       const res = await fetch(`/api/kpis/performance?${params.toString()}`);
       if (res.ok) {
         const json = await res.json();
         setKpiData(json);
+        if (typeof window !== "undefined") {
+          try {
+            sessionStorage.setItem(cacheKey, JSON.stringify(json));
+          } catch {}
+        }
       }
     } catch (err) {
       console.error("Failed to fetch personal KPI analytics:", err);
     } finally {
       setIsLoading(false);
     }
-  }, [startDate, endDate, activeUserObj?.id]);
+  }, [startDate, endDate]);
 
   useEffect(() => {
     fetchPersonalKpis();

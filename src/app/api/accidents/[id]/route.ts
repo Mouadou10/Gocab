@@ -745,7 +745,41 @@ export async function PATCH(req: Request, context: any) {
     if (body.severity !== undefined) updateData.severity = body.severity;
     if (body.fault !== undefined) updateData.fault = body.fault;
     if (body.documents !== undefined) {
-      updateData.documents = typeof body.documents === "string" ? body.documents : JSON.stringify(body.documents);
+      let incomingDocs: any[] | null = null;
+      try {
+        incomingDocs =
+          typeof body.documents === "string"
+            ? JSON.parse(body.documents)
+            : Array.isArray(body.documents)
+            ? body.documents
+            : null;
+      } catch {
+        incomingDocs = null;
+      }
+
+      if (incomingDocs) {
+        let prevDocs: any[] = [];
+        try {
+          prevDocs = currentClaim.documents ? JSON.parse(currentClaim.documents) : [];
+        } catch {
+          prevDocs = [];
+        }
+        const prevMap = new Map(prevDocs.map((d: any) => [String(d?.id), d]));
+        const restored = incomingDocs.map((d: any) => {
+          if (
+            typeof d?.fileUrl === "string" &&
+            d.fileUrl.startsWith("/api/accidents/") &&
+            prevMap.has(String(d?.id))
+          ) {
+            return { ...d, fileUrl: prevMap.get(String(d.id))?.fileUrl || d.fileUrl };
+          }
+          return d;
+        });
+        updateData.documents = JSON.stringify(restored);
+      } else {
+        updateData.documents =
+          typeof body.documents === "string" ? body.documents : JSON.stringify(body.documents);
+      }
     }
     
     let isStatusChange = false;

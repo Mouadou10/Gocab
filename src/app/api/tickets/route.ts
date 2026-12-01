@@ -124,6 +124,13 @@ export async function GET(request: Request) {
         where: {
           vehicle_id: { in: accidentVehicleIds },
         },
+        select: {
+          id: true,
+          vehicle_id: true,
+          timeline_step: true,
+          comments: true,
+          created_at: true,
+        },
         orderBy: { created_at: "desc" },
       });
       for (const claim of claims) {
