@@ -54,6 +54,7 @@ import PowerBiDashboardView from "./PowerBiDashboardView";
 import WhatsAppCrmView from "./WhatsAppCrmView";
 import AgentActivityModal from "./AgentActivityModal";
 import ZakariaOnboardingView from "./ZakariaOnboardingView";
+import AgentPersonalPageView from "./AgentPersonalPageView";
 import GoCabLogo from "./GoCabLogo";
 import GlassySidebar from "./GlassySidebar";
 import { Menu } from "lucide-react";
@@ -93,15 +94,15 @@ interface Lead {
 
 // Default Role → tabs fallback
 const DEFAULT_ROLE_PERMISSIONS: Record<string, TabType[]> = {
-  LEAD_ACQUISITION_JR:   ["dashboard", "kpi-dashboard", "leads", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
-  BRAND_MANAGER:         ["dashboard", "kpi-dashboard", "leads", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
-  ONBOARDING_SPECIALIST: ["dashboard", "kpi-dashboard", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
-  FLEET_PERF_MANAGER:    ["dashboard", "kpi-dashboard", "leads", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "whatsapp"],
-  FIELD_SUPERVISOR:      ["dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "field", "field-missions", "tickets", "whatsapp"],
-  FINANCE_OFFICER:       ["dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "vehicle-ops", "performance", "insurance", "whatsapp"],
+  LEAD_ACQUISITION_JR:   ["my-space", "dashboard", "kpi-dashboard", "leads", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
+  BRAND_MANAGER:         ["my-space", "dashboard", "kpi-dashboard", "leads", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
+  ONBOARDING_SPECIALIST: ["my-space", "dashboard", "kpi-dashboard", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
+  FLEET_PERF_MANAGER:    ["my-space", "dashboard", "kpi-dashboard", "leads", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "whatsapp"],
+  FIELD_SUPERVISOR:      ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "field", "field-missions", "tickets", "whatsapp"],
+  FINANCE_OFFICER:       ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "vehicle-ops", "performance", "insurance", "whatsapp"],
   ASSURANCE:             ["insurance"],
-  OPS_MANAGER:           ["dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "field", "field-missions", "insurance", "whatsapp", "settings"],
-  ADMIN:                 ["dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "field", "field-missions", "insurance", "whatsapp", "settings"],
+  OPS_MANAGER:           ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "field", "field-missions", "insurance", "whatsapp", "settings"],
+  ADMIN:                 ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "field", "field-missions", "insurance", "whatsapp", "settings"],
 };
 
 const DEFAULT_ROLE_LABELS: Record<string, string> = {
@@ -128,19 +129,19 @@ const ROLE_COLORS: Record<string, string> = {
   ADMIN:                 "bg-red-100 text-red-700",
 };
 
-type TabType = "dashboard" | "kpi-dashboard" | "leads" | "training" | "zakaria-onboarding" | "drivers" | "flagged-drivers" | "fleet" | "vehicle-ops" | "tickets" | "performance" | "field" | "field-missions" | "insurance" | "whatsapp" | "settings";
+type TabType = "my-space" | "dashboard" | "kpi-dashboard" | "leads" | "training" | "zakaria-onboarding" | "drivers" | "flagged-drivers" | "fleet" | "vehicle-ops" | "tickets" | "performance" | "field" | "field-missions" | "insurance" | "whatsapp" | "settings";
 
 // Default Landing Page for each role on initial login
 const ROLE_DEFAULT_LANDING_TAB: Record<string, TabType> = {
-  LEAD_ACQUISITION_JR:   "leads",
-  BRAND_MANAGER:         "leads",
-  ONBOARDING_SPECIALIST: "training",
-  FLEET_PERF_MANAGER:    "fleet",
-  FIELD_SUPERVISOR:      "field",
-  FINANCE_OFFICER:       "performance",
+  LEAD_ACQUISITION_JR:   "my-space",
+  BRAND_MANAGER:         "my-space",
+  ONBOARDING_SPECIALIST: "my-space",
+  FLEET_PERF_MANAGER:    "my-space",
+  FIELD_SUPERVISOR:      "my-space",
+  FINANCE_OFFICER:       "my-space",
   ASSURANCE:             "insurance",
-  OPS_MANAGER:           "dashboard",
-  ADMIN:                 "dashboard",
+  OPS_MANAGER:           "my-space",
+  ADMIN:                 "my-space",
 };
 
 
@@ -277,9 +278,17 @@ export default function KanbanBoard() {
     // External Insurance Agent: strictly limited to the Assurance page only
     allowedTabs = ["insurance"];
   } else {
+    if (!allowedTabs.includes("my-space")) {
+      allowedTabs = ["my-space", ...allowedTabs];
+    }
     allowedTabs = allowedTabs.includes("drivers") ? allowedTabs : [...allowedTabs, "drivers"];
     if (!allowedTabs.includes("kpi-dashboard")) {
-      allowedTabs = ["dashboard", "kpi-dashboard", ...allowedTabs.filter((t) => t !== "dashboard")];
+      allowedTabs = [
+        "my-space",
+        "dashboard",
+        "kpi-dashboard",
+        ...allowedTabs.filter((t) => t !== "my-space" && t !== "dashboard"),
+      ];
     }
     if ((userRole === "ADMIN" || userRole === "OPS_MANAGER") && !allowedTabs.includes("whatsapp")) {
       allowedTabs = [...allowedTabs, "whatsapp"];
@@ -359,8 +368,8 @@ export default function KanbanBoard() {
   const [leadsColumns, setLeadsColumns] = useState<string[]>([...LEADS_COLUMNS]);
   const [trainingColumns, setTrainingColumns] = useState<string[]>([...TRAINING_COLUMNS]);
   
-  // Navigation & Settings State — persisted across refreshes
-  const [activeTab, setActiveTab] = useState<TabType>("dashboard");
+  // Navigation & Settings State — persisted across refreshes, defaults to Mon Espace on fresh login
+  const [activeTab, setActiveTab] = useState<TabType>("my-space");
   const [trainingSubpage, setTrainingSubpage] = useState<"pipeline" | "zakaria">("pipeline");
   const [isTabRestored, setIsTabRestored] = useState(false);
   const [whatsappTemplate, setWhatsappTemplate] = useState("");
@@ -1895,6 +1904,14 @@ export default function KanbanBoard() {
 
   const activeTabTitle = useMemo(() => {
     const labels: Record<TabType, string> = {
+      "my-space":
+        language === "fr"
+          ? "Mon Espace Performance"
+          : language === "ar"
+          ? "مساحتي وأدائي"
+          : language === "ru"
+          ? "Моё Пространство KPI"
+          : "My Performance Space",
       dashboard: (t as any).dashboard || t.executiveDashboard || "Tableau de Bord Exécutif",
       "kpi-dashboard": "KPI Analytics",
       leads: t.leads || "Prospects",
@@ -1913,7 +1930,7 @@ export default function KanbanBoard() {
       settings: t.settings || "Paramètres",
     };
     return labels[activeTab] || "GoCab CRM";
-  }, [activeTab, t]);
+  }, [activeTab, language, t]);
 
   if (isLoading) {
     return (
@@ -1949,7 +1966,16 @@ export default function KanbanBoard() {
         isCustomAvatar={isCustomAvatar}
         isPresetAvatar={isPresetAvatar}
         onOpenProfile={() => setIsProfileModalOpen(true)}
-        onSignOut={() => signOut({ callbackUrl: "/login" })}
+        onSignOut={() => {
+          try {
+            Object.keys(localStorage).forEach((key) => {
+              if (key === "gocab_active_tab" || key.startsWith("gocab_active_tab_")) {
+                localStorage.removeItem(key);
+              }
+            });
+          } catch {}
+          signOut({ callbackUrl: "/login" });
+        }}
         mobileOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
@@ -2272,7 +2298,14 @@ export default function KanbanBoard() {
 
       {/* Main Board Grid / Settings View / Fleet / Tickets / Performance / Field */}
       <main className="px-6 py-6 flex-1 w-full overflow-hidden flex flex-col">
-        {activeTab === "dashboard" ? (
+        {userRole === "ASSURANCE" ? (
+          <InsuranceView />
+        ) : activeTab === "my-space" ? (
+          <AgentPersonalPageView
+            onNavigateTab={handleSelectTab}
+            language={language as "fr" | "ar" | "en" | "ru"}
+          />
+        ) : activeTab === "dashboard" ? (
           <DashboardView />
         ) : activeTab === "kpi-dashboard" ? (
           <PowerBiDashboardView />

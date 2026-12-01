@@ -26,10 +26,12 @@ import {
   LogOut,
   X,
   Globe,
+  Sparkles,
 } from "lucide-react";
 import GoCabLogo from "./GoCabLogo";
 
 export type SidebarTabType =
+  | "my-space"
   | "dashboard"
   | "kpi-dashboard"
   | "leads"
@@ -158,6 +160,12 @@ export default function GlassySidebar({
       SidebarTabType,
       { fr: string; ar: string; en: string; ru: string }
     > = {
+      "my-space": {
+        fr: "Mon Espace & KPIs",
+        ar: "مساحتي وأدائي",
+        en: "Personal Performance",
+        ru: "Моё Пространство",
+      },
       dashboard: {
         fr: "Pilotage Exécutif",
         ar: "القيادة التنفيذية",
@@ -263,6 +271,18 @@ export default function GlassySidebar({
   const mainItems = useMemo<NavItemDef[]>(() => {
     const raw: NavItemDef[] = [
       {
+        id: "my-space",
+        label:
+          language === "fr"
+            ? "Mon Espace"
+            : language === "ar"
+            ? "مساحتي"
+            : language === "ru"
+            ? "Моё Пространство"
+            : "My Space",
+        icon: Sparkles,
+      },
+      {
         id: "dashboard",
         label: t.dashboard || t.executiveDashboard || "Tableau de Bord Exécutif",
         icon: LayoutGrid,
@@ -288,7 +308,7 @@ export default function GlassySidebar({
       },
     ];
     return raw.filter((item) => allowedTabs.includes(item.id));
-  }, [allowedTabs, leadsCount, trainingCount, t]);
+  }, [allowedTabs, language, leadsCount, trainingCount, t]);
 
   const fleetWorkspaceItems = useMemo<NavItemDef[]>(() => {
     const raw: NavItemDef[] = [

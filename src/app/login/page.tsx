@@ -78,6 +78,14 @@ function LoginForm() {
       if (result?.error) {
         setErrorMsg("Invalid email or password. Please try again.");
       } else {
+        try {
+          // Clear persisted tab on fresh sign-in so agents always land on their personal performance space first
+          Object.keys(localStorage).forEach((key) => {
+            if (key === "gocab_active_tab" || key.startsWith("gocab_active_tab_")) {
+              localStorage.removeItem(key);
+            }
+          });
+        } catch {}
         window.location.href = callbackUrl || "/";
       }
     } catch (err) {
