@@ -67,8 +67,8 @@ export function resolveAgentPersona(
       jacketPrimary: "#E06D2B", // Sporty vibrant jacket inspired by reference photo + GoCab accents
       jacketSecondary: "#35588F",
       jacketAccent: "#F8FAFC",
-      hasHeadset: true,
-      roleBadgeText: "ACQUISITION",
+      hasHeadset: false,
+      roleBadgeText: "BRAND & TRAFIC",
     };
   }
 
@@ -102,11 +102,11 @@ export function resolveAgentPersona(
       hairColor: "#2B1D19",
       hairHighlight: "#5A3E35",
       irisColor: "#4E3629",
-      jacketPrimary: "#5D6B2D",
+      jacketPrimary: "#0F766E",
       jacketSecondary: "#35588F",
       jacketAccent: "#F1F5F9",
-      hasHeadset: role === "LEAD_ACQUISITION_JR",
-      roleBadgeText: role === "FLEET_PERF_MANAGER" ? "FLOTTE & PERF" : "ACQUISITION",
+      hasHeadset: false,
+      roleBadgeText: "SINISTRES & SAV",
     };
   }
 
@@ -144,7 +144,7 @@ export function resolveAgentPersona(
       jacketSecondary: "#1E293B",
       jacketAccent: "#C8DF66",
       hasHeadset: false,
-      roleBadgeText: "FLEET MANAGER",
+      roleBadgeText: "FLOTTE · AZIZ",
     };
   }
 
@@ -163,7 +163,7 @@ export function resolveAgentPersona(
       jacketSecondary: "#223759",
       jacketAccent: "#F8FAFC",
       hasHeadset: false,
-      roleBadgeText: "FLEET MANAGER",
+      roleBadgeText: "FLOTTE · MEHDI",
     };
   }
 

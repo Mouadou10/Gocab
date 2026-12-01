@@ -141,7 +141,7 @@ export async function GET(request: NextRequest) {
       : new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999));
 
     const syncState = await getSyncState();
-    const cacheKey = `${startDate.toISOString()}|${endDate.toISOString()}|${hubCity || "ALL"}|${role || ""}`;
+    const cacheKey = `${startDate.toISOString()}|${endDate.toISOString()}|${hubCity || "ALL"}|${role || ""}|${userId || "ALL"}`;
     if (!gKpiCache.__kpiPerfResponseCache) {
       gKpiCache.__kpiPerfResponseCache = new Map();
     }
@@ -762,8 +762,21 @@ export async function GET(request: NextRequest) {
     // 1,000 MAD Bonus (Option 2: Proportionnel pur)
     const onboardingBonusEarnedMAD = Math.min(1000, Math.round(1000 * (onboardingTeamAttainmentPct / 100)));
 
-    // 4. Query Collections & Daily Ledgers with Vehicle Assignment
-    const [allFleetVehicles, paymentLedgers, dailyCollections, activeAccidents, garageVehicles, repairTickets, vidangeTickets, churnEvents, fieldTasks] = await Promise.all([
+    // 4. Query Collections, Claims, Repair Reminders, Activity Logs & Daily Ledgers
+    const [
+      allFleetVehicles,
+      paymentLedgers,
+      dailyCollections,
+      activeAccidents,
+      garageVehicles,
+      repairTickets,
+      vidangeTickets,
+      churnEvents,
+      fieldTasks,
+      allAccidentClaims,
+      allRepairReminders,
+      periodLeadActivityLogs,
+    ] = await Promise.all([
       prisma.vehicle.findMany({
         where: { is_archived: false },
         select: {
@@ -875,6 +888,31 @@ export async function GET(request: NextRequest) {
           },
         },
       }),
+      prisma.accidentClaim.findMany({
+        omit: { documents: true, comments: true },
+      }),
+      (prisma as any).repairReminder
+        .findMany({
+          omit: { photos: true, agent_notes: true },
+        })
+        .catch(() => []),
+      prisma.leadActivityLog
+        .findMany({
+          where: {
+            created_at: {
+              gte: startDate,
+              lte: endDate,
+            },
+          },
+          select: {
+            lead_id: true,
+            agent: true,
+            action: true,
+            detail: true,
+            created_at: true,
+          },
+        })
+        .catch(() => []),
     ]);
 
     // Map vehicles to assigned Fleet Performance Manager ("aziz" vs "mehdi", Mehdi has dedicated locked portfolio)
@@ -914,6 +952,12 @@ export async function GET(request: NextRequest) {
       const vehiclesCount = mgrVehicles.length;
 
       // 1. Cash Collection per assigned vehicles
+      // In multi-day range mode, use expected daily contract rent (300 MAD/day, aligned with driver-daily/route.ts)
+      // instead of summing cumulative morning arrears repeatedly across days, and ignore today's unclosed 9AM morning row before 6PM.
+      const isMultiDayRange =
+        startDate.toISOString().split("T")[0] !== endDate.toISOString().split("T")[0];
+      const todayUtcKey = now.toISOString().split("T")[0];
+
       let mgrMorningTarget = 0;
       let mgrEveningCollected = 0;
       paymentLedgers.forEach((row) => {
@@ -921,12 +965,32 @@ export async function GET(request: NextRequest) {
         const col = vId ? (vehicleCollectorMap.get(vId) || "unassigned") : "unassigned";
         if (!isMgr(col)) return;
 
-        const mb = Number(row.morningBalance) || 0;
-        if (mb < 0) mgrMorningTarget += Math.abs(mb);
-        else mgrMorningTarget += (Number(row.expectedMAD) || 0);
-
+        const rowDateKey = row.paymentDate
+          ? new Date(row.paymentDate).toISOString().split("T")[0]
+          : "";
         const collected =
-          Number(row.clearedMAD) || (Number(row.calculatedDelta) && Number(row.calculatedDelta) > 0 ? Number(row.calculatedDelta) : 0);
+          Number(row.clearedMAD) ||
+          (Number(row.calculatedDelta) && Number(row.calculatedDelta) > 0
+            ? Number(row.calculatedDelta)
+            : 0);
+
+        const isUnclosedTodayMorningOnly =
+          rowDateKey === todayUtcKey &&
+          row.eveningBalance == null &&
+          collected === 0;
+
+        if (isMultiDayRange && isUnclosedTodayMorningOnly) {
+          return;
+        }
+
+        if (isMultiDayRange) {
+          mgrMorningTarget += Number(row.expectedMAD) || 300;
+        } else {
+          const mb = Number(row.morningBalance) || 0;
+          if (mb < 0) mgrMorningTarget += Math.abs(mb);
+          else mgrMorningTarget += Number(row.expectedMAD) || 300;
+        }
+
         mgrEveningCollected += collected;
       });
 
@@ -938,30 +1002,26 @@ export async function GET(request: NextRequest) {
       const collectionRecoveryRate =
         mgrMorningTarget > 0 ? Number(((mgrEveningCollected / mgrMorningTarget) * 100).toFixed(1)) : 0;
 
-      // 2. Maintenance Durations per assigned vehicles
-      const maintenanceDurations: number[] = [];
-      activeAccidents.forEach((claim) => {
-        const col = claim.vehicle ? (vehicleCollectorMap.get(claim.vehicle.id) || "unassigned") : "unassigned";
-        if (!isMgr(col)) return;
-        const days = Math.max(0, (now.getTime() - new Date(claim.created_at).getTime()) / (1000 * 60 * 60 * 24));
-        maintenanceDurations.push(days);
-      });
-      repairTickets.forEach((ticket) => {
-        const col = vehicleCollectorMap.get(ticket.vehicle_id) || plateCollectorMap.get(ticket.plate_number) || "unassigned";
-        if (!isMgr(col)) return;
-        const start = new Date(ticket.started_at || ticket.created_at);
-        const end = ticket.resolved_at ? new Date(ticket.resolved_at) : now;
-        maintenanceDurations.push(Math.max(0, (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
-      });
+      // 2. Maintenance Durations per assigned vehicles (deduplicated strictly by vehicle_id)
+      const vehicleMaintDaysMap = new Map<string, number>();
       garageVehicles.forEach((v) => {
         const col = vehicleCollectorMap.get(v.id) || "unassigned";
         if (!isMgr(col)) return;
-        if (v.total_downtime_days && v.total_downtime_days > 0) {
-          maintenanceDurations.push(v.total_downtime_days);
-        } else {
-          maintenanceDurations.push(Math.max(0, (now.getTime() - new Date(v.updated_at).getTime()) / (1000 * 60 * 60 * 24)));
-        }
+        const days =
+          v.total_downtime_days && v.total_downtime_days > 0
+            ? v.total_downtime_days
+            : Math.max(0.5, (now.getTime() - new Date(v.updated_at).getTime()) / (1000 * 60 * 60 * 24));
+        vehicleMaintDaysMap.set(v.id, days);
       });
+      activeAccidents.forEach((claim) => {
+        const vId = claim.vehicle?.id || claim.vehicle_id;
+        if (!vId || vehicleMaintDaysMap.has(vId)) return;
+        const col = vehicleCollectorMap.get(vId) || "unassigned";
+        if (!isMgr(col)) return;
+        const days = Math.max(0.5, (now.getTime() - new Date(claim.created_at).getTime()) / (1000 * 60 * 60 * 24));
+        vehicleMaintDaysMap.set(vId, days);
+      });
+      const maintenanceDurations = Array.from(vehicleMaintDaysMap.values());
       const avgDaysInMaintenance =
         maintenanceDurations.length > 0
           ? Number((maintenanceDurations.reduce((a, b) => a + b, 0) / maintenanceDurations.length).toFixed(1))
@@ -1541,6 +1601,973 @@ export async function GET(request: NextRequest) {
       curr.setDate(curr.getDate() + 1);
     }
 
+    // ═══════════════════════════════════════════════════════════════════════
+    // 9. INDIVIDUAL 9-AVATAR PERFORMANCE STUDIO ENGINE (`agentProfiles`)
+    // Strictly aligned with confirmed GoCab role assignments:
+    //  - Kaoutar Ouardi: Individual Outbound Calls, Trainings Fixed & Conversion
+    //  - Nour Abouri: Brand & Traffic (Inbound Leads Generated + Global Team Conversion)
+    //  - Salma Abouri: Assurance, Sinistres & Support Garage (Sinistres, Garage ≤10j, Rappels Réparations, SLA Tickets)
+    //  - Ayoub Gsaib: Onboarding & Formation KYC (Présents, Précommandes/Affectations, Vélocité Parc ≤1j)
+    //  - Mohamed Aziz: Fleet Performance — Aziz Portfolio (52 véh.)
+    //  - Mehdi Elyattouti: Fleet Performance — Mehdi Portfolio (50 véh.)
+    //  - Hamza Rassid: Field Supervisor (4 KPIs Terrain + Compteur Individuel Hamza)
+    //  - Ayoub Rassid: Field Supervisor (4 KPIs Terrain + Compteur Individuel Ayoub)
+    //  - Mouad Koudia: Director of Operations (Score Composite Global 5 Pôles)
+    // ═══════════════════════════════════════════════════════════════════════
+    const dateKeysList = dailyTimeline.map((d) => d.date as string);
+
+    // A) Activity log attribution for Kaoutar vs Nour (preserves credit even after Ayoub Gsaib updates lead in Training)
+    const kaoutarCallLeadIds = new Set<string>();
+    const kaoutarFixedLeadIds = new Set<string>();
+    const kaoutarCallsByDate = new Map<string, Set<string>>();
+    const kaoutarFixedByDate = new Map<string, Set<string>>();
+
+    const nourCallLeadIds = new Set<string>();
+    const nourFixedLeadIds = new Set<string>();
+
+    (periodLeadActivityLogs as any[]).forEach((log) => {
+      const ag = (log.agent || "").toLowerCase();
+      const det = (log.detail || "").toLowerCase();
+      const dKey = log.created_at ? new Date(log.created_at).toISOString().split("T")[0] : "";
+      const isFixedLog = det.includes("training fixed") || det.includes("training_pipeline");
+
+      if (ag.includes("kaoutar")) {
+        kaoutarCallLeadIds.add(log.lead_id);
+        if (dKey) {
+          if (!kaoutarCallsByDate.has(dKey)) kaoutarCallsByDate.set(dKey, new Set());
+          kaoutarCallsByDate.get(dKey)!.add(log.lead_id);
+        }
+        if (isFixedLog) {
+          kaoutarFixedLeadIds.add(log.lead_id);
+          if (dKey) {
+            if (!kaoutarFixedByDate.has(dKey)) kaoutarFixedByDate.set(dKey, new Set());
+            kaoutarFixedByDate.get(dKey)!.add(log.lead_id);
+          }
+        }
+      } else if (ag.includes("nour")) {
+        nourCallLeadIds.add(log.lead_id);
+        if (isFixedLog) nourFixedLeadIds.add(log.lead_id);
+      }
+    });
+
+    // Kaoutar's individual calls & trainings fixed
+    const kaoutarLeadsInRange = allTrafficLeadsInRange.filter((l) => {
+      const h = (l.handled_by || "").toLowerCase();
+      const n = (l.notes || "").toLowerCase();
+      return (
+        h.includes("kaoutar") ||
+        n.includes("kaoutar") ||
+        kaoutarCallLeadIds.has(l.id) ||
+        kaoutarFixedLeadIds.has(l.id)
+      );
+    });
+    // Include leads in Training/Vehicle Assignment credited to Kaoutar via LeadActivityLog
+    const kaoutarExtraLogLeads = allLeads.filter(
+      (l) =>
+        (kaoutarCallLeadIds.has(l.id) || kaoutarFixedLeadIds.has(l.id)) &&
+        !kaoutarLeadsInRange.some((kl) => kl.id === l.id)
+    );
+    const kaoutarAllPeriodLeads = [...kaoutarLeadsInRange, ...kaoutarExtraLogLeads];
+    const kaoutarCallsCount = kaoutarAllPeriodLeads.length;
+    const kaoutarFixedCount = kaoutarAllPeriodLeads.filter(
+      (l) =>
+        l.brand_status === "Training fixed" ||
+        l.board_column === "TRAINING_PIPELINE" ||
+        l.board_column === "VEHICLE_ASSIGNMENT" ||
+        kaoutarFixedLeadIds.has(l.id)
+    ).length;
+    const kaoutarAttendedCount = kaoutarAllPeriodLeads.filter(isAttendedLead).length;
+    const kaoutarConvRate =
+      kaoutarCallsCount > 0 ? Number(((kaoutarFixedCount / kaoutarCallsCount) * 100).toFixed(1)) : 0;
+
+    const kaoutarCallsAtt = scaledCallsTarget > 0 ? (kaoutarCallsCount / scaledCallsTarget) * 100 : 0;
+    const kaoutarFixedAtt = scaledTrainingTarget > 0 ? (kaoutarFixedCount / scaledTrainingTarget) * 100 : 0;
+    const kaoutarConvAtt = (kaoutarConvRate / (targets.target_lead_conversion_rate || 30)) * 100;
+    const kaoutarAttainmentPct = Number(
+      (
+        (targets.weight_traffic_calls * Math.min(150, kaoutarCallsAtt) +
+          targets.weight_traffic_training * Math.min(150, kaoutarFixedAtt) +
+          targets.weight_traffic_conversion * Math.min(150, kaoutarConvAtt)) /
+        trafficWeightSum
+      ).toFixed(1)
+    );
+    const kaoutarBonusMAD = Math.min(1000, Math.round(1000 * (kaoutarAttainmentPct / 100)));
+
+    const kaoutarSeries = dateKeysList.map((dKey) => {
+      const snap = getTargetForDate(dKey, historyList, targets);
+      const directSet = new Set<string>(kaoutarCallsByDate.get(dKey) || []);
+      const fixedSet = new Set<string>(kaoutarFixedByDate.get(dKey) || []);
+      allTrafficLeadsInRange.forEach((l) => {
+        const ts = l.status_changed_at ? new Date(l.status_changed_at).toISOString().split("T")[0] : "";
+        if (ts === dKey && ((l.handled_by || "").toLowerCase().includes("kaoutar") || kaoutarCallLeadIds.has(l.id))) {
+          directSet.add(l.id);
+          if (l.brand_status === "Training fixed") fixedSet.add(l.id);
+        }
+      });
+      return {
+        date: dKey,
+        actual: directSet.size,
+        target: snap.target_daily_calls,
+        secondary: fixedSet.size,
+        unit: "appels",
+      };
+    });
+
+    // B) Nour Abouri — Brand & Traffic (Inbound Leads Generated + Global Team Conversion)
+    const inboundLeadsInRange = allLeads.filter((l) => {
+      if (!l.created_at) return false;
+      const cd = new Date(l.created_at);
+      return cd >= startDate && cd <= endDate;
+    });
+    const inboundLeadsCount = inboundLeadsInRange.length;
+    const nourDirectLeads = allTrafficLeadsInRange.filter((l) => {
+      const h = (l.handled_by || "").toLowerCase();
+      return h.includes("nour") || nourCallLeadIds.has(l.id);
+    });
+    const nourDirectCalls = Math.max(nourDirectLeads.length, nourCallLeadIds.size);
+
+    const inboundTarget = Math.max(1, scaledCallsTarget);
+    const nourInboundAtt = (inboundLeadsCount / inboundTarget) * 100;
+    const nourTeamFixedAtt = scaledTrainingTarget > 0 ? (trafficTrainingFixed / scaledTrainingTarget) * 100 : 0;
+    const nourTeamConvAtt = (trafficTrainingFixedRate / (targets.target_lead_conversion_rate || 30)) * 100;
+    const nourAttainmentPct = Number(
+      (
+        (40 * Math.min(150, nourInboundAtt) +
+          40 * Math.min(150, nourTeamFixedAtt) +
+          20 * Math.min(150, nourTeamConvAtt)) /
+        100
+      ).toFixed(1)
+    );
+    const nourBonusMAD = Math.min(1000, Math.round(1000 * (nourAttainmentPct / 100)));
+
+    const nourSeries = dateKeysList.map((dKey) => {
+      const snap = getTargetForDate(dKey, historyList, targets);
+      const dayInbound = inboundLeadsInRange.filter(
+        (l) => l.created_at && new Date(l.created_at).toISOString().split("T")[0] === dKey
+      ).length;
+      const dayTeamFixed = allTrafficLeadsInRange.filter(
+        (l) =>
+          l.brand_status === "Training fixed" &&
+          l.status_changed_at &&
+          new Date(l.status_changed_at).toISOString().split("T")[0] === dKey
+      ).length;
+      return {
+        date: dKey,
+        actual: dayInbound,
+        target: snap.target_daily_calls,
+        secondary: dayTeamFixed,
+        unit: "leads générés",
+      };
+    });
+
+    // C) Salma Abouri — Assurance, Sinistres & Support Garage
+    const todayDateStr = now.toISOString().split("T")[0];
+    const totalClaimsCount = (allAccidentClaims as any[]).length;
+    const closedClaimsCount = (allAccidentClaims as any[]).filter(
+      (c) => c.timeline_step === "VEHICLE_BACK"
+    ).length;
+    const activeClaimsCount = totalClaimsCount - closedClaimsCount;
+    // Active claims updated within <= 7 days OR closed claims count as on-schedule dossier management
+    const claimsOnTrackCount = (allAccidentClaims as any[]).filter((c) => {
+      if (c.timeline_step === "VEHICLE_BACK") return true;
+      const upd = new Date(c.step_updated_at || c.updated_at || c.created_at);
+      const daysSinceUpdate = (now.getTime() - upd.getTime()) / (1000 * 60 * 60 * 24);
+      return daysSinceUpdate <= 7;
+    }).length;
+    const claimsFollowupRate =
+      totalClaimsCount > 0 ? Number(((claimsOnTrackCount / totalClaimsCount) * 100).toFixed(1)) : 100;
+    const claimsFollowupAtt = Math.min(150, Number(((claimsFollowupRate / 85) * 100).toFixed(1)));
+
+    const totalRemindersCount = (allRepairReminders as any[]).length;
+    const overdueRemindersCount = (allRepairReminders as any[]).filter(
+      (r) => r.status === "PENDING" && r.reminder_date && r.reminder_date < todayDateStr
+    ).length;
+    const onTimeRemindersCount = Math.max(0, totalRemindersCount - overdueRemindersCount);
+    const remindersOnTimeRate =
+      totalRemindersCount > 0 ? Number(((onTimeRemindersCount / totalRemindersCount) * 100).toFixed(1)) : 100;
+    const remindersAtt = Math.min(150, Number(((remindersOnTimeRate / 90) * 100).toFixed(1)));
+
+    const salmaGarageAvgDays = allFleet.avgDaysInMaintenance;
+    const salmaGarageAtt = allFleet.maintenanceAttainmentPct;
+    const salmaTicketsRate = ticketResolutionRate;
+    const salmaTicketsAtt = ticketResolutionAttainmentPct;
+
+    const salmaAttainmentPct = Number(
+      (
+        0.30 * Math.min(150, claimsFollowupAtt) +
+        0.25 * Math.min(150, salmaGarageAtt) +
+        0.25 * Math.min(150, remindersAtt) +
+        0.20 * Math.min(150, salmaTicketsAtt)
+      ).toFixed(1)
+    );
+    const salmaBonusMAD = Math.min(1000, Math.round(1000 * (salmaAttainmentPct / 100)));
+
+    const salmaSeries = dateKeysList.map((dKey) => {
+      const dayClaimsMoved = (allAccidentClaims as any[]).filter((c) => {
+        const uKey = c.updated_at ? new Date(c.updated_at).toISOString().split("T")[0] : "";
+        const sKey = c.step_updated_at ? new Date(c.step_updated_at).toISOString().split("T")[0] : "";
+        return uKey === dKey || sKey === dKey;
+      }).length;
+      const dayTicketsResolved = allPeriodTickets.filter((t) => {
+        const rKey = t.resolved_at ? new Date(t.resolved_at).toISOString().split("T")[0] : "";
+        const cKey = t.created_at ? new Date(t.created_at).toISOString().split("T")[0] : "";
+        return rKey === dKey || (t.status === "RESOLVED" && cKey === dKey);
+      }).length;
+      return {
+        date: dKey,
+        actual: dayClaimsMoved + dayTicketsResolved,
+        target: 4,
+        secondary: dayClaimsMoved,
+        unit: "dossiers & SAV",
+      };
+    });
+
+    // D) Ayoub Gsaib — Onboarding Specialist (Daily Present & Assigned Timeline)
+    const ayoubGsaibSeries = dateKeysList.map((dKey) => {
+      const snap = getTargetForDate(dKey, historyList, targets);
+      const dayAttended = trainingLeads.filter((l) => {
+        if (!isAttendedLead(l)) return false;
+        const pKey = l.presence_confirmed_at ? new Date(l.presence_confirmed_at).toISOString().split("T")[0] : "";
+        const rKey = l.reminder_date ? new Date(l.reminder_date).toISOString().split("T")[0] : "";
+        const sKey = l.status_changed_at ? new Date(l.status_changed_at).toISOString().split("T")[0] : "";
+        return pKey === dKey || (!pKey && rKey === dKey) || (!pKey && !rKey && sKey === dKey);
+      }).length;
+      const dayAssignedPre = trainingLeads.filter((l) => {
+        const isConv =
+          l.board_column === "VEHICLE_ASSIGNMENT" ||
+          l.training_status === "Assign vehicle" ||
+          l.training_status === "Accept offer" ||
+          l.training_status === "Preorder";
+        if (!isConv) return false;
+        const sKey = l.status_changed_at ? new Date(l.status_changed_at).toISOString().split("T")[0] : "";
+        const uKey = l.updated_at ? new Date(l.updated_at).toISOString().split("T")[0] : "";
+        return sKey === dKey || (!sKey && uKey === dKey);
+      }).length;
+      return {
+        date: dKey,
+        actual: dayAttended,
+        target: snap.target_daily_attended,
+        secondary: dayAssignedPre,
+        unit: "présents",
+      };
+    });
+
+    // E) Aziz & Mehdi Individual Daily Collection Curves
+    const buildFleetManagerSeries = (mgrKey: "aziz" | "mehdi") =>
+      dateKeysList.map((dKey) => {
+        let dayExp = 0;
+        let dayCol = 0;
+        paymentLedgers.forEach((row) => {
+          const rKey = row.paymentDate ? new Date(row.paymentDate).toISOString().split("T")[0] : "";
+          if (rKey !== dKey) return;
+          const vId = row.driver?.assignedVehicle?.id;
+          const col = vId ? (vehicleCollectorMap.get(vId) || "aziz") : "aziz";
+          if (col !== mgrKey) return;
+          dayExp += Number(row.expectedMAD) || 300;
+          dayCol +=
+            Number(row.clearedMAD) ||
+            (Number(row.calculatedDelta) && Number(row.calculatedDelta) > 0
+              ? Number(row.calculatedDelta)
+              : 0);
+        });
+        const pct = dayExp > 0 ? Math.min(120, Math.round((dayCol / dayExp) * 100)) : 0;
+        return {
+          date: dKey,
+          actual: pct,
+          target: targetMaxCollectionRate,
+          secondary: Math.round(dayCol / 100),
+          unit: "% cash",
+        };
+      });
+
+    const azizSeries = buildFleetManagerSeries("aziz");
+    const mehdiSeries = buildFleetManagerSeries("mehdi");
+
+    // F) Hamza Rassid vs Ayoub Rassid Individual Field Supervisor Attribution
+    const buildFieldSupervisorProfile = (supKey: "hamza" | "ayoub_rassid") => {
+      const matchTask = (assignedTo: string | null | undefined) => {
+        const a = (assignedTo || "").toLowerCase();
+        return supKey === "hamza" ? a.includes("hamza") : a.includes("ayoub");
+      };
+      const matchInspector = (inspName: string | null | undefined) => {
+        const a = (inspName || "").toLowerCase();
+        return supKey === "hamza" ? a.includes("hamza") : a.includes("ayoub");
+      };
+
+      const myTasks = fieldTasks.filter((t) => matchTask(t.assigned_to));
+      const myCompleted = myTasks.filter((t) => t.status === "Completed" || t.status === "COMPLETED");
+      const myHoursList = myCompleted.map((task) => {
+        if (task.recovery_duration_hours && task.recovery_duration_hours > 0) return task.recovery_duration_hours;
+        if (task.completed_at) {
+          return Math.max(0.2, (new Date(task.completed_at).getTime() - new Date(task.created_at).getTime()) / (1000 * 60 * 60));
+        }
+        return task.duration_hours || 2.0;
+      });
+      const myAvgHours =
+        myHoursList.length > 0
+          ? Number((myHoursList.reduce((a, b) => a + b, 0) / myHoursList.length).toFixed(1))
+          : avgHoursMissionCompletion;
+
+      const myMissionAtt =
+        myAvgHours <= targetMaxMissionHours
+          ? Math.min(120, Number((100 + (targetMaxMissionHours - myAvgHours) * 10).toFixed(1)))
+          : Math.max(0, Number(((targetMaxMissionHours / myAvgHours) * 100).toFixed(1)));
+
+      const myInspectionsCount = inspections.filter((i) => matchInspector(i.inspector_name)).length;
+
+      const myCompositeAtt = Number(
+        (
+          (targets.weight_field_mission * Math.min(150, myMissionAtt) +
+            targets.weight_field_attestation * Math.min(150, attestationAttainmentPct) +
+            targets.weight_field_tickets * Math.min(150, ticketResolutionAttainmentPct) +
+            targets.weight_field_missing_docs * Math.min(150, missingDocsAttainmentPct)) /
+          fieldWeightSum
+        ).toFixed(1)
+      );
+      const myBonusMAD = Math.min(1000, Math.round(1000 * (myCompositeAtt / 100)));
+
+      const mySeries = dateKeysList.map((dKey) => {
+        const dayDone = myCompleted.filter((t) => {
+          const cKey = t.completed_at
+            ? new Date(t.completed_at).toISOString().split("T")[0]
+            : t.created_at
+            ? new Date(t.created_at).toISOString().split("T")[0]
+            : "";
+          return cKey === dKey;
+        }).length;
+        const dayInsp = inspections.filter(
+          (i) =>
+            matchInspector(i.inspector_name) &&
+            i.inspection_date &&
+            new Date(i.inspection_date).toISOString().split("T")[0] === dKey
+        ).length;
+        return {
+          date: dKey,
+          actual: dayDone + dayInsp,
+          target: 3,
+          secondary: dayInsp,
+          unit: "interventions",
+        };
+      });
+
+      const supLabel = supKey === "hamza" ? "Hamza" : "Ayoub R.";
+      return {
+        missionsDone: myCompleted.length,
+        missionsTotal: myTasks.length,
+        inspectionsDone: myInspectionsCount,
+        avgHours: myAvgHours,
+        missionAtt: myMissionAtt,
+        attainmentPct: myCompositeAtt,
+        bonusMAD: myBonusMAD,
+        series: mySeries,
+        details: [
+          {
+            kpi: `Temps Moyen Mission ${supLabel} (≤ ${targetMaxMissionHours}h)`,
+            actual: `${myAvgHours} h (${myCompleted.length} finies)`,
+            target: `≤ ${targetMaxMissionHours} h`,
+            rawAttainmentPct: Number(myMissionAtt.toFixed(1)),
+            weightPct: targets.weight_field_mission,
+          },
+          {
+            kpi: `Attestations Générées à Temps (≥ ${targetAttestationOnTimeRate}%)`,
+            actual: `${attestationOnTimeRate}%`,
+            target: `≥ ${targetAttestationOnTimeRate}%`,
+            rawAttainmentPct: Number(attestationAttainmentPct.toFixed(1)),
+            weightPct: targets.weight_field_attestation,
+          },
+          {
+            kpi: `Tickets Support Résolus (≥ ${targetTicketResolutionRate}%)`,
+            actual: `${ticketResolutionRate}%`,
+            target: `≥ ${targetTicketResolutionRate}%`,
+            rawAttainmentPct: Number(ticketResolutionAttainmentPct.toFixed(1)),
+            weightPct: targets.weight_field_tickets,
+          },
+          {
+            kpi: `Véhicules Docs Manquants (≤ ${targetMaxMissingDocsDays}j)`,
+            actual: `${avgDaysMissingDocs} jours`,
+            target: `≤ ${targetMaxMissingDocsDays} jours`,
+            rawAttainmentPct: Number(missingDocsAttainmentPct.toFixed(1)),
+            weightPct: targets.weight_field_missing_docs,
+          },
+        ],
+      };
+    };
+
+    const hamzaSup = buildFieldSupervisorProfile("hamza");
+    const ayoubRassidSup = buildFieldSupervisorProfile("ayoub_rassid");
+
+    // G) Mouad Koudia — Director of Operations Composite across all 5 Poles
+    const mouadAttainmentPct = Number(
+      (
+        (kaoutarAttainmentPct * 0.5 + nourAttainmentPct * 0.5) * 0.20 +
+        onboardingTeamAttainmentPct * 0.20 +
+        ((azizFleet.teamAttainmentPct + mehdiFleet.teamAttainmentPct) / 2) * 0.25 +
+        salmaAttainmentPct * 0.15 +
+        fieldSupervisorTeamAttainmentPct * 0.20
+      ).toFixed(1)
+    );
+    const mouadBonusMAD = Math.min(1000, Math.round(1000 * (mouadAttainmentPct / 100)));
+
+    const mouadSeries = dateKeysList.map((dKey, idx) => {
+      const kPct = kaoutarSeries[idx]?.target > 0 ? Math.min(130, (kaoutarSeries[idx].actual / kaoutarSeries[idx].target) * 100) : 80;
+      const oPct = ayoubGsaibSeries[idx]?.target > 0 ? Math.min(130, (ayoubGsaibSeries[idx].actual / ayoubGsaibSeries[idx].target) * 100) : 75;
+      const fPct = ((azizSeries[idx]?.actual || 0) + (mehdiSeries[idx]?.actual || 0)) / 2;
+      const scoreDay = Math.round(0.35 * kPct + 0.30 * oPct + 0.35 * (fPct > 0 ? Math.min(120, (fPct / 50) * 100) : 75));
+      return {
+        date: dKey,
+        actual: scoreDay,
+        target: 100,
+        secondary: Math.round((dailyTimeline[idx]?.collectedMAD || 0) / 1000),
+        unit: "pts ops",
+      };
+    });
+
+    // Compute clean Rank #1..#9 strictly among the 9 GoCab team avatars
+    const rawNineRoster = [
+      { key: "nour", attainmentPct: nourAttainmentPct },
+      { key: "kaoutar", attainmentPct: kaoutarAttainmentPct },
+      { key: "salma", attainmentPct: salmaAttainmentPct },
+      { key: "ayoub_gsaib", attainmentPct: onboardingTeamAttainmentPct },
+      { key: "aziz", attainmentPct: azizFleet.teamAttainmentPct },
+      { key: "mehdi", attainmentPct: mehdiFleet.teamAttainmentPct },
+      { key: "hamza", attainmentPct: hamzaSup.attainmentPct },
+      { key: "ayoub_rassid", attainmentPct: ayoubRassidSup.attainmentPct },
+      { key: "mouad", attainmentPct: mouadAttainmentPct },
+    ].sort((a, b) => b.attainmentPct - a.attainmentPct);
+
+    const rankByKey: Record<string, number> = {};
+    rawNineRoster.forEach((item, index) => {
+      rankByKey[item.key] = index + 1;
+    });
+
+    const agentProfiles = {
+      kaoutar: {
+        personaId: "kaoutar",
+        departmentTag: "Prospection & Qualification Téléphonique",
+        actionTab: "leads",
+        actionLabel: "Ouvrir mes Prospects",
+        emblemTitle: "Acquisition Pro",
+        attainmentPct: kaoutarAttainmentPct,
+        bonusMAD: kaoutarBonusMAD,
+        rank: rankByKey.kaoutar,
+        heroStats: [
+          {
+            label: "Mes Appels",
+            value: String(kaoutarCallsCount),
+            dotColor: "#6EA2F5",
+            progressPct: Math.min(100, kaoutarCallsAtt),
+          },
+          {
+            label: "Mes Fixées",
+            value: String(kaoutarFixedCount),
+            dotColor: "#C8DF66",
+            progressPct: Math.min(100, kaoutarFixedAtt),
+          },
+          {
+            label: "Ma Conversion",
+            value: `${kaoutarConvRate}%`,
+            dotColor: "#34D399",
+            progressPct: Math.min(100, kaoutarConvAtt),
+          },
+          {
+            label: "Présents Issus",
+            value: String(kaoutarAttendedCount),
+            dotColor: "#F59E0B",
+            progressPct: Math.min(100, (kaoutarAttendedCount / Math.max(1, kaoutarFixedCount)) * 100),
+          },
+        ],
+        series: kaoutarSeries,
+        details: [
+          {
+            title: "Appels de Prospection Réalisés (Kaoutar)",
+            subtitle: `Pondération ${targets.weight_traffic_calls}% · Acquisition Individuelle`,
+            actualLabel: `${kaoutarCallsCount} appels`,
+            targetLabel: `Cible ${scaledCallsTarget} appels (${Number(kaoutarCallsAtt.toFixed(1))}%)`,
+            attainmentPct: Number(kaoutarCallsAtt.toFixed(1)),
+            weightPct: targets.weight_traffic_calls,
+          },
+          {
+            title: "Formations Fixées (Kaoutar)",
+            subtitle: `Pondération ${targets.weight_traffic_training}% · Acquisition Individuelle`,
+            actualLabel: `${kaoutarFixedCount} fixées`,
+            targetLabel: `Cible ${scaledTrainingTarget} fixées (${Number(kaoutarFixedAtt.toFixed(1))}%)`,
+            attainmentPct: Number(kaoutarFixedAtt.toFixed(1)),
+            weightPct: targets.weight_traffic_training,
+          },
+          {
+            title: "Taux de Conversion Appel → Formation",
+            subtitle: `Pondération ${targets.weight_traffic_conversion}% · Qualité Qualification`,
+            actualLabel: `${kaoutarConvRate}%`,
+            targetLabel: `Cible ≥ ${targets.target_lead_conversion_rate || 30}% (${Number(kaoutarConvAtt.toFixed(1))}%)`,
+            attainmentPct: Number(kaoutarConvAtt.toFixed(1)),
+            weightPct: targets.weight_traffic_conversion,
+          },
+        ],
+      },
+      nour: {
+        personaId: "nour",
+        departmentTag: "Brand Management & Génération de Trafic",
+        actionTab: "leads",
+        actionLabel: "Ouvrir Campagnes & Leads",
+        emblemTitle: "Brand & Trafic",
+        attainmentPct: nourAttainmentPct,
+        bonusMAD: nourBonusMAD,
+        rank: rankByKey.nour,
+        heroStats: [
+          {
+            label: "Leads Générés",
+            value: String(inboundLeadsCount),
+            dotColor: "#6EA2F5",
+            progressPct: Math.min(100, nourInboundAtt),
+          },
+          {
+            label: "Fixées Équipe",
+            value: String(trafficTrainingFixed),
+            dotColor: "#C8DF66",
+            progressPct: Math.min(100, nourTeamFixedAtt),
+          },
+          {
+            label: "Conv. Globale",
+            value: `${trafficTrainingFixedRate}%`,
+            dotColor: "#34D399",
+            progressPct: Math.min(100, nourTeamConvAtt),
+          },
+          {
+            label: "Appels Nour",
+            value: String(nourDirectCalls),
+            dotColor: "#F59E0B",
+            progressPct: Math.min(100, Math.max(25, nourDirectCalls * 2)),
+          },
+        ],
+        series: nourSeries,
+        details: [
+          {
+            title: "Volume de Leads Générés (Inbound Campagnes)",
+            subtitle: "Pondération 40% · Brand & Acquisition Trafic",
+            actualLabel: `${inboundLeadsCount} leads`,
+            targetLabel: `Cible ${inboundTarget} leads (${Number(nourInboundAtt.toFixed(1))}%)`,
+            attainmentPct: Number(nourInboundAtt.toFixed(1)),
+            weightPct: 40,
+          },
+          {
+            title: "Formations Fixées Équipe (Funnel Global)",
+            subtitle: "Pondération 40% · Performance Équipe Acquisition",
+            actualLabel: `${trafficTrainingFixed} fixées`,
+            targetLabel: `Cible ${scaledTrainingTarget} fixées (${Number(nourTeamFixedAtt.toFixed(1))}%)`,
+            attainmentPct: Number(nourTeamFixedAtt.toFixed(1)),
+            weightPct: 40,
+          },
+          {
+            title: "Taux de Conversion Global Trafic → Formation",
+            subtitle: "Pondération 20% · Qualité du Trafic & Campagnes",
+            actualLabel: `${trafficTrainingFixedRate}%`,
+            targetLabel: `Cible ≥ ${targets.target_lead_conversion_rate || 30}% (${Number(nourTeamConvAtt.toFixed(1))}%)`,
+            attainmentPct: Number(nourTeamConvAtt.toFixed(1)),
+            weightPct: 20,
+          },
+        ],
+      },
+      salma: {
+        personaId: "salma",
+        departmentTag: "Assurance, Sinistres & Support Garage",
+        actionTab: "insurance",
+        actionLabel: "Ouvrir Sinistres & Assurance",
+        emblemTitle: "Pôle Sinistres",
+        attainmentPct: salmaAttainmentPct,
+        bonusMAD: salmaBonusMAD,
+        rank: rankByKey.salma,
+        heroStats: [
+          {
+            label: "Sinistres Suivis",
+            value: `${claimsFollowupRate}%`,
+            dotColor: "#C8DF66",
+            progressPct: Math.min(100, claimsFollowupRate),
+          },
+          {
+            label: "Dossiers Actifs",
+            value: `${activeClaimsCount} véh.`,
+            dotColor: "#6EA2F5",
+            progressPct: Math.min(100, (closedClaimsCount / Math.max(1, totalClaimsCount)) * 100),
+          },
+          {
+            label: "Rappels à Jour",
+            value: `${remindersOnTimeRate}%`,
+            dotColor: "#34D399",
+            progressPct: Math.min(100, remindersOnTimeRate),
+          },
+          {
+            label: "SLA Tickets",
+            value: `${salmaTicketsRate}%`,
+            dotColor: "#F59E0B",
+            progressPct: Math.min(100, salmaTicketsRate),
+          },
+        ],
+        series: salmaSeries,
+        details: [
+          {
+            title: "Suivi & Avancement Dossiers Sinistres (≤ 7j / étape)",
+            subtitle: "Pondération 30% · Assurance & Indemnisations",
+            actualLabel: `${claimsFollowupRate}% (${closedClaimsCount} clôturés / ${activeClaimsCount} actifs)`,
+            targetLabel: `Cible ≥ 85% (${claimsFollowupAtt}%)`,
+            attainmentPct: claimsFollowupAtt,
+            weightPct: 30,
+          },
+          {
+            title: `Délai Moyen Immobilisation Garage (≤ ${maxDaysInMaintenance}j)`,
+            subtitle: "Pondération 25% · Rotation Véhicules Sinistrés",
+            actualLabel: `${salmaGarageAvgDays}j (${allFleet.carsInMaintenanceCount} véh. garage)`,
+            targetLabel: `Cible ≤ ${maxDaysInMaintenance} jours (${salmaGarageAtt}%)`,
+            attainmentPct: salmaGarageAtt,
+            weightPct: 25,
+          },
+          {
+            title: "Rappels Réparations Planifiés à Jour (≥ 90%)",
+            subtitle: "Pondération 25% · Planification Carrosserie & Garage",
+            actualLabel: `${remindersOnTimeRate}% (${onTimeRemindersCount}/${totalRemindersCount} à jour)`,
+            targetLabel: `Cible ≥ 90% (${remindersAtt}%)`,
+            attainmentPct: remindersAtt,
+            weightPct: 25,
+          },
+          {
+            title: `SLA Résolution Tickets Support & Garage (≥ ${targetTicketResolutionRate}%)`,
+            subtitle: "Pondération 20% · Assistance Chauffeurs & Garage",
+            actualLabel: `${salmaTicketsRate}% (${ticketsResolvedCount}/${ticketsTotalCount})`,
+            targetLabel: `Cible ≥ ${targetTicketResolutionRate}% (${salmaTicketsAtt}%)`,
+            attainmentPct: salmaTicketsAtt,
+            weightPct: 20,
+          },
+        ],
+      },
+      ayoub_gsaib: {
+        personaId: "ayoub_gsaib",
+        departmentTag: "Formation, KYC & Affectation Véhicules",
+        actionTab: "training",
+        actionLabel: "Ouvrir la Formation",
+        emblemTitle: "Coach Onboarding",
+        attainmentPct: onboardingTeamAttainmentPct,
+        bonusMAD: onboardingBonusEarnedMAD,
+        rank: rankByKey.ayoub_gsaib,
+        heroStats: [
+          {
+            label: "Présents",
+            value: String(onboardingAttendedCount),
+            dotColor: "#6EA2F5",
+            progressPct: Math.min(100, attendedAttainment),
+          },
+          {
+            label: "Affectés & Préc.",
+            value: String(onboardingPreorderAssignedTotal),
+            dotColor: "#C8DF66",
+            progressPct: Math.min(100, preordersAttainment),
+          },
+          {
+            label: "Show-up",
+            value: `${onboardingShowupRate}%`,
+            dotColor: "#34D399",
+            progressPct: Math.min(100, (onboardingShowupRate / 65) * 100),
+          },
+          {
+            label: "Vélocité Parc",
+            value: `${avgDaysCarAvailable}j`,
+            dotColor: "#F59E0B",
+            progressPct: Math.min(100, velocityScorePct),
+          },
+        ],
+        series: ayoubGsaibSeries,
+        details: [
+          {
+            title: "Présents en Session de Formation (Show-up 65%)",
+            subtitle: `Pondération ${targets.weight_onboarding_attended}% · Formation & KYC`,
+            actualLabel: `${onboardingAttendedCount} présents`,
+            targetLabel: `Cible ${scaledAttendedTarget} présents (${Number(attendedAttainment.toFixed(1))}%)`,
+            attainmentPct: Number(attendedAttainment.toFixed(1)),
+            weightPct: targets.weight_onboarding_attended,
+          },
+          {
+            title: "Précommandes & Véhicules Affectés",
+            subtitle: `Pondération ${targets.weight_onboarding_preorders}% · Conversion Contrats`,
+            actualLabel: `${onboardingPreorderAssignedTotal} (${onboardingAssignedCount} affect. + ${onboardingPreordersCount} précom.)`,
+            targetLabel: `Cible ${scaledPreordersTarget} (${Number(preordersAttainment.toFixed(1))}%)`,
+            attainmentPct: Number(preordersAttainment.toFixed(1)),
+            weightPct: targets.weight_onboarding_preorders,
+          },
+          {
+            title: "Vélocité Véhicule Disponible au Parc (≤ 1.0j)",
+            subtitle: `Pondération ${targets.weight_onboarding_velocity}% · Rotation Stock`,
+            actualLabel: `${avgDaysCarAvailable} jour(s)`,
+            targetLabel: `Cible ≤ 1.0 jour (${Number(velocityScorePct.toFixed(1))}%)`,
+            attainmentPct: Number(velocityScorePct.toFixed(1)),
+            weightPct: targets.weight_onboarding_velocity,
+          },
+        ],
+      },
+      aziz: {
+        personaId: "aziz",
+        departmentTag: `Performance Flotte · Portefeuille Mohamed Aziz (${azizFleet.vehiclesCount} véh.)`,
+        actionTab: "performance",
+        actionLabel: "Ouvrir Encaissements Aziz",
+        emblemTitle: `Flotte Aziz (${azizFleet.vehiclesCount})`,
+        attainmentPct: azizFleet.teamAttainmentPct,
+        bonusMAD: azizFleet.bonusEarnedMAD,
+        rank: rankByKey.aziz,
+        heroStats: [
+          {
+            label: "Recouvrement",
+            value: `${azizFleet.collectionRecoveryRate}%`,
+            dotColor: "#C8DF66",
+            progressPct: Math.min(100, azizFleet.collectionAttainmentPct),
+          },
+          {
+            label: "Encaissé Aziz",
+            value:
+              azizFleet.totalEveningCollectedMAD >= 1000
+                ? `${(azizFleet.totalEveningCollectedMAD / 1000).toFixed(1)}k DH`
+                : `${Math.round(azizFleet.totalEveningCollectedMAD)} DH`,
+            dotColor: "#34D399",
+            progressPct: Math.min(100, azizFleet.collectionRecoveryRate * 1.5),
+          },
+          {
+            label: "Portefeuille",
+            value: `${azizFleet.vehiclesCount} véh.`,
+            dotColor: "#6EA2F5",
+            progressPct: 100,
+          },
+          {
+            label: "Garage Aziz",
+            value: `${azizFleet.carsInMaintenanceCount}v · ${azizFleet.avgDaysInMaintenance}j`,
+            dotColor: "#F59E0B",
+            progressPct: Math.max(15, Math.min(100, azizFleet.maintenanceAttainmentPct)),
+          },
+        ],
+        series: azizSeries,
+        details: azizFleet.calculationDetails.map((c: any) => ({
+          title: c.kpi,
+          subtitle: `Pondération ${c.weightPct}% · Portefeuille Aziz (${azizFleet.vehiclesCount} véh.)`,
+          actualLabel: c.actual,
+          targetLabel: `Cible ${c.target} (${c.rawAttainmentPct}%)`,
+          attainmentPct: Number(c.rawAttainmentPct || 0),
+          weightPct: c.weightPct,
+        })),
+      },
+      mehdi: {
+        personaId: "mehdi",
+        departmentTag: `Performance Flotte · Portefeuille Mehdi Elyattouti (${mehdiFleet.vehiclesCount} véh.)`,
+        actionTab: "performance",
+        actionLabel: "Ouvrir Encaissements Mehdi",
+        emblemTitle: `Flotte Mehdi (${mehdiFleet.vehiclesCount})`,
+        attainmentPct: mehdiFleet.teamAttainmentPct,
+        bonusMAD: mehdiFleet.bonusEarnedMAD,
+        rank: rankByKey.mehdi,
+        heroStats: [
+          {
+            label: "Recouvrement",
+            value: `${mehdiFleet.collectionRecoveryRate}%`,
+            dotColor: "#C8DF66",
+            progressPct: Math.min(100, mehdiFleet.collectionAttainmentPct),
+          },
+          {
+            label: "Encaissé Mehdi",
+            value:
+              mehdiFleet.totalEveningCollectedMAD >= 1000
+                ? `${(mehdiFleet.totalEveningCollectedMAD / 1000).toFixed(1)}k DH`
+                : `${Math.round(mehdiFleet.totalEveningCollectedMAD)} DH`,
+            dotColor: "#34D399",
+            progressPct: Math.min(100, mehdiFleet.collectionRecoveryRate * 1.5),
+          },
+          {
+            label: "Portefeuille",
+            value: `${mehdiFleet.vehiclesCount} véh.`,
+            dotColor: "#6EA2F5",
+            progressPct: 100,
+          },
+          {
+            label: "Garage Mehdi",
+            value: `${mehdiFleet.carsInMaintenanceCount}v · ${mehdiFleet.avgDaysInMaintenance}j`,
+            dotColor: "#F59E0B",
+            progressPct: Math.max(15, Math.min(100, mehdiFleet.maintenanceAttainmentPct)),
+          },
+        ],
+        series: mehdiSeries,
+        details: mehdiFleet.calculationDetails.map((c: any) => ({
+          title: c.kpi,
+          subtitle: `Pondération ${c.weightPct}% · Portefeuille Mehdi (${mehdiFleet.vehiclesCount} véh.)`,
+          actualLabel: c.actual,
+          targetLabel: `Cible ${c.target} (${c.rawAttainmentPct}%)`,
+          attainmentPct: Number(c.rawAttainmentPct || 0),
+          weightPct: c.weightPct,
+        })),
+      },
+      hamza: {
+        personaId: "hamza",
+        departmentTag: "Supervision Terrain & Inspections Flotte (Hamza Rassid)",
+        actionTab: "field",
+        actionLabel: "Ouvrir Missions Terrain",
+        emblemTitle: "Terrain · Hamza",
+        attainmentPct: hamzaSup.attainmentPct,
+        bonusMAD: hamzaSup.bonusMAD,
+        rank: rankByKey.hamza,
+        heroStats: [
+          {
+            label: "Mes Missions",
+            value: `${hamzaSup.missionsDone}/${hamzaSup.missionsTotal}`,
+            dotColor: "#C8DF66",
+            progressPct: Math.min(100, Math.max(25, hamzaSup.missionAtt)),
+          },
+          {
+            label: "Délai Hamza",
+            value: `${hamzaSup.avgHours}h`,
+            dotColor: "#6EA2F5",
+            progressPct: Math.min(100, hamzaSup.missionAtt),
+          },
+          {
+            label: "Mes Inspections",
+            value: String(hamzaSup.inspectionsDone),
+            dotColor: "#34D399",
+            progressPct: Math.min(100, attestationOnTimeRate),
+          },
+          {
+            label: "Tickets SAV",
+            value: `${ticketResolutionRate}%`,
+            dotColor: "#F59E0B",
+            progressPct: Math.min(100, ticketResolutionRate),
+          },
+        ],
+        series: hamzaSup.series,
+        details: hamzaSup.details.map((c) => ({
+          title: c.kpi,
+          subtitle: `Pondération ${c.weightPct}% · Supervision Terrain`,
+          actualLabel: c.actual,
+          targetLabel: `Cible ${c.target} (${c.rawAttainmentPct}%)`,
+          attainmentPct: c.rawAttainmentPct,
+          weightPct: c.weightPct,
+        })),
+      },
+      ayoub_rassid: {
+        personaId: "ayoub_rassid",
+        departmentTag: "Supervision Terrain & Interventions Flotte (Ayoub Rassid)",
+        actionTab: "field",
+        actionLabel: "Ouvrir Missions Terrain",
+        emblemTitle: "Terrain · Ayoub R.",
+        attainmentPct: ayoubRassidSup.attainmentPct,
+        bonusMAD: ayoubRassidSup.bonusMAD,
+        rank: rankByKey.ayoub_rassid,
+        heroStats: [
+          {
+            label: "Mes Missions",
+            value: `${ayoubRassidSup.missionsDone}/${ayoubRassidSup.missionsTotal}`,
+            dotColor: "#C8DF66",
+            progressPct: Math.min(100, Math.max(25, ayoubRassidSup.missionAtt)),
+          },
+          {
+            label: "Délai Ayoub",
+            value: `${ayoubRassidSup.avgHours}h`,
+            dotColor: "#6EA2F5",
+            progressPct: Math.min(100, ayoubRassidSup.missionAtt),
+          },
+          {
+            label: "Attestations",
+            value: `${attestationOnTimeRate}%`,
+            dotColor: "#34D399",
+            progressPct: Math.min(100, attestationOnTimeRate),
+          },
+          {
+            label: "Tickets SAV",
+            value: `${ticketResolutionRate}%`,
+            dotColor: "#F59E0B",
+            progressPct: Math.min(100, ticketResolutionRate),
+          },
+        ],
+        series: ayoubRassidSup.series,
+        details: ayoubRassidSup.details.map((c) => ({
+          title: c.kpi,
+          subtitle: `Pondération ${c.weightPct}% · Supervision Terrain`,
+          actualLabel: c.actual,
+          targetLabel: `Cible ${c.target} (${c.rawAttainmentPct}%)`,
+          attainmentPct: c.rawAttainmentPct,
+          weightPct: c.weightPct,
+        })),
+      },
+      mouad: {
+        personaId: "mouad",
+        departmentTag: "Direction Générale des Opérations (5 Pôles GoCab)",
+        actionTab: "dashboard",
+        actionLabel: "Vue Exécutive Globale",
+        emblemTitle: "Direction Ops",
+        attainmentPct: mouadAttainmentPct,
+        bonusMAD: mouadBonusMAD,
+        rank: rankByKey.mouad,
+        heroStats: [
+          {
+            label: "Appels Période",
+            value: String(trafficCallsDone),
+            dotColor: "#6EA2F5",
+            progressPct: Math.min(100, callsAttainment),
+          },
+          {
+            label: "Affectations",
+            value: String(onboardingPreorderAssignedTotal),
+            dotColor: "#C8DF66",
+            progressPct: Math.min(100, preordersAttainment),
+          },
+          {
+            label: "Cash Flotte",
+            value: `${allFleet.collectionRecoveryRate}%`,
+            dotColor: "#34D399",
+            progressPct: Math.min(100, allFleet.collectionAttainmentPct),
+          },
+          {
+            label: "SAV & Sinistres",
+            value: `${salmaAttainmentPct}%`,
+            dotColor: "#F59E0B",
+            progressPct: Math.min(100, salmaAttainmentPct),
+          },
+        ],
+        series: mouadSeries,
+        details: [
+          {
+            title: "1. Pôle Acquisition & Brand (Kaoutar & Nour)",
+            subtitle: "Pondération 20% · Prospection & Génération Leads",
+            actualLabel: `${kaoutarCallsCount} appels · ${trafficTrainingFixed} fixées`,
+            targetLabel: `Kaoutar ${kaoutarAttainmentPct}% · Nour ${nourAttainmentPct}%`,
+            attainmentPct: Number(((kaoutarAttainmentPct + nourAttainmentPct) / 2).toFixed(1)),
+            weightPct: 20,
+          },
+          {
+            title: "2. Pôle Formation & Onboarding KYC (Ayoub Gsaib)",
+            subtitle: "Pondération 20% · Show-up & Véhicules Affectés",
+            actualLabel: `${onboardingAttendedCount} présents · ${onboardingPreorderAssignedTotal} affectés`,
+            targetLabel: `Score Pôle : ${onboardingTeamAttainmentPct}%`,
+            attainmentPct: onboardingTeamAttainmentPct,
+            weightPct: 20,
+          },
+          {
+            title: "3. Pôle Performance Flotte (Mohamed Aziz & Mehdi)",
+            subtitle: "Pondération 25% · Recouvrement Cash & Churn",
+            actualLabel: `Aziz ${azizFleet.collectionRecoveryRate}% · Mehdi ${mehdiFleet.collectionRecoveryRate}%`,
+            targetLabel: `Aziz ${azizFleet.teamAttainmentPct}% · Mehdi ${mehdiFleet.teamAttainmentPct}%`,
+            attainmentPct: Number(((azizFleet.teamAttainmentPct + mehdiFleet.teamAttainmentPct) / 2).toFixed(1)),
+            weightPct: 25,
+          },
+          {
+            title: "4. Pôle Assurance, Sinistres & Garage (Salma Abouri)",
+            subtitle: "Pondération 15% · Dossiers Sinistres, Rappels & Garage",
+            actualLabel: `${claimsFollowupRate}% dossiers · ${remindersOnTimeRate}% rappels`,
+            targetLabel: `Score Pôle : ${salmaAttainmentPct}%`,
+            attainmentPct: salmaAttainmentPct,
+            weightPct: 15,
+          },
+          {
+            title: "5. Pôle Supervision Terrain (Hamza & Ayoub Rassid)",
+            subtitle: "Pondération 20% · Missions ≤3h, Attestations & SAV",
+            actualLabel: `Hamza ${hamzaSup.missionsDone}m · Ayoub ${ayoubRassidSup.missionsDone}m`,
+            targetLabel: `Score Pôle : ${fieldSupervisorTeamAttainmentPct}%`,
+            attainmentPct: fieldSupervisorTeamAttainmentPct,
+            weightPct: 20,
+          },
+        ],
+      },
+    };
+
     const responsePayload = {
       period: {
         startDate: startDate.toISOString().split("T")[0],
@@ -1873,6 +2900,7 @@ export async function GET(request: NextRequest) {
       },
       leaderboard,
       dailyTimeline,
+      agentProfiles,
       users,
     };
 

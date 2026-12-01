@@ -70,7 +70,9 @@ export default function AgentPersonalPageView({
     sessionEmail === "mouad.koudia@gocab.io" ||
     sessionName.trim().toLowerCase() === "mouad koudia";
 
-  const [periodPreset, setPeriodPreset] = useState<"7D" | "MONTH" | "30D">("MONTH");
+  const [periodPreset, setPeriodPreset] = useState<"7D" | "MONTH" | "30D">(() =>
+    new Date().getDate() <= 4 ? "30D" : "MONTH"
+  );
   const [previewEmail, setPreviewEmail] = useState<string>("");
   const [kpiData, setKpiData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -124,14 +126,14 @@ export default function AgentPersonalPageView({
   }, [kpiData?.users, isMouad, previewEmail, sessionEmail, sessionName, sessionRole, session?.user]);
 
   const fetchPersonalKpis = useCallback(async () => {
-    const cacheKey = `gocab_personal_kpi_${startDate}_${endDate}`;
+    const cacheKey = `gocab_personal_kpi_v2_${startDate}_${endDate}`;
     let hasHydratedCache = false;
     if (typeof window !== "undefined") {
       try {
         const raw = sessionStorage.getItem(cacheKey);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (parsed && parsed.users) {
+          if (parsed && parsed.agentProfiles) {
             setKpiData(parsed);
             setIsLoading(false);
             hasHydratedCache = true;
@@ -208,6 +210,80 @@ export default function AgentPersonalPageView({
     const fleet = kpiData?.fleetPerformanceTeam;
     const field = kpiData?.fieldSupervisorTeam;
     const timeline: any[] = kpiData?.dailyTimeline || [];
+
+    // 0. Exact per-agent individual profile computed server-side (9 avatars)
+    const personaKey = nameLower.includes("kaoutar")
+      ? "kaoutar"
+      : nameLower.includes("nour")
+      ? "nour"
+      : nameLower.includes("salma")
+      ? "salma"
+      : nameLower.includes("gsaib")
+      ? "ayoub_gsaib"
+      : nameLower.includes("aziz")
+      ? "aziz"
+      : nameLower.includes("mehdi")
+      ? "mehdi"
+      : nameLower.includes("hamza")
+      ? "hamza"
+      : nameLower.includes("ayoub") && nameLower.includes("rassid")
+      ? "ayoub_rassid"
+      : nameLower.includes("mouad")
+      ? "mouad"
+      : null;
+    const serverProfile = personaKey ? kpiData?.agentProfiles?.[personaKey] : null;
+    if (serverProfile) {
+      const iconMap: Record<string, any> = {
+        kaoutar: PhoneCall,
+        nour: TrendingUp,
+        salma: ShieldCheck,
+        ayoub_gsaib: GraduationCap,
+        aziz: Wallet,
+        mehdi: Wallet,
+        hamza: ShieldCheck,
+        ayoub_rassid: ShieldCheck,
+        mouad: Award,
+      };
+      const series: {
+        date: string;
+        actual: number;
+        target: number;
+        secondary: number;
+        unit: string;
+      }[] = Array.isArray(serverProfile.series)
+        ? serverProfile.series.map((s: any) => ({
+            date: String(s.date || ""),
+            actual: Number(s.actual || 0),
+            target: Number(s.target || 0),
+            secondary: Number(s.secondary || 0),
+            unit: String(s.unit || ""),
+          }))
+        : [];
+      const details: KpiRowItem[] = Array.isArray(serverProfile.details)
+        ? serverProfile.details.map((d: any) => ({
+            title: String(d.title || ""),
+            subtitle: String(d.subtitle || ""),
+            actualLabel: String(d.actualLabel || ""),
+            targetLabel: String(d.targetLabel || ""),
+            attainmentPct: Number(d.attainmentPct || 0),
+            weightPct: d.weightPct !== undefined ? Number(d.weightPct) : undefined,
+            sparkValues: series.slice(-8).map((s) => s.actual),
+          }))
+        : [];
+      return {
+        departmentTag: serverProfile.departmentTag,
+        actionTab: serverProfile.actionTab as SidebarTabType,
+        actionLabel: serverProfile.actionLabel,
+        attainmentPct: Number(serverProfile.attainmentPct || 0),
+        bonusMAD: Number(serverProfile.bonusMAD || 0),
+        emblemTitle: serverProfile.emblemTitle,
+        emblemIcon: iconMap[personaKey as string] || Award,
+        heroStats: (serverProfile.heroStats || []) as HeroStatItem[],
+        series,
+        details,
+        rank: Number(serverProfile.rank || 0) || undefined,
+      };
+    }
 
     // 1. Acquisition (Nour, Kaoutar, Salma if LEAD_ACQUISITION_JR)
     if (
@@ -1069,7 +1145,7 @@ export default function AgentPersonalPageView({
                 {profileMetrics.emblemTitle}
               </p>
               <p className="text-[11px] text-slate-300/80 mt-0.5">
-                Rang Équipe #{agentRank} ·{" "}
+                Rang Équipe #{(profileMetrics as any).rank ?? agentRank} / 9 ·{" "}
                 {avatarMood === "thriving"
                   ? "Excellent 🔥"
                   : avatarMood === "good"
