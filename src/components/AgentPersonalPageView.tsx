@@ -66,8 +66,9 @@ export default function AgentPersonalPageView({
   const sessionName = session?.user?.name || "Agent GoCab";
   const sessionRole = (session?.user as any)?.role || "LEAD_ACQUISITION_JR";
 
-  const isDirectorOrAdmin =
-    sessionRole === "OPS_MANAGER" || sessionRole === "ADMIN";
+  const isMouad =
+    sessionEmail === "mouad.koudia@gocab.io" ||
+    sessionName.trim().toLowerCase() === "mouad koudia";
 
   const [periodPreset, setPeriodPreset] = useState<"7D" | "MONTH" | "30D">("MONTH");
   const [previewEmail, setPreviewEmail] = useState<string>("");
@@ -75,6 +76,12 @@ export default function AgentPersonalPageView({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
   const [bottomFilter, setBottomFilter] = useState<"KPIS" | "DAILY">("KPIS");
+
+  useEffect(() => {
+    if (!isMouad && previewEmail !== "") {
+      setPreviewEmail("");
+    }
+  }, [isMouad, previewEmail]);
 
   const { startDate, endDate } = useMemo(() => {
     const now = new Date();
@@ -95,7 +102,7 @@ export default function AgentPersonalPageView({
 
   const activeUserObj = useMemo(() => {
     const usersList: any[] = kpiData?.users || [];
-    if (previewEmail) {
+    if (isMouad && previewEmail) {
       const found = usersList.find(
         (u) => (u.email || "").toLowerCase() === previewEmail.toLowerCase()
       );
@@ -114,7 +121,7 @@ export default function AgentPersonalPageView({
         role: sessionRole,
       }
     );
-  }, [kpiData?.users, previewEmail, sessionEmail, sessionName, sessionRole, session?.user]);
+  }, [kpiData?.users, isMouad, previewEmail, sessionEmail, sessionName, sessionRole, session?.user]);
 
   const fetchPersonalKpis = useCallback(async () => {
     setIsLoading(true);
@@ -675,9 +682,8 @@ export default function AgentPersonalPageView({
 
   const EmblemIcon = profileMetrics.emblemIcon;
 
-  // Roster for Director preview switcher
+  // Roster exclusively for Mouad's preview switcher
   const teamRoster = [
-    { label: "Mouad (Moi)", email: "mouad.koudia@gocab.io" },
     { label: "Nour", email: "nour.abouri@gocab.io" },
     { label: "Kaoutar", email: "kaoutar.ouardi@gocab.io" },
     { label: "Salma", email: "salma.abouri@gocab.io" },
@@ -708,9 +714,9 @@ export default function AgentPersonalPageView({
           </p>
         </div>
 
-        {/* Right Controls: Period Slicer + Optional Ops Manager Agent Switcher */}
+        {/* Right Controls: Period Slicer + Mouad-only Agent Switcher */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {isDirectorOrAdmin && (
+          {isMouad && (
             <select
               value={previewEmail}
               onChange={(e) => setPreviewEmail(e.target.value)}
