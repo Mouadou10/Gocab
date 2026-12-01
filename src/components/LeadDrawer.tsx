@@ -477,16 +477,33 @@ export default function LeadDrawer({
         toast.success("Lead mis à jour avec succès", { duration: 2500 });
       }
 
-      // Background asynchronous server persistence
+      // Background asynchronous server persistence with automatic transient retry
       const abortController = new AbortController();
       const timeoutId = setTimeout(() => abortController.abort(), 60000);
 
-      fetch(`/api/leads/${lead.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: abortController.signal,
-      })
+      const sendPatch = async (attempt = 1): Promise<Response> => {
+        try {
+          const res = await fetch(`/api/leads/${lead.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+            signal: abortController.signal,
+          });
+          if (res.status >= 500 && attempt < 2) {
+            await new Promise((r) => setTimeout(r, 250));
+            return sendPatch(attempt + 1);
+          }
+          return res;
+        } catch (err: any) {
+          if (err?.name !== "AbortError" && attempt < 2) {
+            await new Promise((r) => setTimeout(r, 250));
+            return sendPatch(attempt + 1);
+          }
+          throw err;
+        }
+      };
+
+      sendPatch()
         .then(async (res) => {
           clearTimeout(timeoutId);
           if (res.ok) {

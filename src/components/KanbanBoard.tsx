@@ -1581,6 +1581,34 @@ export default function KanbanBoard() {
 
     const nowIso = new Date().toISOString();
 
+    const patchLeadWithRetry = async (
+      targetId: string,
+      payload: Record<string, any>
+    ): Promise<Response> => {
+      let attemptErr: unknown = null;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          const response = await fetch(`/api/leads/${targetId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (response.status >= 500 && attempt < 2) {
+            await new Promise((r) => setTimeout(r, 250));
+            continue;
+          }
+          return response;
+        } catch (err) {
+          attemptErr = err;
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 250));
+            continue;
+          }
+        }
+      }
+      throw attemptErr;
+    };
+
     // Handle Leads Tab Drops
     if (activeTab === "leads") {
       if (targetColumn === "NEW_LEADS") {
@@ -1630,16 +1658,12 @@ export default function KanbanBoard() {
           prev.map((l) => (l.id === leadId ? updated : l))
         );
         try {
-          const res = await fetch(`/api/leads/${leadId}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              board_column: targetBoardColumn,
-              brand_status: targetColumn,
-              training_status: targetTrainingStatus,
-              mark_as_called: true,
-              is_recalled: true,
-            }),
+          const res = await patchLeadWithRetry(leadId, {
+            board_column: targetBoardColumn,
+            brand_status: targetColumn,
+            training_status: targetTrainingStatus,
+            mark_as_called: true,
+            is_recalled: true,
           });
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
@@ -1675,17 +1699,13 @@ export default function KanbanBoard() {
           prev.map((l) => (l.id === leadId ? updated : l))
         );
         try {
-          const res = await fetch(`/api/leads/${leadId}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              board_column: "BRAND_PRE_FILTER",
-              brand_status: targetColumn,
-              training_status: null,
-              reminder_date: isRecall ? lead.reminder_date : null,
-              mark_as_called: true,
-              is_recalled: true,
-            }),
+          const res = await patchLeadWithRetry(leadId, {
+            board_column: "BRAND_PRE_FILTER",
+            brand_status: targetColumn,
+            training_status: null,
+            reminder_date: isRecall ? lead.reminder_date : null,
+            mark_as_called: true,
+            is_recalled: true,
           });
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
@@ -1736,10 +1756,10 @@ export default function KanbanBoard() {
           prev.map((l) => (l.id === leadId ? updated : l))
         );
         try {
-          const res = await fetch(`/api/leads/${leadId}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ board_column: "VEHICLE_ASSIGNMENT", training_status: "Assign vehicle", reminder_date: null }),
+          const res = await patchLeadWithRetry(leadId, {
+            board_column: "VEHICLE_ASSIGNMENT",
+            training_status: "Assign vehicle",
+            reminder_date: null,
           });
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
@@ -1773,10 +1793,9 @@ export default function KanbanBoard() {
           prev.map((l) => (l.id === leadId ? updated : l))
         );
         try {
-          const res = await fetch(`/api/leads/${leadId}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ board_column: "TRAINING_PIPELINE", training_status: targetColumn }),
+          const res = await patchLeadWithRetry(leadId, {
+            board_column: "TRAINING_PIPELINE",
+            training_status: targetColumn,
           });
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
@@ -1807,10 +1826,9 @@ export default function KanbanBoard() {
           prev.map((l) => (l.id === leadId ? updated : l))
         );
         try {
-          const res = await fetch(`/api/leads/${leadId}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ board_column: "TRAINING_PIPELINE", training_status: targetColumn }),
+          const res = await patchLeadWithRetry(leadId, {
+            board_column: "TRAINING_PIPELINE",
+            training_status: targetColumn,
           });
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
@@ -1842,10 +1860,10 @@ export default function KanbanBoard() {
           prev.map((l) => (l.id === leadId ? updated : l))
         );
         try {
-          const res = await fetch(`/api/leads/${leadId}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ board_column: "TRAINING_PIPELINE", training_status: targetColumn, reminder_date: null }),
+          const res = await patchLeadWithRetry(leadId, {
+            board_column: "TRAINING_PIPELINE",
+            training_status: targetColumn,
+            reminder_date: null,
           });
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));

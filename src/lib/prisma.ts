@@ -86,12 +86,134 @@ function resolveDatabaseUrl(): { url: string; isRemote: boolean; authToken?: str
   };
 }
 
+function isTransientNetworkError(err: any): boolean {
+  if (!err) return false;
+  const msg = String(err?.message || err || "").toLowerCase();
+  const causeMsg = String(err?.cause?.message || "").toLowerCase();
+  const code = String(err?.code || err?.cause?.code || "").toUpperCase();
+  const combined = `${msg} ${causeMsg}`;
+  return (
+    combined.includes("fetch failed") ||
+    combined.includes("other side closed") ||
+    combined.includes("socket") ||
+    combined.includes("econnreset") ||
+    combined.includes("etimedout") ||
+    combined.includes("econnrefused") ||
+    combined.includes("epipe") ||
+    combined.includes("network") ||
+    code === "UND_ERR_SOCKET" ||
+    code === "UND_ERR_CONNECT_TIMEOUT" ||
+    code === "ECONNRESET" ||
+    code === "ETIMEDOUT" ||
+    code === "ECONNREFUSED" ||
+    code === "EPIPE"
+  );
+}
+
+function serializeHeaders(headers: any): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  if (typeof headers.forEach === "function") {
+    const out: Record<string, string> = {};
+    headers.forEach((value: string, key: string) => {
+      out[key] = value;
+    });
+    return out;
+  }
+  if (Array.isArray(headers)) {
+    return Object.fromEntries(headers);
+  }
+  return { ...headers };
+}
+
+/**
+ * Wraps global fetch for @libsql/client HTTP requests so stale keep-alive
+ * sockets on thawed serverless containers transparently retry instead of throwing `fetch failed`.
+ */
+function createResilientTursoFetch(): typeof globalThis.fetch {
+  const baseFetch = globalThis.fetch.bind(globalThis);
+  const maxAttempts = 4;
+
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const isReqObj = typeof input === "object" && input !== null && !(input instanceof URL);
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+        ? input.toString()
+        : (input as Request).url;
+
+    const method = (
+      init?.method ||
+      (isReqObj ? (input as Request).method : "GET") ||
+      "GET"
+    ).toUpperCase();
+
+    const headers = serializeHeaders(
+      init?.headers ?? (isReqObj ? (input as Request).headers : undefined)
+    );
+
+    let bodyBuf: ArrayBuffer | null = null;
+    if (method !== "GET" && method !== "HEAD") {
+      if (init?.body !== undefined && init.body !== null) {
+        if (typeof init.body === "string") {
+          bodyBuf = new TextEncoder().encode(init.body).buffer as ArrayBuffer;
+        } else if (init.body instanceof ArrayBuffer) {
+          bodyBuf = init.body.slice(0);
+        } else if (ArrayBuffer.isView(init.body)) {
+          bodyBuf = init.body.buffer.slice(
+            init.body.byteOffset,
+            init.body.byteOffset + init.body.byteLength
+          ) as ArrayBuffer;
+        } else {
+          bodyBuf = await new Response(init.body as any).arrayBuffer();
+        }
+      } else if (isReqObj && typeof (input as Request).arrayBuffer === "function") {
+        try {
+          bodyBuf = await (input as Request).clone().arrayBuffer();
+        } catch {
+          bodyBuf = await (input as Request).arrayBuffer();
+        }
+      }
+    }
+
+    let lastErr: any;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const res = await baseFetch(url, {
+          method,
+          headers,
+          body: bodyBuf ? bodyBuf.slice(0) : undefined,
+          cache: "no-store",
+        });
+
+        if (
+          (res.status === 502 || res.status === 503 || res.status === 504) &&
+          attempt < maxAttempts
+        ) {
+          await new Promise((r) => setTimeout(r, 120 * attempt));
+          continue;
+        }
+        return res;
+      } catch (err) {
+        lastErr = err;
+        if (!isTransientNetworkError(err) || attempt === maxAttempts) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, 120 * attempt));
+      }
+    }
+
+    throw lastErr;
+  };
+}
+
 function createPrismaClient(): PrismaClient {
   const { url, isRemote, authToken } = resolveDatabaseUrl();
 
   const adapter = new PrismaLibSql({
     url,
     ...(isRemote && authToken ? { authToken } : {}),
+    ...(isRemote ? { fetch: createResilientTursoFetch() } : {}),
   });
 
   return new PrismaClient({ adapter });
