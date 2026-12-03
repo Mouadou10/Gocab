@@ -54,6 +54,7 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
   const [vehicles, drivers] = await Promise.all([
     prisma.vehicle.findMany({
       where: { is_archived: false },
+      omit: { documents: true },
       include: {
         driverProfile: true,
       },
@@ -61,7 +62,7 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
     prisma.driverProfile.findMany({
       where: { is_archived: false },
       include: {
-        assignedVehicle: true,
+        assignedVehicle: { omit: { documents: true } },
       },
     }),
   ]);
@@ -252,7 +253,7 @@ export async function getDriverCurrentWorkingCar(
       ],
     },
     include: {
-      assignedVehicle: true,
+      assignedVehicle: { omit: { documents: true } },
     },
   });
 
@@ -267,6 +268,7 @@ export async function getDriverCurrentWorkingCar(
       is_archived: false,
       assigned_driver_name: { not: null },
     },
+    omit: { documents: true },
   });
 
   const matching = vehicles.filter(

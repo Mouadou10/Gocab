@@ -270,8 +270,9 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       }
     }
 
-    // 4. Pre-fetch all accident claims in 1 query
+    // 4. Pre-fetch all accident claims in 1 query (omit 37.8MB base64 documents blob)
     const allClaims = await prisma.accidentClaim.findMany({
+      omit: { documents: true },
       orderBy: { created_at: "desc" },
     });
     const claimsByVehicleId = new Map<string, typeof allClaims>();
@@ -1002,11 +1003,11 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       }
     }
 
-    // 3. Batch update existing vehicles in chunks of 15 (avoids P2028 5s interactive tx timeout)
+    // 3. Batch update existing vehicles in chunks of 6 (prevents Turso TLS connect timeouts & P2028)
     if (vehicleUpdates.size > 0) {
       const updatesList = Array.from(vehicleUpdates.entries());
-      for (let i = 0; i < updatesList.length; i += 15) {
-        const chunk = updatesList.slice(i, i + 15);
+      for (let i = 0; i < updatesList.length; i += 6) {
+        const chunk = updatesList.slice(i, i + 6);
         await Promise.all(
           chunk.map(([id, data]) => prisma.vehicle.update({ where: { id }, data }))
         );
