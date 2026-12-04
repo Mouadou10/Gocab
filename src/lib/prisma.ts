@@ -88,11 +88,16 @@ function resolveDatabaseUrl(): { url: string; isRemote: boolean; authToken?: str
 
 function isTransientNetworkError(err: any): boolean {
   if (!err) return false;
+  const name = String(err?.name || "");
   const msg = String(err?.message || err || "").toLowerCase();
   const causeMsg = String(err?.cause?.message || "").toLowerCase();
   const code = String(err?.code || err?.cause?.code || "").toUpperCase();
   const combined = `${msg} ${causeMsg}`;
   return (
+    name === "TimeoutError" ||
+    name === "AbortError" ||
+    combined.includes("timed out") ||
+    combined.includes("timeout") ||
     combined.includes("fetch failed") ||
     combined.includes("other side closed") ||
     combined.includes("socket") ||
@@ -184,6 +189,7 @@ function createResilientTursoFetch(): typeof globalThis.fetch {
           headers,
           body: bodyBuf ? bodyBuf.slice(0) : undefined,
           cache: "no-store",
+          signal: AbortSignal.timeout(25000),
         });
 
         if (

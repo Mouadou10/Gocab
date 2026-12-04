@@ -1009,7 +1009,7 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       for (let i = 0; i < updatesList.length; i += 6) {
         const chunk = updatesList.slice(i, i + 6);
         await Promise.all(
-          chunk.map(([id, data]) => prisma.vehicle.update({ where: { id }, data }))
+          chunk.map(([id, data]) => prisma.vehicle.update({ where: { id }, data, select: { id: true } }))
         );
       }
     }
@@ -1051,6 +1051,7 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
                 historical_driver_name: h.historicalName,
                 historical_driver_phone: h.historicalPhone || null,
               },
+              select: { id: true },
             })
           )
         ).catch(() => {});
@@ -1148,7 +1149,7 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       for (let i = 0; i < claimsList.length; i += 40) {
         const chunk = claimsList.slice(i, i + 40);
         await prisma.$transaction(
-          chunk.map(([id, data]) => prisma.accidentClaim.update({ where: { id }, data }))
+          chunk.map(([id, data]) => prisma.accidentClaim.update({ where: { id }, data, select: { id: true } }))
         ).catch(() => {});
       }
     }

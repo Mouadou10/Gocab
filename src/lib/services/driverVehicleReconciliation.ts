@@ -161,6 +161,7 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
           assigned_driver_phone: realDriverPhone,
           historical_driver_name: null,
         },
+        select: { id: true },
       })
     );
 
@@ -208,6 +209,7 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
             status: newStatus,
             notes: updatedNotes,
           },
+          select: { id: true },
         })
       );
     }
