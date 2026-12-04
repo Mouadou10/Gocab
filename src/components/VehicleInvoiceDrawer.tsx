@@ -240,7 +240,7 @@ export default function VehicleInvoiceDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm animate-in fade-in duration-150">
+    <div className="dark fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm animate-in fade-in duration-150">
       <div
         className="w-full max-w-2xl h-full bg-[#0F1115] text-white border-l border-white/10 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
@@ -292,7 +292,8 @@ export default function VehicleInvoiceDrawer({
                   value={vehicleSearch}
                   onChange={(e) => setVehicleSearch(e.target.value)}
                   placeholder="Filtrer par immatriculation, modèle ou chauffeur..."
-                  className="w-full pl-10 pr-4 py-2 bg-[#0F1115] border border-white/10 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]/60"
+                  className="w-full pl-10 pr-4 py-2 bg-[#0F1115] border border-white/10 rounded-xl text-xs !text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]/60"
+                  style={{ color: "#FFFFFF" }}
                 />
               </div>
               <select
@@ -471,7 +472,8 @@ export default function VehicleInvoiceDrawer({
                     value={amountMad}
                     onChange={(e) => setAmountMad(e.target.value)}
                     placeholder="0.00"
-                    className="w-full px-3.5 py-2.5 pr-14 bg-[#0F1115] border border-white/15 rounded-xl text-base font-bold text-[#A3F024] tabular-nums placeholder:text-slate-600 focus:outline-none focus:border-[#A3F024]"
+                    className="w-full px-3.5 py-2.5 pr-14 bg-[#0F1115] border border-white/15 rounded-xl text-base font-bold !text-white tabular-nums placeholder:text-slate-600 focus:outline-none focus:border-[#A3F024]"
+                    style={{ color: "#FFFFFF" }}
                   />
                   <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
                     MAD
@@ -487,7 +489,8 @@ export default function VehicleInvoiceDrawer({
                   value={supplierName}
                   onChange={(e) => setSupplierName(e.target.value)}
                   placeholder="Ex: Garage Emergence, Wash Pro, Sanlam..."
-                  className="w-full px-3.5 py-2.5 bg-[#0F1115] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+                  className="w-full px-3.5 py-2.5 bg-[#0F1115] border border-white/15 rounded-xl text-xs !text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+                  style={{ color: "#FFFFFF" }}
                 />
               </div>
             </div>
@@ -503,7 +506,8 @@ export default function VehicleInvoiceDrawer({
                   value={invoiceNumber}
                   onChange={(e) => setInvoiceNumber(e.target.value)}
                   placeholder="Ex: FAC-2026-0412"
-                  className="w-full px-3.5 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+                  className="w-full px-3.5 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-xs !text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+                  style={{ color: "#FFFFFF" }}
                 />
               </div>
               <div>
@@ -514,7 +518,8 @@ export default function VehicleInvoiceDrawer({
                   type="date"
                   value={invoiceDate}
                   onChange={(e) => setInvoiceDate(e.target.value)}
-                  className="w-full px-3.5 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-xs text-white focus:outline-none focus:border-[#A3F024]"
+                  className="w-full px-3.5 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-xs !text-white focus:outline-none focus:border-[#A3F024]"
+                  style={{ color: "#FFFFFF", colorScheme: "dark" }}
                 />
               </div>
             </div>
@@ -528,7 +533,8 @@ export default function VehicleInvoiceDrawer({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Ex: Changement plaquettes + lavage complet + vidange 10 000 km..."
-                className="w-full px-3.5 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+                className="w-full px-3.5 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-xs !text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+                style={{ color: "#FFFFFF" }}
               />
             </div>
 

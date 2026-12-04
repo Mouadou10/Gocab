@@ -716,7 +716,7 @@ export default function InvoicesHubView() {
       </div>
 
       {/* DARK PILL FILTER BAR (Image 1 motif) */}
-      <div className="flex flex-wrap items-center gap-2.5">
+      <div className="dark flex flex-wrap items-center gap-2.5">
         <div className="px-3.5 py-2 rounded-full bg-[#181C24] border border-white/10 text-xs font-semibold text-slate-300 flex items-center gap-2">
           <Filter className="w-3.5 h-3.5 text-[#A3F024]" />
           <span>Filtres actifs</span>
@@ -728,7 +728,8 @@ export default function InvoicesHubView() {
         <select
           value={vehicleFilter}
           onChange={(e) => setVehicleFilter(e.target.value)}
-          className="px-3.5 py-2 rounded-full bg-[#181C24] border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-[#A3F024]"
+          className="px-3.5 py-2 rounded-full bg-[#181C24] border border-white/10 text-xs !text-white focus:outline-none focus:border-[#A3F024]"
+          style={{ color: "#FFFFFF" }}
         >
           <option value="ALL">Tous les véhicules ({vehiclesSummary.length})</option>
           {vehiclesSummary.map((v) => (
@@ -741,7 +742,8 @@ export default function InvoicesHubView() {
         <select
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
-          className="px-3.5 py-2 rounded-full bg-[#181C24] border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-[#A3F024]"
+          className="px-3.5 py-2 rounded-full bg-[#181C24] border border-white/10 text-xs !text-white focus:outline-none focus:border-[#A3F024]"
+          style={{ color: "#FFFFFF" }}
         >
           <option value="ALL">Tous les types</option>
           {INVOICE_CATEGORIES.map((c) => (
@@ -754,7 +756,8 @@ export default function InvoicesHubView() {
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="px-3.5 py-2 rounded-full bg-[#181C24] border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-[#A3F024]"
+          className="px-3.5 py-2 rounded-full bg-[#181C24] border border-white/10 text-xs !text-white focus:outline-none focus:border-[#A3F024]"
+          style={{ color: "#FFFFFF" }}
         >
           <option value="ALL">Tous les statuts</option>
           <option value="UNPAID">Non payées</option>
@@ -766,14 +769,16 @@ export default function InvoicesHubView() {
           type="date"
           value={dateFrom}
           onChange={(e) => setDateFrom(e.target.value)}
-          className="px-3 py-1.5 rounded-full bg-[#181C24] border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-[#A3F024]"
+          className="px-3 py-1.5 rounded-full bg-[#181C24] border border-white/10 text-xs !text-white focus:outline-none focus:border-[#A3F024]"
+          style={{ color: "#FFFFFF", colorScheme: "dark" }}
           title="Date début"
         />
         <input
           type="date"
           value={dateTo}
           onChange={(e) => setDateTo(e.target.value)}
-          className="px-3 py-1.5 rounded-full bg-[#181C24] border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-[#A3F024]"
+          className="px-3 py-1.5 rounded-full bg-[#181C24] border border-white/10 text-xs !text-white focus:outline-none focus:border-[#A3F024]"
+          style={{ color: "#FFFFFF", colorScheme: "dark" }}
           title="Date fin"
         />
 
@@ -784,7 +789,8 @@ export default function InvoicesHubView() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Rechercher N° facture, matricule, garage, chauffeur..."
-            className="w-full pl-9 pr-4 py-2 rounded-full bg-[#181C24] border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+            className="w-full pl-9 pr-4 py-2 rounded-full bg-[#181C24] border border-white/10 text-xs !text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+            style={{ color: "#FFFFFF" }}
           />
         </div>
 
@@ -867,7 +873,7 @@ export default function InvoicesHubView() {
         </div>
       ) : activeTab === "VEHICLES" ? (
         /* TAB 4: AGENT FLEET UPLOAD GRID (Image 2 Dark Card Deck with Acid-Lime Radial Rings) */
-        <div className="bg-[#151821] border border-white/10 rounded-[28px] p-5 md:p-6 space-y-5">
+        <div className="dark bg-[#151821] border border-white/10 rounded-[28px] p-5 md:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-white">
@@ -908,7 +914,8 @@ export default function InvoicesHubView() {
                   value={fleetSearch}
                   onChange={(e) => setFleetSearch(e.target.value)}
                   placeholder="Immatriculation / chauffeur..."
-                  className="pl-8 pr-3 py-1.5 rounded-full bg-[#0F1115] border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+                  className="pl-8 pr-3 py-1.5 rounded-full bg-[#0F1115] border border-white/10 text-xs !text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+                  style={{ color: "#FFFFFF" }}
                 />
               </div>
 
@@ -1103,7 +1110,7 @@ export default function InvoicesHubView() {
           </div>
 
           {/* Right Embedded Obsidian Invoice Detail & Validation Card (7 cols) */}
-          <div className="lg:col-span-7 bg-[#14171D] text-white rounded-[24px] p-5 md:p-6 flex flex-col justify-between gap-5">
+          <div className="dark lg:col-span-7 bg-[#14171D] text-white rounded-[24px] p-5 md:p-6 flex flex-col justify-between gap-5">
             {!selectedInvoice ? (
               <div className="flex-1 flex flex-col items-center justify-center py-12 text-center gap-2 text-slate-400 text-xs">
                 Sélectionnez une facture à gauche pour consulter la pièce justificative, ajuster son montant ou valider son paiement.
@@ -1173,7 +1180,8 @@ export default function InvoicesHubView() {
                           min="0"
                           value={editPriceValue}
                           onChange={(e) => setEditPriceValue(e.target.value)}
-                          className="w-full px-3 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-sm font-bold text-[#A3F024] tabular-nums"
+                          className="w-full px-3 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-sm font-bold !text-white tabular-nums placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+                          style={{ color: "#FFFFFF" }}
                         />
                       </div>
                       <div>
@@ -1181,7 +1189,8 @@ export default function InvoicesHubView() {
                         <select
                           value={editCategoryValue}
                           onChange={(e) => setEditCategoryValue(e.target.value)}
-                          className="w-full px-3 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-xs text-white"
+                          className="w-full px-3 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-xs !text-white focus:outline-none focus:border-[#A3F024]"
+                          style={{ color: "#FFFFFF" }}
                         >
                           {INVOICE_CATEGORIES.map((c) => (
                             <option key={c.key} value={c.key}>
@@ -1196,7 +1205,9 @@ export default function InvoicesHubView() {
                           type="text"
                           value={editSupplierValue}
                           onChange={(e) => setEditSupplierValue(e.target.value)}
-                          className="w-full px-3 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-xs text-white"
+                          placeholder="Nom du garage ou fournisseur..."
+                          className="w-full px-3 py-2 bg-[#0F1115] border border-white/15 rounded-xl text-xs !text-white placeholder:text-slate-500 focus:outline-none focus:border-[#A3F024]"
+                          style={{ color: "#FFFFFF" }}
                         />
                       </div>
                     </div>
