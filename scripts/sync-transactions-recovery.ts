@@ -38,6 +38,9 @@ async function main() {
   const nonCashin: { driver: string; amt: number; cat: string }[] = [];
 
   for (const r of rows) {
+    const createdAt = String(r["Created at"] || "").trim();
+    if (createdAt && !createdAt.startsWith(targetDate)) continue;
+
     const type = String(r["Type"] || "").toLowerCase().trim();
     if (type !== "credit") continue;
 
@@ -90,12 +93,20 @@ async function main() {
     }
     // Mark remaining unpaid active drivers for that day with eveningBalance = morningBalance (0 collected)
     for (const l of ledgers) {
-      if (!perDriverCashin.has(l.id) && l.eveningBalance === null) {
+      if (
+        !perDriverCashin.has(l.id) &&
+        (l.eveningBalance === null || (l.clearedMAD ?? 0) !== 0 || (l.calculatedDelta ?? 0) !== 0)
+      ) {
         await prisma.paymentLedger.update({
           where: { id: l.id },
           data: {
-            eveningBalance: l.morningBalance ?? 0,
+            clearedMAD: 0,
             calculatedDelta: 0,
+            eveningBalance: l.morningBalance ?? 0,
+            notes:
+              (l.clearedMAD ?? 0) !== 0
+                ? "Ajusté via Transactions Flotte (0 MAD cashin ce jour)"
+                : l.notes,
           },
         });
       }
