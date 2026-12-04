@@ -1003,14 +1003,23 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       }
     }
 
-    // 3. Batch update existing vehicles in chunks of 6 (prevents Turso TLS connect timeouts & P2028)
+    // 3. Batch update existing vehicles via pipelined array transactions (5 HTTP calls instead of 102)
     if (vehicleUpdates.size > 0) {
       const updatesList = Array.from(vehicleUpdates.entries());
-      for (let i = 0; i < updatesList.length; i += 6) {
-        const chunk = updatesList.slice(i, i + 6);
-        await Promise.all(
-          chunk.map(([id, data]) => prisma.vehicle.update({ where: { id }, data, select: { id: true } }))
-        );
+      for (let i = 0; i < updatesList.length; i += 20) {
+        const chunk = updatesList.slice(i, i + 20);
+        try {
+          await prisma.$transaction(
+            chunk.map(([id, data]) => prisma.vehicle.update({ where: { id }, data, select: { id: true } }))
+          );
+        } catch {
+          for (let j = 0; j < chunk.length; j += 3) {
+            const sub = chunk.slice(j, j + 3);
+            await Promise.all(
+              sub.map(([id, data]) => prisma.vehicle.update({ where: { id }, data, select: { id: true } }))
+            );
+          }
+        }
       }
     }
 
