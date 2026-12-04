@@ -16,7 +16,7 @@ import toast from "react-hot-toast";
 import { getWorkingDaysInFullMonth } from "@/lib/moroccoCalendar";
 import { TargetSnapshot, parseTargetHistory } from "@/lib/target-history";
 
-type TabType = "my-space" | "dashboard" | "kpi-dashboard" | "leads" | "training" | "drivers" | "flagged-drivers" | "fleet" | "vehicle-ops" | "tickets" | "performance" | "field" | "field-missions" | "insurance" | "whatsapp" | "settings";
+type TabType = "my-space" | "dashboard" | "kpi-dashboard" | "leads" | "training" | "drivers" | "flagged-drivers" | "fleet" | "vehicle-ops" | "tickets" | "performance" | "invoices" | "field" | "field-missions" | "insurance" | "whatsapp" | "settings";
 
 const ALL_TABS: { id: TabType; label: string; icon: string; description: string }[] = [
   { id: "my-space", label: "Mon Espace", icon: "✨", description: "Espace performance individuel & avatar interactif" },
@@ -30,6 +30,7 @@ const ALL_TABS: { id: TabType; label: string; icon: string; description: string 
   { id: "vehicle-ops", label: "Journal Flotte", icon: "🚘", description: "Journal partagé des événements, pannes et interventions véhicules" },
   { id: "tickets", label: "Support", icon: "🔧", description: "Maintenance & 24h SLA tickets" },
   { id: "performance", label: "Perf", icon: "📈", description: "Fleet performance, collections & waivers" },
+  { id: "invoices", label: "Facturation", icon: "🧾", description: "Centralisation des factures, upload par véhicule & validation paiement" },
   { id: "field", label: "Field", icon: "🛡️", description: "Field supervisor inspections & recoveries" },
   { id: "field-missions", label: "Missions Telegram", icon: "📱", description: "Missions terrain & dispatch interactif Telegram pour les agents" },
   { id: "insurance", label: "Insurance", icon: "📝", description: "Accident claims & insurance tracking" },
@@ -41,12 +42,12 @@ const DEFAULT_ROLE_PERMISSIONS: Record<string, TabType[]> = {
   LEAD_ACQUISITION_JR: ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "drivers", "flagged-drivers", "whatsapp"],
   BRAND_MANAGER: ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "drivers", "flagged-drivers", "whatsapp"],
   ONBOARDING_SPECIALIST: ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "drivers", "flagged-drivers", "fleet", "whatsapp"],
-  FLEET_PERF_MANAGER: ["my-space", "dashboard", "kpi-dashboard", "leads", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "insurance", "whatsapp"],
-  FIELD_SUPERVISOR: ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "field", "field-missions", "tickets", "whatsapp"],
-  FINANCE_OFFICER: ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "vehicle-ops", "performance", "insurance", "whatsapp"],
+  FLEET_PERF_MANAGER: ["my-space", "dashboard", "kpi-dashboard", "leads", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "invoices", "insurance", "whatsapp"],
+  FIELD_SUPERVISOR: ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "field", "field-missions", "tickets", "invoices", "whatsapp"],
+  FINANCE_OFFICER: ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "vehicle-ops", "performance", "invoices", "insurance", "whatsapp"],
   ASSURANCE: ["insurance"],
-  OPS_MANAGER: ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "field", "field-missions", "insurance", "whatsapp", "settings"],
-  ADMIN: ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "field", "field-missions", "insurance", "whatsapp", "settings"],
+  OPS_MANAGER: ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "invoices", "field", "field-missions", "insurance", "whatsapp", "settings"],
+  ADMIN: ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "invoices", "field", "field-missions", "insurance", "whatsapp", "settings"],
 };
 
 const DEFAULT_ROLE_LABELS: Record<string, string> = {

@@ -25,6 +25,7 @@
 - [`MEM-2026-11-23-020`](#mem-2026-11-23-020-autonomous-executive-operations-watchdog-agent--3h-sla-schedule): Autonomous Executive Operations Watchdog Agent & 3h SLA Schedule
 - [`MEM-2026-11-25-021`](#mem-2026-11-25-021-missed-collection-recovery-sop-via-fleet-transactions): Missed Collection Recovery SOP via Fleet Transactions
 - [`MEM-2026-12-01-022`](#mem-2026-12-01-022-crm-wide-page-load-acceleration--base64-blob-streaming-architecture): CRM-Wide Page Load Acceleration & Base64 Blob Streaming Architecture
+- [`MEM-2026-12-04-023`](#mem-2026-12-04-023-centralized-facturation--dpenses-hub--isolated-attachment-streaming): Centralized Facturation & Dépenses Hub & Isolated Attachment Streaming
 
 ---
 
@@ -468,6 +469,19 @@
 - **Anti-Regression Guardrail**:
   - Never query `Vehicle`, `AccidentClaim`, or `RepairReminder` list endpoints without `omit: { documents: true }` / `omit: { photos: true }` or explicit `select`.
   - Never block non-Kanban pages on `GET /api/leads` completion.
+
+### `MEM-2026-12-04-023` Centralized Facturation & Dépenses Hub & Isolated Attachment Streaming
+- **Date**: 2026-12-04
+- **Layer**: Full-Stack (Prisma Schema, Backend API, Cross-CRM Sync Hooks, Obsidian & Acid-Lime UI)
+- **Summary**: Built the centralized **Facturation & Dépenses (`invoices`)** module (`InvoicesHubView.tsx` + `VehicleInvoiceDrawer.tsx` + `/api/invoices` + `/api/invoices/[id]` + `/api/invoices/[id]/file`), uniting every uploaded CRM invoice (`VehicleExpense`, `AccidentClaim` `FACTURE`/`DEVIS`, `Vehicle` `REPARATION` docs, and direct agent uploads) into one searchable ledger with category analytics (`Assurance`, `Réparation`, `Lavage`, `Vidange`, `Pneus`, `Fourrière`, `Remorquage`, `Administratif`, `Autre`), a click-any-vehicle upload deck (102 active vehicles), and Finance/Direction payment validation (`UNPAID` / `PAID` / `REJECTED`).
+- **Applied Solution**:
+  1. Isolated base64 binary storage inside `InvoiceAttachment` (`1:1` relation) so `GET /api/invoices` list queries stay compact and fast, streaming files on demand via `GET /api/invoices/[id]/file` (with fallback streaming for backfilled `ACCIDENT_CLAIM` and `VEHICLE_DOC` records).
+  2. Ran idempotent migration & zero-blob `json_each` backfill (`scripts/migrate-and-backfill-invoices.ts`), importing `76` existing CRM records (`60` expenses, `14` claim invoices/devis, `2` vehicle repair docs).
+  3. Added non-blocking auto-sync hooks (`syncExternalFactureToInvoice`) inside `src/app/api/accidents/[id]/route.ts`, `src/app/api/expenses/route.ts`, and `src/app/api/vehicles/[id]/documents/route.ts`.
+  4. Enforced server-side RBAC in `src/lib/invoice-constants.ts` and `/api/invoices/[id]` so payment validation (`PAID` / `REJECTED`) is restricted to `ADMIN`, `OPS_MANAGER`, and `FINANCE_OFFICER`, while external `ASSURANCE` remains isolated to `["insurance"]`.
+- **Anti-Regression Guardrail**:
+  - Never include `attachment: true` inside `GET /api/invoices` list queries; always project `file_url: "/api/invoices/<id>/file"` and stream lazily.
+  - Keep `src/lib/invoice-constants.ts` free of server-only `@/lib/prisma` imports so client components can safely share categories and RBAC helpers.
 
 ---
 

@@ -27,6 +27,7 @@ import {
   X,
   Globe,
   Sparkles,
+  Receipt,
 } from "lucide-react";
 import GoCabLogo from "./GoCabLogo";
 
@@ -43,6 +44,7 @@ export type SidebarTabType =
   | "vehicle-ops"
   | "tickets"
   | "performance"
+  | "invoices"
   | "field"
   | "field-missions"
   | "insurance"
@@ -232,6 +234,12 @@ export default function GlassySidebar({
         en: "Collections & Ledgers",
         ru: "Сборы и Балансы",
       },
+      invoices: {
+        fr: "Facturation & Dépenses",
+        ar: "الفواتير والمصاريف",
+        en: "Invoices & Billing",
+        ru: "Счета и Расходы",
+      },
       field: {
         fr: "Supervision Terrain",
         ar: "الإشراف الميداني",
@@ -316,6 +324,18 @@ export default function GlassySidebar({
         id: "performance",
         label: t.perf || "Encaissements & Perf",
         icon: Wallet,
+      },
+      {
+        id: "invoices",
+        label:
+          language === "ar"
+            ? "الفواتير"
+            : language === "en"
+            ? "Invoices"
+            : language === "ru"
+            ? "Счета"
+            : "Facturation",
+        icon: Receipt,
       },
       {
         id: "fleet",

@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { touchSyncState } from "@/lib/sync";
+import { syncExternalFactureToInvoice } from "@/lib/invoices";
 
 export const dynamic = "force-dynamic";
 
@@ -160,6 +161,27 @@ export async function POST(request: NextRequest) {
         });
       }
     }
+
+    const isExpPaid = (status || "PAID") === "PAID" || status === "REIMBURSED";
+    await syncExternalFactureToInvoice({
+      sourceType: "VEHICLE_EXPENSE",
+      sourceId: newExpense.id,
+      vehicleId: targetVehicle.id,
+      plateNumber: targetVehicle.plate_number,
+      driverName: newExpense.vehicle?.assigned_driver_name || null,
+      category,
+      supplierName: description ? String(description).slice(0, 80) : null,
+      description: description || `Frais véhicule (${category})`,
+      invoiceNumber: invoice_number || null,
+      amountMad: finalAmount,
+      invoiceDate: paid_at || newExpense.paid_at,
+      paymentStatus: isExpPaid ? "PAID" : "UNPAID",
+      paymentMethod: paid_by === "INSURANCE" ? "ASSURANCE" : paid_by === "COMPANY" ? "ESPECES" : "VIREMENT",
+      paidAt: isExpPaid ? paid_at || newExpense.paid_at : null,
+      validatedBy: isExpPaid ? recorded_by : null,
+      uploadedBy: recorded_by,
+      hasFile: false,
+    }).catch(() => {});
 
     await touchSyncState("collections");
 

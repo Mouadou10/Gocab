@@ -12,6 +12,7 @@ import {
   confirmAccidentCreatedOnFleet,
   notifyFleetManagerOfAccident,
 } from "@/lib/services/fleetAccidentNotifyService";
+import { syncExternalFactureToInvoice } from "@/lib/invoices";
 
 export const dynamic = "force-dynamic";
 
@@ -675,6 +676,28 @@ export async function PATCH(req: Request, context: any) {
           },
         },
       });
+
+      if (newDoc.category === "FACTURE" || newDoc.category === "DEVIS") {
+        await syncExternalFactureToInvoice({
+          sourceType: "ACCIDENT_CLAIM",
+          sourceId: id,
+          sourceDocId: newDoc.id,
+          vehicleId: currentClaim.vehicle_id,
+          plateNumber: updatedClaim.vehicle?.plate_number || "INCONNU",
+          driverName: currentClaim.driver_name || updatedClaim.vehicle?.assigned_driver_name || null,
+          category: newDoc.category === "DEVIS" ? "REPARATION" : "ASSURANCE",
+          description: `${newDoc.category === "DEVIS" ? "Devis" : "Facture sinistre"}: ${newDoc.name}`,
+          amountMad: 0,
+          invoiceDate: newDoc.created_at,
+          paymentStatus: "UNPAID",
+          uploadedBy: authorName,
+          fileName: newDoc.name,
+          fileType: newDoc.fileType,
+          fileSize: newDoc.size,
+          hasFile: true,
+        }).catch(() => {});
+        await touchSyncState("collections");
+      }
 
       await touchSyncState("tickets");
       return NextResponse.json({ success: true, claim: updatedClaim });

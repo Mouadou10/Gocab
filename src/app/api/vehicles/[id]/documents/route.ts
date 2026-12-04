@@ -4,6 +4,7 @@ import { requireAuth } from "@/lib/auth-guard";
 import { logAudit } from "@/lib/services/auditLogger";
 import { v4 as uuidv4 } from "uuid";
 import { touchSyncState } from "@/lib/sync";
+import { syncExternalFactureToInvoice } from "@/lib/invoices";
 
 export interface VehicleDocument {
   id: string;
@@ -130,6 +131,30 @@ export async function POST(
         addedFiles: docsToAdd.map((d) => ({ name: d.name, category: d.category })),
       },
     }).catch(() => {});
+
+    for (const addedDoc of docsToAdd) {
+      if (addedDoc.category === "REPARATION" || addedDoc.category === "ASSURANCE") {
+        await syncExternalFactureToInvoice({
+          sourceType: "VEHICLE_DOC",
+          sourceId: id,
+          sourceDocId: addedDoc.id,
+          vehicleId: id,
+          plateNumber: vehicle.plate_number,
+          driverName: vehicle.assigned_driver_name || null,
+          category: addedDoc.category === "ASSURANCE" ? "ASSURANCE" : "REPARATION",
+          description: `Document ${addedDoc.category}: ${addedDoc.name}`,
+          amountMad: 0,
+          invoiceDate: addedDoc.created_at,
+          paymentStatus: "UNPAID",
+          uploadedBy: addedDoc.author || authorName,
+          uploadedByRole: session?.user?.role || null,
+          fileName: addedDoc.name,
+          fileType: addedDoc.fileType,
+          fileSize: addedDoc.size,
+          hasFile: true,
+        }).catch(() => {});
+      }
+    }
 
     await touchSyncState("all");
 

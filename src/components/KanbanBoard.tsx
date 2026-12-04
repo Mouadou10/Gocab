@@ -56,6 +56,7 @@ function ViewLoadingSkeleton() {
 const FleetView = dynamic(() => import("./FleetView"), { loading: ViewLoadingSkeleton });
 const SupportTicketsView = dynamic(() => import("./SupportTicketsView"), { loading: ViewLoadingSkeleton });
 const FleetPerformanceView = dynamic(() => import("./FleetPerformanceView"), { loading: ViewLoadingSkeleton });
+const InvoicesHubView = dynamic(() => import("./InvoicesHubView"), { loading: ViewLoadingSkeleton });
 const FieldSupervisorView = dynamic(() => import("./FieldSupervisorView"), { loading: ViewLoadingSkeleton });
 const FieldMissionsView = dynamic(() => import("./FieldMissionsView"), { loading: ViewLoadingSkeleton });
 const SharedVehicleHubView = dynamic(() => import("./SharedVehicleHubView"), { loading: ViewLoadingSkeleton });
@@ -108,12 +109,12 @@ const DEFAULT_ROLE_PERMISSIONS: Record<string, TabType[]> = {
   LEAD_ACQUISITION_JR:   ["my-space", "dashboard", "kpi-dashboard", "leads", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
   BRAND_MANAGER:         ["my-space", "dashboard", "kpi-dashboard", "leads", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
   ONBOARDING_SPECIALIST: ["my-space", "dashboard", "kpi-dashboard", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
-  FLEET_PERF_MANAGER:    ["my-space", "dashboard", "kpi-dashboard", "leads", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "whatsapp"],
-  FIELD_SUPERVISOR:      ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "field", "field-missions", "tickets", "whatsapp"],
-  FINANCE_OFFICER:       ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "vehicle-ops", "performance", "insurance", "whatsapp"],
+  FLEET_PERF_MANAGER:    ["my-space", "dashboard", "kpi-dashboard", "leads", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "invoices", "whatsapp"],
+  FIELD_SUPERVISOR:      ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "field", "field-missions", "tickets", "invoices", "whatsapp"],
+  FINANCE_OFFICER:       ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "vehicle-ops", "performance", "invoices", "insurance", "whatsapp"],
   ASSURANCE:             ["insurance"],
-  OPS_MANAGER:           ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "field", "field-missions", "insurance", "whatsapp", "settings"],
-  ADMIN:                 ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "field", "field-missions", "insurance", "whatsapp", "settings"],
+  OPS_MANAGER:           ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "invoices", "field", "field-missions", "insurance", "whatsapp", "settings"],
+  ADMIN:                 ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "invoices", "field", "field-missions", "insurance", "whatsapp", "settings"],
 };
 
 const DEFAULT_ROLE_LABELS: Record<string, string> = {
@@ -140,7 +141,7 @@ const ROLE_COLORS: Record<string, string> = {
   ADMIN:                 "bg-red-100 text-red-700",
 };
 
-type TabType = "my-space" | "dashboard" | "kpi-dashboard" | "leads" | "training" | "zakaria-onboarding" | "drivers" | "flagged-drivers" | "fleet" | "vehicle-ops" | "tickets" | "performance" | "field" | "field-missions" | "insurance" | "whatsapp" | "settings";
+type TabType = "my-space" | "dashboard" | "kpi-dashboard" | "leads" | "training" | "zakaria-onboarding" | "drivers" | "flagged-drivers" | "fleet" | "vehicle-ops" | "tickets" | "performance" | "invoices" | "field" | "field-missions" | "insurance" | "whatsapp" | "settings";
 
 // Default Landing Page for each role on initial login
 const ROLE_DEFAULT_LANDING_TAB: Record<string, TabType> = {
@@ -312,6 +313,12 @@ export default function KanbanBoard() {
     }
     if (!allowedTabs.includes("field-missions")) {
       allowedTabs = [...allowedTabs, "field-missions"];
+    }
+    if (
+      ["ADMIN", "OPS_MANAGER", "FINANCE_OFFICER", "FLEET_PERF_MANAGER", "FIELD_SUPERVISOR"].includes(userRole) &&
+      !allowedTabs.includes("invoices")
+    ) {
+      allowedTabs = [...allowedTabs, "invoices"];
     }
   }
 
@@ -1962,6 +1969,14 @@ export default function KanbanBoard() {
       "vehicle-ops": t.vehicleOps || "Journal Flotte",
       tickets: t.support || "Support",
       performance: t.perf || "Encaissements & Perf",
+      invoices:
+        language === "ar"
+          ? "الفواتير والمصاريف"
+          : language === "en"
+          ? "Invoices & Billing"
+          : language === "ru"
+          ? "Счета и Расходы"
+          : "Facturation & Dépenses",
       field: t.field || "Terrain",
       "field-missions": t.fieldMissions || "Missions Telegram",
       insurance: t.insurance || "Assurance",
@@ -2351,6 +2366,8 @@ export default function KanbanBoard() {
           <SupportTicketsView />
         ) : activeTab === "performance" ? (
           <FleetPerformanceView />
+        ) : activeTab === "invoices" ? (
+          <InvoicesHubView />
         ) : activeTab === "field" ? (
           <FieldSupervisorView />
         ) : activeTab === "field-missions" ? (

@@ -96,6 +96,7 @@ model Vehicle {
   fieldInspections  FieldInspectionNew[]
   accidentClaims    AccidentClaim[]
   expenses          VehicleExpense[]
+  invoices          Invoice[]
   
   created_at                  DateTime  @default(now())
   updated_at                  DateTime  @updatedAt
@@ -586,5 +587,56 @@ model RepairReminder {
 
   @@index([plate_number, status])
   @@index([reminder_date, status])
+}
+
+/// Centralized Facturation & Invoice ledger aggregating manual uploads, accident invoices, and fleet expenses.
+model Invoice {
+  id               String   @id @default(uuid())
+  invoice_number   String
+  vehicle_id       String?
+  vehicle          Vehicle? @relation(fields: [vehicle_id], references: [id], onDelete: SetNull)
+  plate_number     String
+  driver_name      String?
+  category         String   // ASSURANCE, REPARATION, LAVAGE, VIDANGE, PNEUS, FOURRIERE_POLICE, REMORQUAGE, ADMINISTRATIF, AUTRE
+  supplier_name    String?
+  description      String?
+  amount_mad       Float    @default(0.0)
+  invoice_date     DateTime @default(now())
+  due_date         DateTime?
+  payment_status   String   @default("UNPAID") // UNPAID, PAID, REJECTED
+  payment_method   String?  // VIREMENT, ESPECES, CHEQUE, CARTE, ASSURANCE
+  paid_at          DateTime?
+  validated_by     String?
+  validated_at     DateTime?
+  rejection_reason String?
+  uploaded_by      String?
+  uploaded_by_role String?
+  file_name        String?
+  file_type        String?
+  file_size        Int?
+  has_file         Boolean  @default(false)
+  source_type      String   @default("MANUAL_UPLOAD") // MANUAL_UPLOAD, ACCIDENT_CLAIM, VEHICLE_EXPENSE, VEHICLE_DOC
+  source_id        String?
+  source_doc_id    String?
+  is_archived      Boolean  @default(false)
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+
+  attachment       InvoiceAttachment?
+
+  @@index([vehicle_id, invoice_date])
+  @@index([plate_number])
+  @@index([category, payment_status])
+  @@index([payment_status, invoice_date])
+  @@index([source_type, source_id])
+}
+
+/// Isolated binary storage for invoice files (keeps Invoice list queries < 50ms).
+model InvoiceAttachment {
+  id         String   @id @default(uuid())
+  invoice_id String   @unique
+  invoice    Invoice  @relation(fields: [invoice_id], references: [id], onDelete: Cascade)
+  file_data  String   // Base64 data URI or URL
+  created_at DateTime @default(now())
 }
 
