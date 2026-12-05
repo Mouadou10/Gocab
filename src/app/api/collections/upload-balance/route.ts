@@ -539,6 +539,7 @@ export async function POST(request: NextRequest) {
               assigned_driver_phone: driver.phoneSanitized,
               ...(shouldUpdateStatus ? { status: "Actif" } : {}),
             },
+            select: { id: true },
           });
 
           reassignedVehicles.push({
@@ -953,7 +954,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // ── Transactional Database Writes (Atomic & Safe Against Duplicates) ───────
+    // ── Transactional Database Writes (Atomic Ledger Swap + Pipelined Driver Updates) ──
     await prisma.$transaction(async (tx) => {
       if (pendingLedgers.length > 0) {
         const driverIds = Array.from(new Set(pendingLedgers.map((l) => l.driverId)));
@@ -977,32 +978,38 @@ export async function POST(request: NextRequest) {
           });
         }
       }
+    }, { timeout: 30000, maxWait: 10000 });
 
-      if (pendingDriverUpdates.length > 0) {
-        const uniqueDriverMap = new Map<string, (typeof pendingDriverUpdates)[0]>();
-        for (const update of pendingDriverUpdates) {
-          uniqueDriverMap.set(update.id, update);
-        }
-        const uniqueDriverUpdates = Array.from(uniqueDriverMap.values());
+    if (pendingDriverUpdates.length > 0) {
+      const uniqueDriverMap = new Map<string, (typeof pendingDriverUpdates)[0]>();
+      for (const update of pendingDriverUpdates) {
+        uniqueDriverMap.set(update.id, update);
+      }
+      const uniqueDriverUpdates = Array.from(uniqueDriverMap.values());
 
-        // 3. Update driver profiles in parallel chunks inside the transaction to prevent P2028 timeouts
-        for (let i = 0; i < uniqueDriverUpdates.length; i += 15) {
-          const chunk = uniqueDriverUpdates.slice(i, i + 15);
-          await Promise.all(
-            chunk.map((d) =>
-              tx.driverProfile.update({
-                where: { id: d.id },
-                data: {
-                  currentArrearsMAD: Number.isFinite(d.arrears) ? d.arrears : 0,
-                  consecutiveUnpaidDays: Number.isFinite(d.unpaidDays) ? Math.round(d.unpaidDays) : 0,
-                  ...(d.lastPaymentDate ? { lastPaymentDate: d.lastPaymentDate } : {}),
-                },
-              })
-            )
-          );
+      // 3. Pipeline driver profile updates in 20-row array transactions (avoids P2028 60s timeout)
+      for (let i = 0; i < uniqueDriverUpdates.length; i += 20) {
+        const chunk = uniqueDriverUpdates.slice(i, i + 20);
+        const buildOp = (d: (typeof uniqueDriverUpdates)[0]) =>
+          prisma.driverProfile.update({
+            where: { id: d.id },
+            data: {
+              currentArrearsMAD: Number.isFinite(d.arrears) ? d.arrears : 0,
+              consecutiveUnpaidDays: Number.isFinite(d.unpaidDays) ? Math.round(d.unpaidDays) : 0,
+              ...(d.lastPaymentDate ? { lastPaymentDate: d.lastPaymentDate } : {}),
+            },
+            select: { id: true },
+          });
+
+        try {
+          await prisma.$transaction(chunk.map(buildOp));
+        } catch {
+          for (let j = 0; j < chunk.length; j += 3) {
+            await Promise.all(chunk.slice(j, j + 3).map(buildOp));
+          }
         }
       }
-    }, { timeout: 60000, maxWait: 10000 });
+    }
 
     // Non-blocking cloud flush and sync touch so API response returns instantly
     void flushDatabaseSync().catch(() => {});
