@@ -11,8 +11,16 @@
 
 import path from "node:path";
 import fs from "node:fs";
+import dns from "node:dns";
+import net from "node:net";
 import { PrismaClient } from "@prisma/client";
 import { PrismaLibSql } from "@prisma/adapter-libsql";
+
+// Prefer IPv4 over broken ISP NAT64/IPv6 routes to prevent 10s UND_ERR_CONNECT_TIMEOUT stalls
+try {
+  dns.setDefaultResultOrder("ipv4first");
+  net.setDefaultAutoSelectFamily(false);
+} catch {}
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
@@ -136,7 +144,7 @@ function serializeHeaders(headers: any): Record<string, string> | undefined {
  */
 function createResilientTursoFetch(): typeof globalThis.fetch {
   const baseFetch = globalThis.fetch.bind(globalThis);
-  const maxAttempts = 4;
+  const maxAttempts = 5;
 
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const isReqObj = typeof input === "object" && input !== null && !(input instanceof URL);
@@ -196,7 +204,7 @@ function createResilientTursoFetch(): typeof globalThis.fetch {
           (res.status === 502 || res.status === 503 || res.status === 504) &&
           attempt < maxAttempts
         ) {
-          await new Promise((r) => setTimeout(r, 120 * attempt));
+          await new Promise((r) => setTimeout(r, Math.min(2000, 250 * 2 ** (attempt - 1))));
           continue;
         }
         return res;
@@ -205,7 +213,7 @@ function createResilientTursoFetch(): typeof globalThis.fetch {
         if (!isTransientNetworkError(err) || attempt === maxAttempts) {
           throw err;
         }
-        await new Promise((r) => setTimeout(r, 120 * attempt));
+        await new Promise((r) => setTimeout(r, Math.min(2000, 250 * 2 ** (attempt - 1))));
       }
     }
 
