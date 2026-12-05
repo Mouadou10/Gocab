@@ -954,13 +954,11 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // ── Transactional Database Writes (Atomic Ledger Swap + Pipelined Driver Updates) ──
-    await prisma.$transaction(async (tx) => {
-      if (pendingLedgers.length > 0) {
-        const driverIds = Array.from(new Set(pendingLedgers.map((l) => l.driverId)));
-
-        // 1. Delete existing ledgers for these drivers on targetDate atomically
-        await tx.paymentLedger.deleteMany({
+    // ── Atomic Pipelined Ledger Swap (single HTTP batch — no interactive stream idle timeout) ──
+    if (pendingLedgers.length > 0) {
+      const driverIds = Array.from(new Set(pendingLedgers.map((l) => l.driverId)));
+      const ledgerOps: any[] = [
+        prisma.paymentLedger.deleteMany({
           where: {
             driverId: { in: driverIds },
             paymentDate: {
@@ -968,17 +966,17 @@ export async function POST(request: NextRequest) {
               lte: endOfDay,
             },
           },
-        });
-
-        // 2. Batch insert ledgers in chunks of 50
-        for (let i = 0; i < pendingLedgers.length; i += 50) {
-          const chunk = pendingLedgers.slice(i, i + 50);
-          await tx.paymentLedger.createMany({
-            data: chunk,
-          });
-        }
+        }),
+      ];
+      for (let i = 0; i < pendingLedgers.length; i += 50) {
+        ledgerOps.push(
+          prisma.paymentLedger.createMany({
+            data: pendingLedgers.slice(i, i + 50),
+          })
+        );
       }
-    }, { timeout: 30000, maxWait: 10000 });
+      await prisma.$transaction(ledgerOps);
+    }
 
     if (pendingDriverUpdates.length > 0) {
       const uniqueDriverMap = new Map<string, (typeof pendingDriverUpdates)[0]>();
