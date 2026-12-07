@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma, flushDatabaseSync } from "@/lib/prisma";
 import { touchSyncState } from "@/lib/sync";
 import { parseSpreadsheetFile } from "@/lib/spreadsheet";
@@ -566,7 +567,7 @@ export async function POST(request: NextRequest) {
       return { driver, vehicle };
     };
 
-    const pendingLedgers: any[] = [];
+    const pendingLedgers: Prisma.PaymentLedgerCreateManyInput[] = [];
     const pendingDriverUpdates: { id: string; arrears: number; unpaidDays: number; lastPaymentDate?: Date }[] = [];
 
     // ─────────────────────────────────────────────────────────────────────────────

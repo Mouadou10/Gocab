@@ -26,6 +26,7 @@
 - [`MEM-2026-11-25-021`](#mem-2026-11-25-021-missed-collection-recovery-sop-via-fleet-transactions): Missed Collection Recovery SOP via Fleet Transactions
 - [`MEM-2026-12-01-022`](#mem-2026-12-01-022-crm-wide-page-load-acceleration--base64-blob-streaming-architecture): CRM-Wide Page Load Acceleration & Base64 Blob Streaming Architecture
 - [`MEM-2026-12-04-023`](#mem-2026-12-04-023-centralized-facturation--dpenses-hub--isolated-attachment-streaming): Centralized Facturation & Dépenses Hub & Isolated Attachment Streaming
+- [`MEM-2026-12-07-024`](#mem-2026-12-07-024-strict-paymentledger-bulk-insert-typing--turso-ipv4-first-batch-resilience): Strict PaymentLedger Bulk Insert Typing & Turso IPv4-First Batch Resilience
 
 ---
 
@@ -482,6 +483,22 @@
 - **Anti-Regression Guardrail**:
   - Never include `attachment: true` inside `GET /api/invoices` list queries; always project `file_url: "/api/invoices/<id>/file"` and stream lazily.
   - Keep `src/lib/invoice-constants.ts` free of server-only `@/lib/prisma` imports so client components can safely share categories and RBAC helpers.
+
+### `MEM-2026-12-07-024` Strict PaymentLedger Bulk Insert Typing & Turso IPv4-First Batch Resilience
+- **Date**: 2026-12-07
+- **Layer**: Backend API / Database Connection / Weekly CTO Autonomous Audit
+- **Symptom**:
+  1. Weekly CTO audit (`audit-crm-workflows.ts`) flagged `pendingLedgers: any[]` passed to `prisma.paymentLedger.createMany()` in `src/app/api/collections/upload-balance/route.ts` without compile-time schema validation.
+  2. Remote Turso syncs in `upload-balance/route.ts` previously experienced `P2039` (`SQLITE_BUSY` interactive hrana stream idle timeout) and `UND_ERR_CONNECT_TIMEOUT` (10s stalls on broken ISP NAT64 IPv6 routes before IPv4 fallback).
+- **Root Cause**:
+  1. Untyped `any[]` bypassed TypeScript `PaymentLedgerCreateManyInput` field checks.
+  2. Interactive `prisma.$transaction(async (tx) => ...)` held an open remote stream between HTTP calls, and Node/undici's default `verbatim` DNS / happy-eyeballs auto-select stalled 10s on unreachable IPv6 `AAAA` endpoints for Turso.
+- **Applied Solution**:
+  1. Typed `pendingLedgers` as `Prisma.PaymentLedgerCreateManyInput[]` in `src/app/api/collections/upload-balance/route.ts` (`@prisma/client`).
+  2. Replaced the interactive ledger swap transaction with a non-interactive single-batch `prisma.$transaction(ledgerOps)` array pipeline (`d7713a2`).
+  3. Enforced `dns.setDefaultResultOrder("ipv4first")`, `net.setDefaultAutoSelectFamily(false)`, and 5-attempt exponential backoff (250ms–2000ms) in `src/lib/prisma.ts` (`0881cca`).
+- **Anti-Regression Guardrail**:
+  - Always type batch `createMany` arrays with explicit `Prisma.<Model>CreateManyInput[]` types and prefer non-interactive `prisma.$transaction([...ops])` array pipelines over interactive closures on remote Turso HTTP transport.
 
 ---
 
