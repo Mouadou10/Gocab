@@ -4,6 +4,7 @@ import { touchSyncState } from "@/lib/sync";
 import { sendFieldTaskTelegramAlert } from "@/lib/services/telegramService";
 import { requireAuth } from "@/lib/api-auth";
 import { advanceBcCounter } from "@/lib/bc-counter";
+import { syncExternalFactureToInvoice } from "@/lib/invoices";
 import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
 import {
   extractFleetSyncFromComments,
@@ -348,7 +349,7 @@ export async function POST(request: Request) {
         });
 
         if (linkedVehicle) {
-          await prisma.vehicleExpense.create({
+          const createdExp = await prisma.vehicleExpense.create({
             data: {
               vehicle_id: linkedVehicle.id,
               plate_number: linkedVehicle.plate_number,
@@ -361,6 +362,28 @@ export async function POST(request: Request) {
               paid_at: parsedBc?.date ? new Date(parsedBc.date) : new Date(),
             },
           });
+
+          await syncExternalFactureToInvoice({
+            sourceType: "VEHICLE_EXPENSE",
+            sourceId: createdExp.id,
+            vehicleId: linkedVehicle.id,
+            plateNumber: linkedVehicle.plate_number,
+            driverName: linkedVehicle.assigned_driver_name || driver_name || null,
+            category: expenseCategory,
+            supplierName: parsedBc?.supplier_name || garage_name || "Hard Auto Services",
+            description: createdExp.description,
+            invoiceNumber: bcRef,
+            amountMad: Number(costAmount),
+            invoiceDate: createdExp.paid_at,
+            paymentStatus: "PAID",
+            paymentMethod: "ESPECES",
+            paidAt: createdExp.paid_at,
+            validatedBy: parsedBc?.validator_name || "Agent Flotte",
+            uploadedBy: parsedBc?.validator_name || "Agent Flotte",
+            fileName: `Bon de Commande N° ${bcRef}`,
+            fileType: "text/html",
+            hasFile: true,
+          }).catch(() => {});
         }
       }
     } catch (expErr) {

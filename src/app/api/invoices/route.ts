@@ -17,6 +17,10 @@ import {
   generateInvoiceNumber,
   mapExpenseCategoryToInvoiceCategory,
 } from "@/lib/invoices";
+import {
+  isBonDeCommandeInvoice,
+  getBonDeCommandeFileName,
+} from "@/lib/bonDeCommandeResolver";
 
 export const dynamic = "force-dynamic";
 
@@ -285,10 +289,18 @@ export async function GET(request: NextRequest) {
         }
         return true;
       })
-      .map((inv) => ({
-        ...inv,
-        file_url: inv.has_file ? `/api/invoices/${inv.id}/file` : null,
-      }));
+      .map((inv) => {
+        const isBc = isBonDeCommandeInvoice(inv);
+        const effectiveHasFile = Boolean(inv.has_file) || isBc;
+        return {
+          ...inv,
+          has_file: effectiveHasFile,
+          file_name: inv.file_name || (isBc ? getBonDeCommandeFileName(inv.invoice_number) : null),
+          file_type: inv.file_type || (isBc ? "text/html" : null),
+          file_url: effectiveHasFile ? `/api/invoices/${inv.id}/file` : null,
+          is_bon_de_commande: isBc,
+        };
+      });
 
     return NextResponse.json({
       invoices: filteredInvoices,

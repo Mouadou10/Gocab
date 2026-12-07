@@ -163,6 +163,11 @@ export async function POST(request: NextRequest) {
     }
 
     const isExpPaid = (status || "PAID") === "PAID" || status === "REIMBURSED";
+    const isBc = Boolean(
+      description?.includes("[Bon de Commande") ||
+        /^(202\d\/\d+|BC-TICK-)/i.test(String(invoice_number || "").trim())
+    );
+    const bcDisplayRef = invoice_number || newExpense.id.slice(0, 8);
     await syncExternalFactureToInvoice({
       sourceType: "VEHICLE_EXPENSE",
       sourceId: newExpense.id,
@@ -180,7 +185,9 @@ export async function POST(request: NextRequest) {
       paidAt: isExpPaid ? paid_at || newExpense.paid_at : null,
       validatedBy: isExpPaid ? recorded_by : null,
       uploadedBy: recorded_by,
-      hasFile: false,
+      fileName: isBc ? `Bon de Commande N° ${bcDisplayRef}` : null,
+      fileType: isBc ? "text/html" : null,
+      hasFile: isBc,
     }).catch(() => {});
 
     await touchSyncState("collections");

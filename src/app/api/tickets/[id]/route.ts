@@ -4,6 +4,7 @@ import { touchSyncState } from "@/lib/sync";
 import { sendFieldTaskCancelledTelegramAlert } from "@/lib/services/telegramService";
 import { requireAuth } from "@/lib/api-auth";
 import { advanceBcCounter } from "@/lib/bc-counter";
+import { syncExternalFactureToInvoice } from "@/lib/invoices";
 
 /**
  * PATCH /api/tickets/[id]
@@ -151,24 +152,28 @@ export async function PATCH(
             },
           });
 
+          const syncedDescription = `[Bon de Commande ${bcRef}] ${itemsSummary} · Fournisseur: ${parsedBc?.supplier_name || ticket.garage_name || "Hard Auto Services"}`;
+          const syncedSupplier = parsedBc?.supplier_name || ticket.garage_name || "Hard Auto Services";
+
+          let syncedExp;
           if (existingExpense) {
-            await prisma.vehicleExpense.update({
+            syncedExp = await prisma.vehicleExpense.update({
               where: { id: existingExpense.id },
               data: {
                 amount_mad: costAmount,
-                description: `[Bon de Commande ${bcRef}] ${itemsSummary} · Fournisseur: ${parsedBc?.supplier_name || ticket.garage_name || "Hard Auto Services"}`,
+                description: syncedDescription,
                 invoice_number: bcRef,
                 category,
               },
             });
           } else {
-            await prisma.vehicleExpense.create({
+            syncedExp = await prisma.vehicleExpense.create({
               data: {
                 vehicle_id: ticket.vehicle_id,
                 plate_number: ticket.plate_number,
                 category,
                 amount_mad: costAmount,
-                description: `[Bon de Commande ${bcRef}] ${itemsSummary} · Fournisseur: ${parsedBc?.supplier_name || ticket.garage_name || "Hard Auto Services"}`,
+                description: syncedDescription,
                 invoice_number: bcRef,
                 paid_by: "COMPANY",
                 status: "PAID",
@@ -176,6 +181,29 @@ export async function PATCH(
               },
             });
           }
+
+          await syncExternalFactureToInvoice({
+            sourceType: "VEHICLE_EXPENSE",
+            sourceId: syncedExp.id,
+            vehicleId: ticket.vehicle_id,
+            plateNumber: ticket.plate_number,
+            driverName: ticket.driver_name || null,
+            category,
+            supplierName: syncedSupplier,
+            description: syncedDescription,
+            invoiceNumber: bcRef,
+            amountMad: Number(costAmount),
+            invoiceDate: syncedExp.paid_at,
+            paymentStatus: "PAID",
+            paymentMethod: "ESPECES",
+            paidAt: syncedExp.paid_at,
+            validatedBy: parsedBc?.validator_name || "Agent Flotte",
+            uploadedBy: parsedBc?.validator_name || "Agent Flotte",
+            fileName: `Bon de Commande N° ${bcRef}`,
+            fileType: "text/html",
+            hasFile: true,
+            updateIfExists: true,
+          }).catch(() => {});
         }
       } catch (expErr) {
         console.warn("Error syncing VehicleExpense on PATCH ticket:", expErr);

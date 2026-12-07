@@ -51,6 +51,7 @@ export interface InvoiceRecord {
   has_file: boolean;
   file_url: string | null;
   source_type: string;
+  is_bon_de_commande?: boolean;
   vehicle?: {
     id: string;
     plate_number: string;

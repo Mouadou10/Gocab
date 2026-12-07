@@ -12,6 +12,10 @@ import { requireAuth, handleAuthError, AuthError } from "@/lib/auth-guard";
 import { touchSyncState } from "@/lib/sync";
 import { logAudit } from "@/lib/services/auditLogger";
 import { INVOICE_ALLOWED_ROLES, isInvoiceValidator } from "@/lib/invoices";
+import {
+  isBonDeCommandeInvoice,
+  getBonDeCommandeFileName,
+} from "@/lib/bonDeCommandeResolver";
 
 export const dynamic = "force-dynamic";
 
@@ -43,10 +47,17 @@ export async function GET(
       return NextResponse.json({ error: "Facture introuvable" }, { status: 404 });
     }
 
+    const isBc = isBonDeCommandeInvoice(invoice);
+    const effectiveHasFile = Boolean(invoice.has_file) || isBc;
+
     return NextResponse.json({
       invoice: {
         ...invoice,
-        file_url: invoice.has_file ? `/api/invoices/${invoice.id}/file` : null,
+        has_file: effectiveHasFile,
+        file_name: invoice.file_name || (isBc ? getBonDeCommandeFileName(invoice.invoice_number) : null),
+        file_type: invoice.file_type || (isBc ? "text/html" : null),
+        file_url: effectiveHasFile ? `/api/invoices/${invoice.id}/file` : null,
+        is_bon_de_commande: isBc,
       },
     });
   } catch (error: any) {

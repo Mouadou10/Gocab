@@ -32,6 +32,7 @@ export interface SyncExternalFactureInput {
   fileType?: string | null;
   fileSize?: number | null;
   hasFile?: boolean;
+  updateIfExists?: boolean;
 }
 
 /**
@@ -50,10 +51,38 @@ export async function syncExternalFactureToInvoice(input: SyncExternalFactureInp
 
   const existing = await prisma.invoice.findFirst({
     where,
-    select: { id: true },
+    select: {
+      id: true,
+      has_file: true,
+      file_name: true,
+      file_type: true,
+      attachment: { select: { id: true } },
+    },
   });
 
   if (existing) {
+    if (input.updateIfExists) {
+      const hasManualScan = Boolean(existing.attachment?.id);
+      return prisma.invoice.update({
+        where: { id: existing.id },
+        data: {
+          ...(input.amountMad !== undefined && input.amountMad !== null
+            ? { amount_mad: Math.max(0, Number(input.amountMad) || 0) }
+            : {}),
+          ...(input.supplierName !== undefined ? { supplier_name: input.supplierName || null } : {}),
+          ...(input.description !== undefined ? { description: input.description || null } : {}),
+          ...(input.invoiceNumber ? { invoice_number: input.invoiceNumber.trim() } : {}),
+          ...(!hasManualScan && input.hasFile
+            ? {
+                has_file: true,
+                file_name: input.fileName || existing.file_name || null,
+                file_type: input.fileType || existing.file_type || null,
+              }
+            : {}),
+        },
+        select: { id: true, invoice_number: true },
+      });
+    }
     return existing;
   }
 

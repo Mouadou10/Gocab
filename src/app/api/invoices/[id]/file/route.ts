@@ -9,6 +9,11 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth, handleAuthError, AuthError } from "@/lib/auth-guard";
 import { INVOICE_ALLOWED_ROLES } from "@/lib/invoices";
+import { generateBonDeCommandePrintHtml } from "@/lib/bonDeCommandeCatalog";
+import {
+  isBonDeCommandeInvoice,
+  resolveBonDeCommandeForInvoice,
+} from "@/lib/bonDeCommandeResolver";
 
 export const dynamic = "force-dynamic";
 
@@ -39,17 +44,27 @@ function streamDataUri(dataUri: string, fileName: string, fallbackMime: string) 
 }
 
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
     await requireAuth(INVOICE_ALLOWED_ROLES);
     const { id } = await context.params;
+    const url = new URL(req.url);
+    const format = url.searchParams.get("format");
+    const source = url.searchParams.get("source");
 
     const invoice = await prisma.invoice.findUnique({
       where: { id },
       select: {
         id: true,
+        invoice_number: true,
+        vehicle_id: true,
+        plate_number: true,
+        amount_mad: true,
+        invoice_date: true,
+        supplier_name: true,
+        description: true,
         is_archived: true,
         has_file: true,
         file_name: true,
@@ -68,7 +83,7 @@ export async function GET(
     }
 
     // 1. Direct / replaced InvoiceAttachment
-    if (invoice.attachment?.file_data) {
+    if (format !== "json" && source !== "bc" && invoice.attachment?.file_data) {
       return streamDataUri(
         invoice.attachment.file_data,
         invoice.file_name || "facture",
@@ -127,6 +142,28 @@ export async function GET(
             }
           }
         } catch {}
+      }
+    }
+
+    // 4. Agent-generated Bon de Commande (official printable HTML or JSON payload for PDF download)
+    if (format === "json" || source === "bc" || isBonDeCommandeInvoice(invoice)) {
+      const bcData = await resolveBonDeCommandeForInvoice(invoice);
+      if (bcData) {
+        if (format === "json") {
+          return NextResponse.json({ bon_de_commande: bcData });
+        }
+        const html = generateBonDeCommandePrintHtml(bcData);
+        const safeRef = encodeURIComponent(
+          `Bon_de_Commande_${(bcData.bc_number || invoice.plate_number || "GoCab").replace(/[^a-zA-Z0-9_-]/g, "-")}.html`
+        );
+        return new NextResponse(html, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Disposition": `inline; filename*=UTF-8''${safeRef}`,
+            "Cache-Control": "private, max-age=300",
+          },
+        });
       }
     }
 

@@ -20,8 +20,10 @@ import {
   Trash2,
   ArrowUpRight,
   RefreshCw,
+  Printer,
 } from "lucide-react";
 import { useLiveSync } from "@/context/LiveSyncContext";
+import { downloadBonDeCommandePdf } from "@/lib/bonDeCommandeCatalog";
 import {
   INVOICE_CATEGORIES,
   INVOICE_CATEGORY_MAP,
@@ -117,8 +119,10 @@ export default function InvoicesHubView() {
   const [editSupplierValue, setEditSupplierValue] = useState("");
   const [editCategoryValue, setEditCategoryValue] = useState("");
 
-  // Inline Late File Attachment
+  // Inline Late File Attachment & Lightbox Refs
   const lateFileInputRef = useRef<HTMLInputElement>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement>(null);
+  const [downloadingBcPdf, setDownloadingBcPdf] = useState(false);
 
   // Fleet Upload Grid Filters (Tab 4)
   const [fleetSearch, setFleetSearch] = useState("");
@@ -385,6 +389,26 @@ export default function InvoicesHubView() {
       await fetchInvoices(true);
     } finally {
       setIsMutating(false);
+    }
+  };
+
+  const handleDownloadBcPdf = async (inv: InvoiceRecord) => {
+    setDownloadingBcPdf(true);
+    try {
+      const res = await fetch(`/api/invoices/${inv.id}/file?format=json`, {
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.bon_de_commande) {
+        toast.error(data?.error || "Impossible de générer le PDF du Bon de Commande");
+        return;
+      }
+      await downloadBonDeCommandePdf(data.bon_de_commande);
+      toast.success("PDF du Bon de Commande téléchargé !");
+    } catch {
+      toast.error("Erreur lors du téléchargement du Bon de Commande");
+    } finally {
+      setDownloadingBcPdf(false);
     }
   };
 
@@ -1295,8 +1319,18 @@ export default function InvoicesHubView() {
                       </div>
                       {selectedInvoice.file_url ? (
                         <div className="space-y-1.5">
-                          <div className="text-xs font-semibold text-white truncate">
-                            {selectedInvoice.file_name || "facture.pdf"}
+                          <div className="text-xs font-semibold text-white truncate flex items-center gap-1.5">
+                            {selectedInvoice.file_type?.includes("html") && (
+                              <span
+                                className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-400/30 text-[10px] font-bold shrink-0"
+                                title="Bon de Commande officiel"
+                              >
+                                BC
+                              </span>
+                            )}
+                            <span className="truncate">
+                              {selectedInvoice.file_name || "facture.pdf"}
+                            </span>
                           </div>
                           <div className="flex items-center gap-2">
                             <button
@@ -1307,15 +1341,27 @@ export default function InvoicesHubView() {
                               <Eye className="w-3 h-3" />
                               Voir
                             </button>
-                            <a
-                              href={selectedInvoice.file_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="p-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300"
-                              title="Télécharger"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                            </a>
+                            {selectedInvoice.file_type?.includes("html") ? (
+                              <button
+                                type="button"
+                                disabled={downloadingBcPdf}
+                                onClick={() => handleDownloadBcPdf(selectedInvoice)}
+                                className="p-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 cursor-pointer disabled:opacity-50"
+                                title="Télécharger en PDF"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                            ) : (
+                              <a
+                                href={selectedInvoice.file_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300"
+                                title="Télécharger"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </a>
+                            )}
                           </div>
                         </div>
                       ) : (
@@ -1466,15 +1512,44 @@ export default function InvoicesHubView() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <a
-                  href={previewInvoice.file_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-full bg-[#A3F024] text-[#0F1115] text-xs font-bold flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Télécharger
-                </a>
+                {previewInvoice.file_type?.includes("html") ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          previewIframeRef.current?.contentWindow?.focus();
+                          previewIframeRef.current?.contentWindow?.print();
+                        } catch {
+                          window.open(previewInvoice.file_url || "", "_blank", "noopener,noreferrer");
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Imprimer
+                    </button>
+                    <button
+                      type="button"
+                      disabled={downloadingBcPdf}
+                      onClick={() => handleDownloadBcPdf(previewInvoice)}
+                      className="px-3 py-1.5 rounded-full bg-[#A3F024] text-[#0F1115] text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {downloadingBcPdf ? "Génération..." : "Télécharger PDF"}
+                    </button>
+                  </>
+                ) : (
+                  <a
+                    href={previewInvoice.file_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-full bg-[#A3F024] text-[#0F1115] text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Télécharger
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={() => setPreviewInvoice(null)}
@@ -1486,8 +1561,10 @@ export default function InvoicesHubView() {
             </div>
             <div className="flex-1 bg-[#0F1115] flex items-center justify-center overflow-auto p-3">
               {previewInvoice.file_type?.includes("pdf") ||
+              previewInvoice.file_type?.includes("html") ||
               previewInvoice.file_name?.toLowerCase().endsWith(".pdf") ? (
                 <iframe
+                  ref={previewIframeRef}
                   src={previewInvoice.file_url}
                   title={previewInvoice.file_name || "Facture PDF"}
                   className="w-full h-full rounded-xl bg-white"
