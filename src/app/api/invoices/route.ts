@@ -499,3 +499,102 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const session = await requireAuth(INVOICE_ALLOWED_ROLES);
+    if (!isInvoiceValidator(session.user.role)) {
+      return NextResponse.json(
+        { error: "Validation réservée à la Direction ou à l'équipe Finance (ADMIN / OPS_MANAGER / FINANCE_OFFICER)." },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json();
+    const rawIds = Array.isArray(body?.ids) ? body.ids : [];
+    const uniqueIds = Array.from(
+      new Set(rawIds.map((id: unknown) => String(id || "").trim()).filter(Boolean))
+    ).slice(0, 200) as string[];
+
+    if (uniqueIds.length === 0) {
+      return NextResponse.json({ error: "Aucune facture sélectionnée" }, { status: 400 });
+    }
+
+    const nextStatus = String(body?.payment_status || "PAID").toUpperCase();
+    if (!["PAID", "UNPAID"].includes(nextStatus)) {
+      return NextResponse.json({ error: "Statut de paiement invalide" }, { status: 400 });
+    }
+
+    const paymentMethod = body?.payment_method ? String(body.payment_method).trim() : "VIREMENT";
+    const actorName = session.user.name || session.user.email || "Finance GoCab";
+    const now = new Date();
+
+    const matched = await prisma.invoice.findMany({
+      where: {
+        id: { in: uniqueIds },
+        is_archived: false,
+      },
+      select: { id: true, amount_mad: true },
+    });
+
+    if (matched.length === 0) {
+      return NextResponse.json({ error: "Factures introuvables" }, { status: 404 });
+    }
+
+    const matchedIds = matched.map((m) => m.id);
+    const totalMad = matched.reduce((sum, m) => sum + (Number(m.amount_mad) || 0), 0);
+
+    await prisma.invoice.updateMany({
+      where: { id: { in: matchedIds } },
+      data:
+        nextStatus === "PAID"
+          ? {
+              payment_status: "PAID",
+              validated_by: actorName,
+              validated_at: now,
+              paid_at: now,
+              payment_method: paymentMethod,
+              rejection_reason: null,
+            }
+          : {
+              payment_status: "UNPAID",
+              validated_by: null,
+              validated_at: null,
+              paid_at: null,
+              rejection_reason: null,
+            },
+    });
+
+    await logAudit({
+      userId: session.user.email || actorName,
+      action: "UPDATE",
+      entityType: "Invoice",
+      entityId: matchedIds.slice(0, 10).join(","),
+      changes: {
+        bulk: true,
+        count: matched.length,
+        total_mad: Math.round(totalMad * 100) / 100,
+        payment_status: nextStatus,
+        payment_method: paymentMethod,
+      },
+    });
+
+    await touchSyncState("collections");
+    await flushDatabaseSync().catch(() => {});
+
+    return NextResponse.json({
+      success: true,
+      updated_count: matched.length,
+      total_mad: Math.round(totalMad * 100) / 100,
+      payment_status: nextStatus,
+      payment_method: paymentMethod,
+    });
+  } catch (error: any) {
+    if (error instanceof AuthError) return handleAuthError(error);
+    console.error("PATCH /api/invoices error:", error);
+    return NextResponse.json(
+      { error: error?.message || "Erreur lors de la validation groupée" },
+      { status: 500 }
+    );
+  }
+}

@@ -21,6 +21,7 @@ import {
   ArrowUpRight,
   RefreshCw,
   Printer,
+  Check,
 } from "lucide-react";
 import { useLiveSync } from "@/context/LiveSyncContext";
 import { downloadBonDeCommandePdf } from "@/lib/bonDeCommandeCatalog";
@@ -108,8 +109,9 @@ export default function InvoicesHubView() {
   const [dateTo, setDateTo] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  // Master-Detail Selected Invoice
+  // Master-Detail Selected Invoice & Multi-Select State
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [paymentMethodChoice, setPaymentMethodChoice] = useState<InvoicePaymentMethod>("VIREMENT");
   const [isMutating, setIsMutating] = useState(false);
 
@@ -204,6 +206,43 @@ export default function InvoicesHubView() {
   }, [filteredQueue, selectedInvoiceId]);
 
   useEffect(() => {
+    setSelectedIds((prev) => prev.filter((id) => invoices.some((inv) => inv.id === id)));
+  }, [invoices]);
+
+  const selectedInvoices = useMemo(
+    () => invoices.filter((inv) => selectedIds.includes(inv.id)),
+    [invoices, selectedIds]
+  );
+
+  const selectedTotalMad = useMemo(
+    () => selectedInvoices.reduce((sum, inv) => sum + (Number(inv.amount_mad) || 0), 0),
+    [selectedInvoices]
+  );
+
+  const selectedUnpaidIds = useMemo(
+    () => selectedInvoices.filter((inv) => inv.payment_status !== "PAID").map((inv) => inv.id),
+    [selectedInvoices]
+  );
+
+  const allVisibleSelected =
+    filteredQueue.length > 0 && filteredQueue.every((inv) => selectedIds.includes(inv.id));
+  const someVisibleSelected = filteredQueue.some((inv) => selectedIds.includes(inv.id));
+
+  const toggleSelectInvoice = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleSelectAllVisible = () => {
+    const visibleIds = filteredQueue.map((inv) => inv.id);
+    setSelectedIds((prev) => {
+      if (allVisibleSelected) {
+        return prev.filter((id) => !visibleIds.includes(id));
+      }
+      return Array.from(new Set([...prev, ...visibleIds]));
+    });
+  };
+
+  useEffect(() => {
     setIsEditingPrice(false);
     if (selectedInvoice) {
       setEditPriceValue(String(selectedInvoice.amount_mad ?? 0));
@@ -288,6 +327,39 @@ export default function InvoicesHubView() {
           ? `Facture #${inv.invoice_number} rejetée`
           : `Facture #${inv.invoice_number} repassée en Non payée`
       );
+      notifyMutation("collections");
+      await fetchInvoices(true);
+    } catch {
+      toast.error("Erreur réseau");
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  // Bulk Mark Selected Invoices as Paid
+  const handleBulkMarkPaid = async () => {
+    if (selectedUnpaidIds.length === 0) return;
+    setIsMutating(true);
+    try {
+      const res = await fetch("/api/invoices", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          ids: selectedUnpaidIds,
+          payment_status: "PAID",
+          payment_method: paymentMethodChoice,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || "Erreur lors de la validation groupée");
+        return;
+      }
+      toast.success(
+        `${data.updated_count} facture(s) marquée(s) payée(s) (${formatMad(data.total_mad)})`
+      );
+      setSelectedIds([]);
       notifyMutation("collections");
       await fetchInvoices(true);
     } catch {
@@ -1033,18 +1105,94 @@ export default function InvoicesHubView() {
         </div>
       ) : (
         /* TABS 1–3: CRISP WHITE MASTER-DETAIL SHEET + EMBEDDED OBSIDIAN INSPECTOR CARD (Image 1) */
-        <div className="bg-white text-[#0F1115] rounded-[28px] p-4 md:p-6 shadow-xl grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="bg-white text-[#0F1115] rounded-[28px] p-4 md:p-6 shadow-xl space-y-4">
+          {selectedInvoices.length > 0 && (
+            <div className="dark bg-[#14171D] text-white rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 border border-white/10 shadow-lg">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="px-3 py-1 rounded-full bg-white/10 text-xs font-bold text-white tabular-nums">
+                  {selectedInvoices.length} facture{selectedInvoices.length > 1 ? "s" : ""} sélectionnée{selectedInvoices.length > 1 ? "s" : ""}
+                </span>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-xs text-slate-400">Total sélectionné :</span>
+                  <span className="text-base md:text-lg font-extrabold text-[#A3F024] tabular-nums">
+                    {formatMad(selectedTotalMad)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="text-xs font-semibold text-slate-400 hover:text-white underline underline-offset-2 cursor-pointer"
+                >
+                  Tout désélectionner
+                </button>
+              </div>
+
+              {canValidate && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={paymentMethodChoice}
+                    onChange={(e) => setPaymentMethodChoice(e.target.value as InvoicePaymentMethod)}
+                    className="px-3 py-1.5 rounded-full bg-[#1D222C] !text-white border border-white/15 text-xs focus:outline-none focus:border-[#A3F024]"
+                  >
+                    {INVOICE_PAYMENT_METHODS.map((pm) => (
+                      <option key={pm.key} value={pm.key}>
+                        {pm.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={isMutating || selectedUnpaidIds.length === 0}
+                    onClick={handleBulkMarkPaid}
+                    className="px-4 py-1.5 rounded-full bg-[#A3F024] hover:bg-[#b5f83f] text-[#0F1115] text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {selectedUnpaidIds.length > 0
+                      ? `Marquer payées (${selectedUnpaidIds.length})`
+                      : "Déjà payées"}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left White Queue (5 cols) */}
           <div className="lg:col-span-5 flex flex-col max-h-[600px]">
-            <div className="flex items-center justify-between pb-3 mb-2 border-b border-slate-100">
-              <h2 className="text-sm font-bold text-slate-900">
-                {activeTab === "UNPAID"
-                  ? "Factures à valider / non payées"
-                  : activeTab === "PAID"
-                  ? "Factures payées & validées"
-                  : "Toutes les factures CRM"}
-              </h2>
-              <span className="text-xs font-semibold text-slate-400 tabular-nums">
+            <div className="flex items-center justify-between pb-3 mb-2 border-b border-slate-100 gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {filteredQueue.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={toggleSelectAllVisible}
+                    className="flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer shrink-0"
+                    title={allVisibleSelected ? "Tout désélectionner" : "Tout sélectionner"}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded flex items-center justify-center border transition ${
+                        allVisibleSelected
+                          ? "bg-[#A3F024] border-[#8AD613] text-[#0F1115]"
+                          : someVisibleSelected
+                          ? "bg-[#A3F024]/30 border-[#8AD613] text-[#0F1115]"
+                          : "bg-white border-slate-300"
+                      }`}
+                    >
+                      {(allVisibleSelected || someVisibleSelected) && (
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      )}
+                    </span>
+                    <span>Tout</span>
+                  </button>
+                )}
+                <h2 className="text-sm font-bold text-slate-900 truncate">
+                  {activeTab === "UNPAID"
+                    ? "Factures à valider / non payées"
+                    : activeTab === "PAID"
+                    ? "Factures payées & validées"
+                    : "Toutes les factures CRM"}
+                </h2>
+              </div>
+              <span className="text-xs font-semibold text-slate-400 tabular-nums shrink-0">
                 {filteredQueue.length} résultat{filteredQueue.length > 1 ? "s" : ""}
               </span>
             </div>
@@ -1068,19 +1216,44 @@ export default function InvoicesHubView() {
               <div className="overflow-y-auto pr-1 space-y-1.5">
                 {filteredQueue.map((inv) => {
                   const isActive = selectedInvoice?.id === inv.id;
+                  const isChecked = selectedIds.includes(inv.id);
                   const cat = INVOICE_CATEGORY_MAP[inv.category];
                   return (
-                    <button
+                    <div
                       key={inv.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => setSelectedInvoiceId(inv.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedInvoiceId(inv.id);
+                        }
+                      }}
                       className={`w-full px-3.5 py-3 rounded-2xl transition flex items-center justify-between gap-2.5 text-left cursor-pointer ${
                         isActive
                           ? "bg-[#14171D] text-white shadow-lg"
                           : "bg-transparent hover:bg-slate-100 text-slate-900"
-                      }`}
+                      } ${isChecked ? "ring-1 ring-[#A3F024]" : ""}`}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <button
+                          type="button"
+                          aria-label={`Sélectionner facture ${inv.invoice_number}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectInvoice(inv.id);
+                          }}
+                          className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition cursor-pointer ${
+                            isChecked
+                              ? "bg-[#A3F024] border-[#8AD613] text-[#0F1115]"
+                              : isActive
+                              ? "bg-white/5 border-white/30 hover:border-[#A3F024]"
+                              : "bg-white border-slate-300 hover:border-slate-500"
+                          }`}
+                        >
+                          {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
+                        </button>
                         <div
                           className={`w-9 h-9 rounded-full flex items-center justify-center text-sm shrink-0 ${
                             isActive ? "bg-white/10" : "bg-slate-100"
@@ -1126,7 +1299,7 @@ export default function InvoicesHubView() {
                           {formatMad(inv.amount_mad)}
                         </span>
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -1470,6 +1643,7 @@ export default function InvoicesHubView() {
                 </div>
               </>
             )}
+          </div>
           </div>
         </div>
       )}
