@@ -16,6 +16,7 @@
  *    - Records in vehicle notes for transparent fleet traceability.
  */
 
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
 export interface ReconciliationResult {
@@ -93,15 +94,17 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
     }
   }
 
-  // Collect all reconciliation operations for chunked atomic execution
-  const reconciliationOps: any[] = [];
+  // Collect pre-unlink ops (Phase 1) and reconciliation updates (Phase 2) so @unique assignedVehicleId never collides
+  const unlinkOps: Prisma.PrismaPromise<unknown>[] = [];
+  const reconciliationOps: Prisma.PrismaPromise<unknown>[] = [];
+  const claimedVehicleIds = new Set<string>();
 
   // Iterate over drivers with multiple vehicles
   for (const [normName, assignedVehicles] of driverToVehiclesMap.entries()) {
     if (assignedVehicles.length <= 1) continue;
 
-    // Find the corresponding DriverProfile
-    const driverProfile = drivers.find(
+    // Collect all active profiles matching this normalized name
+    const matchingDrivers = drivers.filter(
       (d) => normalizeDriverName(d.fullName) === normName
     );
 
@@ -115,8 +118,8 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
       let scoreA = 0;
       let scoreB = 0;
 
-      if (driverProfile && driverProfile.assignedVehicleId === a.id) scoreA += 1000;
-      if (driverProfile && driverProfile.assignedVehicleId === b.id) scoreB += 1000;
+      if (matchingDrivers.some((d) => d.assignedVehicleId === a.id)) scoreA += 1000;
+      if (matchingDrivers.some((d) => d.assignedVehicleId === b.id)) scoreB += 1000;
 
       const statusA = (a.status || "").toLowerCase();
       const statusB = (b.status || "").toLowerCase();
@@ -140,6 +143,14 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
 
     const currentWorkingCar = sorted[0];
     const olderHistoricalCars = sorted.slice(1);
+
+    // Pick the canonical DriverProfile aligned with currentWorkingCar first
+    const driverProfile =
+      matchingDrivers.find((d) => d.assignedVehicleId === currentWorkingCar.id) ||
+      matchingDrivers.find((d) =>
+        assignedVehicles.some((v) => v.id === d.assignedVehicleId)
+      ) ||
+      matchingDrivers[0];
 
     const realDriverName =
       driverProfile?.fullName ||
@@ -165,15 +176,28 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
       })
     );
 
-    if (driverProfile && driverProfile.assignedVehicleId !== currentWorkingCar.id) {
-      reconciliationOps.push(
-        prisma.driverProfile.update({
-          where: { id: driverProfile.id },
-          data: {
+    if (driverProfile && !claimedVehicleIds.has(currentWorkingCar.id)) {
+      claimedVehicleIds.add(currentWorkingCar.id);
+      unlinkOps.push(
+        prisma.driverProfile.updateMany({
+          where: {
             assignedVehicleId: currentWorkingCar.id,
+            id: { not: driverProfile.id },
           },
+          data: { assignedVehicleId: null },
         })
       );
+
+      if (driverProfile.assignedVehicleId !== currentWorkingCar.id) {
+        reconciliationOps.push(
+          prisma.driverProfile.update({
+            where: { id: driverProfile.id },
+            data: {
+              assignedVehicleId: currentWorkingCar.id,
+            },
+          })
+        );
+      }
     }
 
     // 2. Move older vehicles to HISTORY ONLY
@@ -181,6 +205,15 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
 
     for (const oldCar of olderHistoricalCars) {
       historicalPlates.push(oldCar.plate_number);
+
+      if (oldCar.id !== currentWorkingCar.id && !claimedVehicleIds.has(oldCar.id)) {
+        unlinkOps.push(
+          prisma.driverProfile.updateMany({
+            where: { assignedVehicleId: oldCar.id },
+            data: { assignedVehicleId: null },
+          })
+        );
+      }
 
       // Append to notes for transparent audit history
       let updatedNotes = oldCar.notes || "";
@@ -222,7 +255,17 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
     });
   }
 
-  // Execute batch operations in chunked transactions to avoid N+1 query latency over HTTP
+  // Phase 1: release all stale DriverProfile.assignedVehicleId links before any reassignment runs
+  if (unlinkOps.length > 0) {
+    for (let i = 0; i < unlinkOps.length; i += 40) {
+      const chunk = unlinkOps.slice(i, i + 40);
+      await prisma.$transaction(chunk).catch((err) => {
+        console.warn("Reconciliation pre-unlink batch transaction error:", err);
+      });
+    }
+  }
+
+  // Phase 2: apply vehicle/driver reconciliation updates in chunked transactions
   if (reconciliationOps.length > 0) {
     for (let i = 0; i < reconciliationOps.length; i += 40) {
       const chunk = reconciliationOps.slice(i, i + 40);

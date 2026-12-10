@@ -500,6 +500,20 @@
 - **Anti-Regression Guardrail**:
   - Always type batch `createMany` arrays with explicit `Prisma.<Model>CreateManyInput[]` types and prefer non-interactive `prisma.$transaction([...ops])` array pipelines over interactive closures on remote Turso HTTP transport.
 
+### `MEM-2026-12-10-025` Two-Phase Pre-Unlink for `DriverProfile.assignedVehicleId` Unique Constraint in Fleet Reconciliation
+- **Date**: 2026-12-10
+- **Layer**: Backend Service / Database Persistence / Fleet Sync
+- **Symptom**:
+  During `scripts/sync-fleet-xlsx.ts` / `reconcileDriverVehicleAssignments()`, `src/lib/services/driverVehicleReconciliation.ts:170` logged `PrismaClientKnownRequestError` (`P2039` / `SQLITE_CONSTRAINT: UNIQUE constraint failed: DriverProfile.assignedVehicleId`), causing the reconciliation batch transaction to fail when two distinct `DriverProfile` rows shared the same normalized name (`ALI AKBOUR` with `44192-Y-6` `"In garage"` and `39442-Y-6` `"Actif"`).
+- **Root Cause**:
+  1. `drivers.find(...)` picked a single arbitrary profile for a normalized driver name instead of scanning all matching profiles (`matchingDrivers`) after selecting `currentWorkingCar`.
+  2. `prisma.driverProfile.update({ data: { assignedVehicleId: currentWorkingCar.id } })` ran without first clearing `assignedVehicleId` from any other `DriverProfile` pointing to `currentWorkingCar.id` or `olderHistoricalCars`.
+- **Applied Solution**:
+  1. Updated `src/lib/services/driverVehicleReconciliation.ts` to score against all `matchingDrivers`, select the canonical `driverProfile` aligned with `currentWorkingCar` post-sort, track `claimedVehicleIds`, and split mutations into two chunked transaction phases: **Phase 1 (`unlinkOps`)** clears stale `assignedVehicleId` links (`updateMany`) on other profiles and historical cars; **Phase 2 (`reconciliationOps`)** applies canonical vehicle/driver assignments.
+  2. Typed batch arrays explicitly as `Prisma.PrismaPromise<unknown>[]`.
+- **Anti-Regression Guardrail**:
+  - Always release `@unique` `DriverProfile.assignedVehicleId` links in a prior phase before assigning `assignedVehicleId` to a canonical profile inside batched transactions.
+
 ---
 
 ## Standard Squad Memory Entry Template
