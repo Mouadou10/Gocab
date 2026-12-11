@@ -429,7 +429,24 @@ export async function POST(request: NextRequest) {
         driver = phoneMap.get(pNorm);
       }
       if (!driver && rawCin) {
-        driver = cinMap.get(rawCin.toUpperCase().trim());
+        const cinHit = cinMap.get(rawCin.toUpperCase().trim());
+        if (cinHit) {
+          if (!rawName) {
+            driver = cinHit;
+          } else {
+            const cNorm = normalizeName(cinHit.fullName);
+            const rNorm = normalizeName(rawName);
+            const rParts = rNorm.split(" ").filter((p: string) => p.length >= 3);
+            const nameCompatible =
+              cNorm === rNorm ||
+              cNorm.includes(rNorm) ||
+              rNorm.includes(cNorm) ||
+              (rParts.length >= 1 && rParts.some((p: string) => cNorm.includes(p)));
+            if (nameCompatible) {
+              driver = cinHit;
+            }
+          }
+        }
       }
       if (!driver && rawName) {
         const nNorm = normalizeName(rawName);

@@ -514,6 +514,20 @@
 - **Anti-Regression Guardrail**:
   - Always release `@unique` `DriverProfile.assignedVehicleId` links in a prior phase before assigning `assignedVehicleId` to a canonical profile inside batched transactions.
 
+### `MEM-2026-12-11-026` Cross-Driver CIN Lookup Guard Against Hijacked Portfolio Assignments
+- **Date**: 2026-12-11
+- **Layer**: Backend API (`POST /api/collections/upload-balance`) / Fleet Portfolio Assignment
+- **Symptom**:
+  Driver `BENKADOUR ABDELALI` (`+212679085034`, assigned in GoCab Console to Mehdi El Yattouti's vehicle `40843-Y-6`) kept disappearing from Mehdi El Yattouti's CRM list and appearing under Mohamed Aziz's `39445-Y-6` after every collection balance sync.
+- **Root Cause**:
+  1. In Turso DB, `BENKADOUR ABDELALI` (`b342ca2e`) erroneously held `MOHAMMED SAFIOUI`'s CIN (`B474158`), while `MOHAMMED SAFIOUI` (`adfeba8b`) still had an older phone (`+212660689188`) and synthetic CIN (`CIN-304039`).
+  2. In `src/app/api/collections/upload-balance/route.ts`, `cinMap.get(rawCin)` matched without verifying name compatibility against the spreadsheet row, causing `MOHAMMED SAFIOUI`'s collection row (`+212699032608`, `B474158`, `39445-Y-6`) to match `BENKADOUR ABDELALI` and reassign him onto `39445-Y-6` (and write duplicate `2026-12-11` morning ledgers under `BENKADOUR ABDELALI`).
+- **Applied Solution**:
+  1. Added a name-compatibility check (`normalizeName` token/substring validation) on `cinMap.get(...)` fallback in `src/app/api/collections/upload-balance/route.ts` so a CIN collision with a different driver cannot hijack another driver's profile or vehicle.
+  2. Repaired `BENKADOUR ABDELALI` (`HA71985`, `40843-Y-6`, Mehdi El Yattouti) and `MOHAMMED SAFIOUI` (`B474158`, `+212699032608`, `39445-Y-6`, Mohamed Aziz) in Turso DB while preserving all historical payment ledgers and accident claims.
+- **Anti-Regression Guardrail**:
+  - Never allow secondary identifier fallbacks (`cinMap`) in spreadsheet importers to bind rows whose normalized full name shares zero compatible tokens with the matched `DriverProfile`.
+
 ---
 
 ## Standard Squad Memory Entry Template
