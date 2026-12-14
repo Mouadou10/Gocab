@@ -856,7 +856,6 @@ export default function LeadDrawer({
                     type="date"
                     value={trainingDate}
                     onChange={(e) => setTrainingDate(e.target.value)}
-                    min={getTodayDateStr()}
                     className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/40 focus:border-navy"
                   />
 
@@ -953,7 +952,6 @@ export default function LeadDrawer({
                         type="date"
                         value={recallDate}
                         onChange={(e) => setRecallDate(e.target.value)}
-                        min={getTodayDateStr()}
                         className="w-full border border-amber-300 bg-white rounded-xl px-3 py-2 text-xs font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-amber-400"
                       />
                     </div>
@@ -1065,7 +1063,6 @@ export default function LeadDrawer({
                     type="date"
                     value={trainingDate}
                     onChange={(e) => setTrainingDate(e.target.value)}
-                    min={new Date().toISOString().split("T")[0]}
                     className="w-full border border-blue-300 bg-white rounded-xl px-3 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-navy/40 focus:border-navy"
                   />
                   <p className="text-2xs text-blue-900/70 leading-tight">
@@ -1106,7 +1103,6 @@ export default function LeadDrawer({
                     type="date"
                     value={reminderDate}
                     onChange={(e) => setReminderDate(e.target.value)}
-                    min={new Date().toISOString().split("T")[0]}
                     className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/40 focus:border-navy"
                   />
                 </div>
