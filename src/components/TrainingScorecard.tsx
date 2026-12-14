@@ -214,16 +214,25 @@ function TrainingScorecardComponent({
 
   const isAttended = (l: any) => {
     if (l.board_column === 'VEHICLE_ASSIGNMENT') return true;
-    if (Boolean(l.presence_confirmed)) return true;
     const ts = (l.training_status || '').trim().toLowerCase();
     if (!ts) return false;
+    // Never count absent, unconfirmed, or still-scheduled candidates as physically present
+    if (
+      ts === 'not attended' ||
+      ts.includes('not attended') ||
+      ts.includes('non présenté') ||
+      ts.includes('non presente') ||
+      ts.includes('absent') ||
+      ts === 'scheduled' ||
+      ts === 'no response'
+    ) {
+      return false;
+    }
     return (
       ts === 'pending' ||
       ts.includes('pending') ||
       ts === 'attended' ||
-      ts.includes('attended') ||
-      ts.includes('présent') ||
-      ts.includes('present') ||
+      ts === 'attended and not interested' ||
       ts.includes('preorder') ||
       ts.includes('assign') ||
       ts.includes('accept') ||
