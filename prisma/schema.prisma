@@ -27,6 +27,7 @@ model Lead {
   has_permis                 Boolean   @default(false)
   presence_confirmed         Boolean   @default(false) // Agent called and confirmed presence
   presence_confirmed_at      DateTime? // Timestamp when presence was confirmed by phone
+  attended_at                DateTime? // Timestamp when lead was explicitly marked Attended (Présent) in session
   whatsapp_invite_sent       Boolean   @default(false) // Automated training invite sent via WhatsApp Cloud API
   whatsapp_invite_sent_at    DateTime? // Timestamp when WhatsApp invite was sent
   status_changed_at          DateTime? // Set when lead moves out of NEW_LEADS

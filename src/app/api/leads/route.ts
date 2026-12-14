@@ -72,6 +72,7 @@ export async function GET() {
         has_permis: true,
         presence_confirmed: true,
         presence_confirmed_at: true,
+        attended_at: true,
         whatsapp_invite_sent: true,
         whatsapp_invite_sent_at: true,
         referrer_name: true,
@@ -114,6 +115,7 @@ export async function GET() {
       if (lead.has_permis) item.has_permis = true;
       if (lead.presence_confirmed) item.presence_confirmed = true;
       if (lead.presence_confirmed_at) item.presence_confirmed_at = lead.presence_confirmed_at;
+      if (lead.attended_at) item.attended_at = lead.attended_at;
       if (isInviteSent) item.whatsapp_invite_sent = true;
       if (lead.whatsapp_invite_sent_at) item.whatsapp_invite_sent_at = lead.whatsapp_invite_sent_at;
       if (lead.referrer_name) item.referrer_name = lead.referrer_name;
@@ -254,6 +256,7 @@ export async function POST(request: Request) {
         board_column: board_column || "NEW_LEADS",
         brand_status: brand_status || null,
         training_status: training_status || null,
+        attended_at: training_status === "Attended" ? new Date() : null,
         reminder_date: reminder_date ? new Date(reminder_date) : null,
         preorder_amount: preorder_amount ? Number(preorder_amount) : null,
         age: age ? Number(age) : null,

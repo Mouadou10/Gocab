@@ -50,6 +50,7 @@ export async function PATCH(
       has_permis?: boolean;
       presence_confirmed?: boolean;
       presence_confirmed_at?: Date | null;
+      attended_at?: Date | null;
       whatsapp_invite_sent?: boolean;
       whatsapp_invite_sent_at?: Date | null;
       notes?: string | null;
@@ -203,6 +204,25 @@ export async function PATCH(
       if (updateData.training_status === undefined) {
         updateData.training_status = null;
       }
+    }
+
+    // Track explicit physical attendance: a lead only counts as Présent en Session
+    // if it was explicitly marked "Attended" first (then moved to another status).
+    // Moving directly from Training fixed / Scheduled to another status leaves attended_at = null.
+    const nextTrainingStatus =
+      updateData.training_status !== undefined
+        ? updateData.training_status
+        : existingLead.training_status;
+    const nextTsLower = String(nextTrainingStatus || "").trim().toLowerCase();
+
+    if (nextTsLower === "attended") {
+      updateData.attended_at = existingLead.attended_at || new Date();
+    } else if (
+      updateData.board_column === "NEW_LEADS" ||
+      nextTsLower === "not attended" ||
+      nextTsLower === "scheduled"
+    ) {
+      updateData.attended_at = null;
     }
 
     // Check if phone number is being changed to one that already belongs to another lead

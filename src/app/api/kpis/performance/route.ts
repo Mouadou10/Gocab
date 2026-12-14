@@ -266,6 +266,7 @@ export async function GET(request: NextRequest) {
         has_permis: true,
         presence_confirmed: true,
         presence_confirmed_at: true,
+        attended_at: true,
         handled_by: true,
         created_at: true,
         updated_at: true,
@@ -287,10 +288,8 @@ export async function GET(request: NextRequest) {
     ];
 
     const isAttendedLead = (l: any) => {
-      if (l.board_column === "VEHICLE_ASSIGNMENT") return true;
       const ts = (l.training_status || "").trim().toLowerCase();
-      if (!ts) return false;
-      // Never count absent, unconfirmed, or still-scheduled candidates as physically present
+      // Never count absent, no-response, or still-scheduled candidates as physically present
       if (
         ts === "not attended" ||
         ts.includes("not attended") ||
@@ -302,17 +301,9 @@ export async function GET(request: NextRequest) {
       ) {
         return false;
       }
-      return (
-        ts === "pending" ||
-        ts.includes("pending") ||
-        ts === "attended" ||
-        ts === "attended and not interested" ||
-        ts.includes("preorder") ||
-        ts.includes("assign") ||
-        ts.includes("accept") ||
-        ts.includes("refused") ||
-        ATTENDED_STATUSES.some((s) => s.toLowerCase() === ts)
-      );
+      // Strict rule: lead must be currently "Attended" OR previously marked "Attended" (attended_at set)
+      // before moving to another status. Skipping "Attended" does NOT count as present.
+      return ts === "attended" || Boolean(l.attended_at);
     };
 
     // ── Traffic Acquisition Activity in Date Range (Prospection Calls & Training Fixed) ──
@@ -343,10 +334,16 @@ export async function GET(request: NextRequest) {
           return true;
         }
       }
-      // 2. Presence confirmation in range
+      // 2. Presence confirmation or explicit Attended timestamp in range
       if (l.presence_confirmed_at) {
         const pd = new Date(l.presence_confirmed_at);
         if (!isNaN(pd.getTime()) && pd >= startDate && pd <= endDate) {
+          return true;
+        }
+      }
+      if (l.attended_at) {
+        const ad = new Date(l.attended_at);
+        if (!isNaN(ad.getTime()) && ad >= startDate && ad <= endDate) {
           return true;
         }
       }

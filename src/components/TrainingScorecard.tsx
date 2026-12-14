@@ -190,10 +190,12 @@ function TrainingScorecardComponent({
 
   const isAllTimeSelected = !startDate && !endDate;
 
-  // Training leads are those in TRAINING_PIPELINE or VEHICLE_ASSIGNMENT
+  // Training leads are those in TRAINING_PIPELINE, VEHICLE_ASSIGNMENT, or explicitly marked Attended previously
   const safeLeads = Array.isArray(leads) ? leads : [];
   const trainingLeads = safeLeads.filter(l =>
-    l.board_column === 'TRAINING_PIPELINE' || l.board_column === 'VEHICLE_ASSIGNMENT'
+    l.board_column === 'TRAINING_PIPELINE' ||
+    l.board_column === 'VEHICLE_ASSIGNMENT' ||
+    Boolean(l.attended_at)
   );
 
   // Conversion statuses — the goal of the training pipeline
@@ -213,10 +215,8 @@ function TrainingScorecardComponent({
   ];
 
   const isAttended = (l: any) => {
-    if (l.board_column === 'VEHICLE_ASSIGNMENT') return true;
     const ts = (l.training_status || '').trim().toLowerCase();
-    if (!ts) return false;
-    // Never count absent, unconfirmed, or still-scheduled candidates as physically present
+    // Never count absent, no-response, or still-scheduled candidates as physically present
     if (
       ts === 'not attended' ||
       ts.includes('not attended') ||
@@ -228,18 +228,10 @@ function TrainingScorecardComponent({
     ) {
       return false;
     }
-    return (
-      ts === 'pending' ||
-      ts.includes('pending') ||
-      ts === 'attended' ||
-      ts === 'attended and not interested' ||
-      ts.includes('preorder') ||
-      ts.includes('assign') ||
-      ts.includes('accept') ||
-      ts.includes('refused') ||
-      ATTENDED_STATUSES.some(s => s.toLowerCase() === ts) ||
-      CONVERSION_STATUSES.some(s => s.toLowerCase() === ts)
-    );
+    // Strict rule: lead must be currently "Attended" OR previously marked "Attended" (attended_at set)
+    // before moving to another status (e.g. Not interested, Refused the offer, Pending, Preorder, Assign vehicle).
+    // Moving directly from Training fixed / Scheduled to another status does NOT count as present.
+    return ts === 'attended' || Boolean(l.attended_at);
   };
 
   // Filter by date range: scheduled session date (reminder_date),
@@ -270,7 +262,9 @@ function TrainingScorecardComponent({
     if (lead.reminder_date && inRange(lead.reminder_date)) return true;
     // 2. Presence recorded in range
     if (lead.presence_confirmed_at && inRange(lead.presence_confirmed_at)) return true;
-    // 3. Attended / pending session in range
+    // 3. Explicitly marked Attended in range
+    if (lead.attended_at && inRange(lead.attended_at)) return true;
+    // 4. Attended session status change in range
     if (isAttended(lead) && lead.status_changed_at && inRange(lead.status_changed_at)) return true;
     // 4. Fallback if no reminder_date
     if (!lead.reminder_date && lead.created_at && inRange(lead.created_at)) return true;

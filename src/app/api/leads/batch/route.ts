@@ -66,8 +66,15 @@ function resolveLeadTargetStatus(targetStatus: string, reminderDate?: string | n
 
   if (targetStatus === "NEW_LEADS") {
     updateData.status_changed_at = null;
+    updateData.attended_at = null;
   } else if (isLeadsStatus) {
     updateData.status_changed_at = new Date();
+  }
+
+  if (targetStatus === "Attended") {
+    updateData.attended_at = new Date();
+  } else if (targetStatus === "Not attended" || targetStatus === "Scheduled") {
+    updateData.attended_at = null;
   }
 
   if (reminderDate !== undefined) {
