@@ -14,6 +14,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useSession, signOut } from "next-auth/react";
 import { useLiveSync } from "@/context/LiveSyncContext";
+import { matchesNewLeadsZoneFilter, type ZoneFilterValue } from "@/lib/morocco-zones";
 import toast from "react-hot-toast";
 import {
   DndContext,
@@ -418,6 +419,7 @@ export default function KanbanBoard() {
 
   // Filters
   const [filterCity, setFilterCity] = useState("");
+  const [newLeadsZoneFilter, setNewLeadsZoneFilter] = useState<ZoneFilterValue>("CASA_RABAT_ZONE");
   const [filterHasNote, setFilterHasNote] = useState<"ALL" | "YES" | "NO">("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [trainingDateFilter, setTrainingDateFilter] = useState<string>("ALL");
@@ -983,14 +985,34 @@ export default function KanbanBoard() {
     if (!dailyTrainingTarget || dailyTrainingTarget <= 0) return false;
     return trainingFixedToday >= dailyTrainingTarget;
   }, [isSettingsLoaded, dailyTrainingTarget, trainingFixedToday]);
-  const totalNewLeadsInDB = useMemo(() => {
-    return leads.filter(
+  const newLeadsZoneCounts = useMemo<Record<ZoneFilterValue, number>>(() => {
+    const baseNew = leads.filter(
       (l) =>
         l.board_column === "NEW_LEADS" &&
         !l.brand_status &&
         (!l.training_status || l.training_status === "NEW_LEADS")
-    ).length;
+    );
+    const counts: Record<ZoneFilterValue, number> = {
+      CASA_RABAT_ZONE: 0,
+      CASABLANCA: 0,
+      RABAT_SALE_TEMARA: 0,
+      AXE_COTIER: 0,
+      ENVIRONS_CASA: 0,
+      ALL: baseNew.length,
+    };
+    for (const l of baseNew) {
+      if (matchesNewLeadsZoneFilter(l.city, "CASA_RABAT_ZONE")) counts.CASA_RABAT_ZONE++;
+      if (matchesNewLeadsZoneFilter(l.city, "CASABLANCA")) counts.CASABLANCA++;
+      if (matchesNewLeadsZoneFilter(l.city, "RABAT_SALE_TEMARA")) counts.RABAT_SALE_TEMARA++;
+      if (matchesNewLeadsZoneFilter(l.city, "AXE_COTIER")) counts.AXE_COTIER++;
+      if (matchesNewLeadsZoneFilter(l.city, "ENVIRONS_CASA")) counts.ENVIRONS_CASA++;
+    }
+    return counts;
   }, [leads]);
+
+  const totalNewLeadsInDB = useMemo(() => {
+    return newLeadsZoneCounts[newLeadsZoneFilter] ?? 0;
+  }, [newLeadsZoneCounts, newLeadsZoneFilter]);
 
   // Scheduled counts for training header/filter (scoped to current city filter)
   const scheduledCounts = useMemo(() => {
@@ -1227,7 +1249,8 @@ export default function KanbanBoard() {
             (l) =>
               l.board_column === "NEW_LEADS" &&
               !l.brand_status &&
-              (!l.training_status || l.training_status === "NEW_LEADS")
+              (!l.training_status || l.training_status === "NEW_LEADS") &&
+              matchesNewLeadsZoneFilter(l.city, newLeadsZoneFilter)
           )
           .sort((a, b) => {
             const isZak = (item: any) =>
@@ -1336,6 +1359,7 @@ export default function KanbanBoard() {
     leads,
     searchQuery,
     filterCity,
+    newLeadsZoneFilter,
     filterHasNote,
     activeTab,
     leadsDateFilter,
@@ -2493,6 +2517,9 @@ export default function KanbanBoard() {
                       totalTrainingFixedCount={
                         activeTab === "leads" ? totalTrainingFixedCount : allScheduledCount
                       }
+                      newLeadsZoneFilter={col === "NEW_LEADS" ? newLeadsZoneFilter : undefined}
+                      onNewLeadsZoneFilterChange={col === "NEW_LEADS" ? setNewLeadsZoneFilter : undefined}
+                      newLeadsZoneCounts={col === "NEW_LEADS" ? newLeadsZoneCounts : undefined}
                     />
                   ))}
                 </SortableContext>

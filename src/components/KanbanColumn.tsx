@@ -17,6 +17,7 @@ import {
 import { Inbox } from "lucide-react";
 import LeadCard from "./LeadCard";
 import { useLanguage } from "@/context/LanguageContext";
+import type { ZoneFilterValue } from "@/lib/morocco-zones";
 
 interface Lead {
   id: string;
@@ -171,6 +172,9 @@ interface KanbanColumnProps {
   selectedLeadIds?: string[];
   onToggleSelectLead?: (leadId: string) => void;
   onToggleSelectColumn?: (columnLeadIds: string[]) => void;
+  newLeadsZoneFilter?: ZoneFilterValue;
+  onNewLeadsZoneFilterChange?: (zone: ZoneFilterValue) => void;
+  newLeadsZoneCounts?: Record<ZoneFilterValue, number>;
 }
 
 function KanbanColumnComponent({
@@ -191,6 +195,9 @@ function KanbanColumnComponent({
   selectedLeadIds = [],
   onToggleSelectLead,
   onToggleSelectColumn,
+  newLeadsZoneFilter,
+  onNewLeadsZoneFilterChange,
+  newLeadsZoneCounts,
 }: KanbanColumnProps) {
   const safeLeads = Array.isArray(leads) ? leads : [];
   const selectedSet = useMemo(() => new Set(selectedLeadIds), [selectedLeadIds]);
@@ -316,6 +323,66 @@ function KanbanColumnComponent({
             : safeLeads.length}
         </span>
       </div>
+
+      {/* Interactive City / Zone Filter Strip for NEW_LEADS (Casa–Rabat Corridor) */}
+      {isNewLeadsColumn && onNewLeadsZoneFilterChange && newLeadsZoneFilter && (
+        <div
+          className="px-3 py-2 bg-blue-50/70 border-b border-blue-100/80 flex flex-col gap-1.5 cursor-default"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onNewLeadsZoneFilterChange("CASA_RABAT_ZONE")}
+              className={`flex-1 px-2 py-1 rounded-lg text-2xs font-bold transition-all cursor-pointer truncate ${
+                newLeadsZoneFilter === "CASA_RABAT_ZONE"
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "bg-white text-blue-800 border border-blue-200 hover:bg-blue-100"
+              }`}
+              title="Afficher uniquement Casablanca, Rabat et les villes autour"
+            >
+              📍 Casa–Rabat ({newLeadsZoneCounts?.CASA_RABAT_ZONE ?? safeLeads.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => onNewLeadsZoneFilterChange("ALL")}
+              className={`px-2 py-1 rounded-lg text-2xs font-bold transition-all cursor-pointer shrink-0 ${
+                newLeadsZoneFilter === "ALL"
+                  ? "bg-slate-700 text-white shadow-xs"
+                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+              }`}
+              title="Afficher toutes les villes"
+            >
+              Toutes ({newLeadsZoneCounts?.ALL ?? totalNewLeadsCount ?? safeLeads.length})
+            </button>
+          </div>
+          <select
+            value={newLeadsZoneFilter}
+            onChange={(e) => onNewLeadsZoneFilterChange(e.target.value as ZoneFilterValue)}
+            className="w-full text-[11px] font-semibold text-slate-700 bg-white border border-blue-200/90 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-400/40 cursor-pointer"
+            aria-label="Filtrer les nouvelles demandes par zone"
+          >
+            <option value="CASA_RABAT_ZONE">
+              📍 Toute la zone Casa–Rabat &amp; environs ({newLeadsZoneCounts?.CASA_RABAT_ZONE ?? 0})
+            </option>
+            <option value="CASABLANCA">
+              🏙️ Casablanca &amp; quartiers ({newLeadsZoneCounts?.CASABLANCA ?? 0})
+            </option>
+            <option value="RABAT_SALE_TEMARA">
+              🏛️ Rabat · Salé · Témara · Tamesna ({newLeadsZoneCounts?.RABAT_SALE_TEMARA ?? 0})
+            </option>
+            <option value="AXE_COTIER">
+              🌊 Mohammedia · Bouznika · Skhirat · Benslimane ({newLeadsZoneCounts?.AXE_COTIER ?? 0})
+            </option>
+            <option value="ENVIRONS_CASA">
+              🛣️ Environs Casa (Bouskoura, Berrechid, Soualem…) ({newLeadsZoneCounts?.ENVIRONS_CASA ?? 0})
+            </option>
+            <option value="ALL">
+              🌍 Toutes les villes ({newLeadsZoneCounts?.ALL ?? 0})
+            </option>
+          </select>
+        </div>
+      )}
 
       {/* Interactive Date Filter Strip for Training Fixed / Scheduled Column */}
       {(columnId === "Training fixed" || columnId === "Scheduled") && onTrainingDateFilterChange && (
