@@ -240,6 +240,17 @@ export default function SettingsView() {
   const [newUserPassword, setNewUserPassword] = useState("GoCab2024!");
   const [newUserRole, setNewUserRole] = useState("LEAD_ACQUISITION_JR");
 
+  // Modal: Edit User Profile & Change Password
+  const [editingUser, setEditingUser] = useState<UserRecord | null>(null);
+  const [editUserName, setEditUserName] = useState("");
+  const [editUserFullName, setEditUserFullName] = useState("");
+  const [editUserEmail, setEditUserEmail] = useState("");
+  const [editUserRegion, setEditUserRegion] = useState("CASABLANCA");
+  const [editUserRole, setEditUserRole] = useState("LEAD_ACQUISITION_JR");
+  const [editUserPassword, setEditUserPassword] = useState("");
+  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [isSavingEditUser, setIsSavingEditUser] = useState(false);
+
   // Role saving states
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
   const [savedUserIds, setSavedUserIds] = useState<Record<string, boolean>>({});
@@ -1054,6 +1065,69 @@ export default function SettingsView() {
       }
     } catch (err) {
       toast.error("Failed to create user account");
+    }
+  }
+
+  function openEditUserModal(u: UserRecord) {
+    setEditingUser(u);
+    setEditUserName(u.name || "");
+    setEditUserFullName(u.fullName || u.name || "");
+    setEditUserEmail(u.email || "");
+    setEditUserRegion(u.region || "CASABLANCA");
+    setEditUserRole(u.role || "LEAD_ACQUISITION_JR");
+    setEditUserPassword("");
+    setShowEditPassword(false);
+  }
+
+  async function handleUpdateUserProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingUser) return;
+    if (editUserPassword.trim().length > 0 && editUserPassword.trim().length < 6) {
+      toast.error("Le nouveau mot de passe doit contenir au moins 6 caractères.");
+      return;
+    }
+
+    setIsSavingEditUser(true);
+    try {
+      const payload: Record<string, unknown> = {
+        id: editingUser.id,
+        name: editUserName.trim(),
+        fullName: (editUserFullName || editUserName).trim(),
+        email: editUserEmail.trim(),
+        region: editUserRegion.trim() || "CASABLANCA",
+        role: editUserRole,
+      };
+      if (editUserPassword.trim().length > 0) {
+        payload.password = editUserPassword.trim();
+      }
+
+      const res = await fetch("/api/users", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.user) {
+        setUsers((prev) =>
+          prev.map((u) => (u.id === editingUser.id ? { ...u, ...data.user } : u))
+        );
+        const pwChanged = editUserPassword.trim().length > 0;
+        toast.success(
+          pwChanged
+            ? `Profil et mot de passe de ${data.user.name} mis à jour !`
+            : `Profil de ${data.user.name} mis à jour !`
+        );
+        setEditingUser(null);
+        setEditUserPassword("");
+      } else {
+        toast.error(data.error || "Échec de la mise à jour du profil");
+      }
+    } catch {
+      toast.error("Erreur réseau lors de la mise à jour du profil");
+    } finally {
+      setIsSavingEditUser(false);
     }
   }
 
@@ -2285,14 +2359,25 @@ export default function SettingsView() {
                         </div>
                       </td>
                       <td className="py-3.5 px-4 text-right">
-                        {!isPrimaryManager && (
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           <button
-                            onClick={() => handleDeleteUser(u.id, u.email)}
-                            className="text-xs text-red-500 hover:text-red-700 hover:bg-red-50 px-2.5 py-1.5 rounded-lg transition-colors font-medium"
+                            type="button"
+                            onClick={() => openEditUserModal(u)}
+                            className="text-xs text-navy hover:text-navy/80 bg-navy/5 hover:bg-navy/10 border border-navy/15 px-2.5 py-1.5 rounded-lg transition-colors font-semibold cursor-pointer"
+                            title="Modifier le profil et le mot de passe"
                           >
-                            🗑️ Delete
+                            ✏️ Modifier
                           </button>
-                        )}
+                          {!isPrimaryManager && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUser(u.id, u.email)}
+                              className="text-xs text-red-500 hover:text-red-700 hover:bg-red-50 px-2.5 py-1.5 rounded-lg transition-colors font-medium cursor-pointer"
+                            >
+                              🗑️ Delete
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -3590,6 +3675,162 @@ function doGet(e) {
                   className="px-5 py-2 bg-navy hover:bg-navy/90 text-white text-xs font-bold rounded-xl shadow-sm"
                 >
                   Create Account
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDIT USER PROFILE & CHANGE PASSWORD */}
+      {editingUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white rounded-3xl shadow-2xl border border-gray-100 max-w-md w-full p-6 space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                <span>✏️</span> Modifier le profil & Mot de passe
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingUser(null)}
+                className="text-gray-400 hover:text-gray-600 text-lg leading-none"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateUserProfile} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Nom d&apos;affichage
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editUserName}
+                    onChange={(e) => setEditUserName(e.target.value)}
+                    className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-navy/30"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Nom complet
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editUserFullName}
+                    onChange={(e) => setEditUserFullName(e.target.value)}
+                    className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-navy/30"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Adresse Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  disabled={editingUser.email === "mouad.koudia@gocab.io"}
+                  value={editUserEmail}
+                  onChange={(e) => setEditUserEmail(e.target.value)}
+                  className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-navy/30 disabled:bg-gray-100 disabled:text-gray-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Région / Ville
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editUserRegion}
+                    onChange={(e) => setEditUserRegion(e.target.value)}
+                    placeholder="CASABLANCA"
+                    className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-navy/30"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Rôle
+                  </label>
+                  <select
+                    value={editUserRole}
+                    disabled={editingUser.email === "mouad.koudia@gocab.io"}
+                    onChange={(e) => setEditUserRole(e.target.value)}
+                    className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-navy/30 font-medium disabled:bg-gray-100 disabled:text-gray-500"
+                  >
+                    {Object.keys(permissions).map((roleKey) => (
+                      <option key={roleKey} value={roleKey}>
+                        {roleLabels[roleKey] || roleKey}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-amber-900">
+                    🔑 Nouveau mot de passe (optionnel)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#!";
+                      let generated = "GoCab@";
+                      for (let i = 0; i < 6; i++) {
+                        generated += chars[Math.floor(Math.random() * chars.length)];
+                      }
+                      setEditUserPassword(generated);
+                      setShowEditPassword(true);
+                    }}
+                    className="text-[11px] font-semibold text-navy hover:underline cursor-pointer"
+                  >
+                    ✨ Générer
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showEditPassword ? "text" : "password"}
+                    value={editUserPassword}
+                    onChange={(e) => setEditUserPassword(e.target.value)}
+                    placeholder="Laisser vide pour ne pas changer"
+                    className="w-full border border-amber-300 bg-white rounded-xl px-3 py-2 pr-10 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEditPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-500 hover:text-gray-800 cursor-pointer"
+                    title={showEditPassword ? "Masquer" : "Afficher"}
+                  >
+                    {showEditPassword ? "🙈" : "👁️"}
+                  </button>
+                </div>
+                <p className="text-[10px] text-amber-800/80">
+                  Minimum 6 caractères. Le mot de passe sera chiffré en bcrypt et actif immédiatement.
+                </p>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingUser(null)}
+                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold rounded-xl cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingEditUser}
+                  className="px-5 py-2 bg-navy hover:bg-navy/90 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-sm cursor-pointer"
+                >
+                  {isSavingEditUser ? "Enregistrement..." : "💾 Enregistrer"}
                 </button>
               </div>
             </form>

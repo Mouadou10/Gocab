@@ -4,7 +4,8 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { prisma, flushDatabaseSync } from "@/lib/prisma";
+import { touchSyncState } from "@/lib/sync";
 import bcrypt from "bcryptjs";
 import { requireAuth } from "@/lib/api-auth";
 
@@ -223,6 +224,9 @@ export async function POST(request: NextRequest) {
       },
     });
 
+    await touchSyncState("settings");
+    await flushDatabaseSync().catch(() => {});
+
     return NextResponse.json({ user }, { status: 201 });
   } catch (error: any) {
     console.error("POST /api/users error:", error);
@@ -239,7 +243,7 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { id, role, name, fullName, region, isActive, password } = body;
+    const { id, role, name, fullName, email, region, isActive, password } = body;
 
     if (!id) {
       return NextResponse.json(
@@ -248,15 +252,51 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const updateData: any = {};
-    if (role !== undefined) updateData.role = role.trim();
-    if (name !== undefined) updateData.name = name.trim();
-    if (fullName !== undefined) updateData.fullName = fullName.trim();
-    if (region !== undefined) updateData.region = region.trim();
-    if (isActive !== undefined) updateData.isActive = Boolean(isActive);
+    const existingUser = await prisma.user.findUnique({ where: { id } });
+    if (!existingUser) {
+      return NextResponse.json(
+        { error: "User not found" },
+        { status: 404 }
+      );
+    }
 
-    if (password && password.trim().length > 0) {
-      updateData.passwordHash = await bcrypt.hash(password.trim(), 12);
+    const isPrimaryManager = existingUser.email === "mouad.koudia@gocab.io";
+    const updateData: any = {};
+    if (role !== undefined && !isPrimaryManager) updateData.role = role.trim();
+    if (name !== undefined && name.trim().length > 0) updateData.name = name.trim();
+    if (fullName !== undefined && fullName.trim().length > 0) updateData.fullName = fullName.trim();
+    if (region !== undefined && region.trim().length > 0) updateData.region = region.trim();
+    if (isActive !== undefined && !isPrimaryManager) updateData.isActive = Boolean(isActive);
+
+    if (email !== undefined && !isPrimaryManager) {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!normalizedEmail) {
+        return NextResponse.json({ error: "Email address cannot be empty" }, { status: 400 });
+      }
+      if (normalizedEmail !== existingUser.email.toLowerCase()) {
+        const duplicate = await prisma.user.findFirst({
+          where: { email: normalizedEmail, id: { not: id } },
+        });
+        if (duplicate) {
+          return NextResponse.json(
+            { error: `An account with email ${normalizedEmail} already exists.` },
+            { status: 409 }
+          );
+        }
+        updateData.email = normalizedEmail;
+      }
+    }
+
+    if (password !== undefined && String(password).trim().length > 0) {
+      const trimmedPass = String(password).trim();
+      if (trimmedPass.length < 6) {
+        return NextResponse.json(
+          { error: "Password must be at least 6 characters long." },
+          { status: 400 }
+        );
+      }
+      updateData.passwordHash = await bcrypt.hash(trimmedPass, 12);
+      updateData.mustChangePassword = false;
     }
 
     const user = await prisma.user.update({
@@ -273,6 +313,9 @@ export async function PATCH(request: NextRequest) {
         created_at: true,
       },
     });
+
+    await touchSyncState("settings");
+    await flushDatabaseSync().catch(() => {});
 
     return NextResponse.json({ user });
   } catch (error) {
@@ -309,6 +352,8 @@ export async function DELETE(request: NextRequest) {
     }
 
     await prisma.user.delete({ where: { id } });
+    await touchSyncState("settings");
+    await flushDatabaseSync().catch(() => {});
 
     return NextResponse.json({ success: true });
   } catch (error) {
