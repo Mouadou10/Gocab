@@ -392,6 +392,9 @@ export default function FleetView() {
   const inGarageCount = vehicles.filter(
     (v) => v.status === "In garage" || v.status === "maintenance" || v.status === "Accident"
   ).length;
+  const isMissingDocumentStatus = (status: string) =>
+    status === "missing_document" || status.toLowerCase() === "missing document";
+  const missingDocumentCount = vehicles.filter((v) => isMissingDocumentStatus(v.status)).length;
   const blockedCount = vehicles.filter((v) =>
     ["impounded", "police_immobilization", "impounded by police", "Blocked", "total_loss", "missing_document", "missing_key"].includes(v.status)
   ).length;
@@ -417,6 +420,7 @@ export default function FleetView() {
         !["impounded", "police_immobilization", "impounded by police", "Blocked", "total_loss", "missing_document", "missing_key"].includes(v.status)
       )
         return false;
+      if (activeQuickTab === "MISSING_DOCUMENT" && !isMissingDocumentStatus(v.status)) return false;
       if (activeQuickTab === "EXPIRED" && !expiredVehicleIds.has(v.id)) return false;
       if (activeQuickTab === "RED_FLAG" && !(v.is_driver_red_flagged || v.driverProfile?.isRedFlagged)) return false;
       return true;
@@ -623,7 +627,7 @@ export default function FleetView() {
       </div>
 
       {/* 2. Executive Fleet KPI Overview */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-7 gap-3">
         {/* Total Flotte */}
         <div
           onClick={() => setActiveQuickTab("ALL")}
@@ -749,6 +753,40 @@ export default function FleetView() {
           </div>
           <div className={`text-[10px] mt-0.5 ${activeQuickTab === "GARAGE" ? "text-amber-100" : "text-slate-400"}`}>
             en réparation / accident
+          </div>
+        </div>
+
+        {/* Missing Document Status */}
+        <div
+          onClick={() => setActiveQuickTab("MISSING_DOCUMENT")}
+          className={`p-3 rounded-2xl border transition-all cursor-pointer ${
+            activeQuickTab === "MISSING_DOCUMENT"
+              ? "bg-orange-600 text-white border-orange-600 shadow-sm"
+              : missingDocumentCount > 0
+              ? "bg-orange-50/70 border-orange-200 text-orange-950 hover:bg-orange-100/60"
+              : "bg-white border-slate-200/90 text-slate-800 hover:border-orange-300"
+          }`}
+        >
+          <div className="flex items-center justify-between mb-1">
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${activeQuickTab === "MISSING_DOCUMENT" ? "text-orange-100" : "text-orange-700"}`}>
+              Missing Document
+            </span>
+            <FileText className={`w-3.5 h-3.5 ${activeQuickTab === "MISSING_DOCUMENT" ? "text-orange-200" : "text-orange-600"}`} />
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="text-xl font-black font-mono tracking-tight">{missingDocumentCount}</div>
+            <span
+              className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded-md ${
+                activeQuickTab === "MISSING_DOCUMENT"
+                  ? "bg-white/20 text-white"
+                  : "bg-orange-100 text-orange-700"
+              }`}
+            >
+              {totalCount > 0 ? ((missingDocumentCount / totalCount) * 100).toFixed(1) : "0.0"}%
+            </span>
+          </div>
+          <div className={`text-[10px] mt-0.5 ${activeQuickTab === "MISSING_DOCUMENT" ? "text-orange-100" : "text-orange-600/80"}`}>
+            documents manquants
           </div>
         </div>
 
