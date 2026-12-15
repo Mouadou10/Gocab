@@ -10,8 +10,12 @@
  */
 
 import { prisma } from "@/lib/prisma";
+import { getSyncState } from "@/lib/sync";
 
 export const PARTNER_COMMISSION_RATE_MAD = 150;
+
+const partnerSummaryCache = new Map<string, { data: PartnerSummary; cachedAt: number; syncStamp: string }>();
+const PARTNER_CACHE_TTL_MS = 20_000;
 
 export interface PartnerLeadEvaluation {
   id: string;
@@ -220,48 +224,92 @@ export function evaluateLeadCommission(lead: {
 /**
  * Fetches all leads brought by a specific partner and computes the complete commission ledger.
  */
-export async function getPartnerSummary(partnerNameOrSlug: string): Promise<PartnerSummary> {
+export async function getPartnerSummary(
+  partnerNameOrSlug: string,
+  options?: { includeAvailableCars?: boolean; bypassCache?: boolean }
+): Promise<PartnerSummary> {
   const normalized = (partnerNameOrSlug || "zakaria").trim();
   const displayName = normalized.charAt(0).toUpperCase() + normalized.slice(1).toLowerCase();
+  const includeAvailableCars = options?.includeAvailableCars !== false;
+  const cacheKey = `${normalized.toLowerCase()}:${includeAvailableCars ? "full" : "lite"}`;
 
-  // Search by exact referrer_name OR campaign_source containing the partner's name
-  // and fetch currently available cars in parallel
-  const [leads, availableVehicles] = await Promise.all([
-    prisma.lead.findMany({
-      where: {
-        is_archived: false,
-        OR: [
-          { referrer_name: { equals: displayName } },
-          { referrer_name: { equals: normalized } },
-          { campaign_source: { contains: displayName } },
-          { campaign_source: { contains: normalized } },
+  let syncStamp = "";
+  try {
+    const syncState = await getSyncState();
+    syncStamp = `${syncState.leads || ""}:${includeAvailableCars ? syncState.updatedAt || "" : ""}`;
+  } catch {
+    syncStamp = "";
+  }
+
+  if (!options?.bypassCache) {
+    const cached = partnerSummaryCache.get(cacheKey);
+    if (
+      cached &&
+      Date.now() - cached.cachedAt < PARTNER_CACHE_TTL_MS &&
+      (!syncStamp || cached.syncStamp === syncStamp)
+    ) {
+      return cached.data;
+    }
+  }
+
+  // Compact select projection (avoids loading unused columns over remote Turso HTTP)
+  const leadsPromise = prisma.lead.findMany({
+    where: {
+      is_archived: false,
+      OR: [
+        { referrer_name: { equals: displayName } },
+        { referrer_name: { equals: normalized } },
+        { campaign_source: { contains: displayName } },
+        { campaign_source: { contains: normalized } },
+      ],
+    },
+    select: {
+      id: true,
+      raw_name: true,
+      sanitized_phone: true,
+      city: true,
+      created_at: true,
+      updated_at: true,
+      board_column: true,
+      brand_status: true,
+      training_status: true,
+      preorder_amount: true,
+      notes: true,
+      presence_confirmed: true,
+      presence_confirmed_at: true,
+      reminder_date: true,
+      partner_commission_paid: true,
+      partner_commission_paid_at: true,
+    },
+    orderBy: [
+      { created_at: "desc" },
+      { updated_at: "desc" },
+    ],
+  });
+
+  const vehiclesPromise = includeAvailableCars
+    ? prisma.vehicle.findMany({
+        where: {
+          is_archived: false,
+          status: { in: ["Available", "Disponible", "disponible", "available"] },
+        },
+        orderBy: [
+          { hub_city: "asc" },
+          { make_model: "asc" },
+          { plate_number: "asc" },
         ],
-      },
-      orderBy: [
-        { created_at: "desc" },
-        { updated_at: "desc" },
-      ],
-    }),
-    prisma.vehicle.findMany({
-      where: {
-        is_archived: false,
-        status: { in: ["Available", "Disponible", "disponible", "available"] },
-      },
-      orderBy: [
-        { hub_city: "asc" },
-        { make_model: "asc" },
-        { plate_number: "asc" },
-      ],
-      select: {
-        id: true,
-        plate_number: true,
-        make_model: true,
-        year: true,
-        hub_city: true,
-        status: true,
-      },
-    }),
-  ]);
+        select: {
+          id: true,
+          plate_number: true,
+          make_model: true,
+          year: true,
+          hub_city: true,
+          status: true,
+        },
+      })
+    : Promise.resolve([]);
+
+  const [leads, availableVehicles] = await Promise.all([leadsPromise, vehiclesPromise]);
 
   const availableCars: PartnerAvailableCar[] = availableVehicles.map((v) => ({
     id: v.id,
@@ -287,7 +335,7 @@ export async function getPartnerSummary(partnerNameOrSlug: string): Promise<Part
   const potentialPendingCommissionMAD = pendingLeads * PARTNER_COMMISSION_RATE_MAD;
   const conversionRatePct = totalLeads > 0 ? Math.round((convertedLeads / totalLeads) * 100) : 0;
 
-  return {
+  const summary: PartnerSummary = {
     partnerName: displayName,
     partnerSlug: normalized.toLowerCase(),
     totalLeads,
@@ -306,4 +354,12 @@ export async function getPartnerSummary(partnerNameOrSlug: string): Promise<Part
     availableCarsCount: availableCars.length,
     availableCars,
   };
+
+  partnerSummaryCache.set(cacheKey, {
+    data: summary,
+    cachedAt: Date.now(),
+    syncStamp,
+  });
+
+  return summary;
 }

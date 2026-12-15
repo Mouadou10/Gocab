@@ -51,6 +51,8 @@ model Lead {
   @@index([sanitized_phone])
   @@index([is_archived, updated_at])
   @@index([status_changed_at])
+  @@index([referrer_name])
+  @@index([campaign_source])
 }
 
 /// A physical vehicle asset in the GoCab fleet.

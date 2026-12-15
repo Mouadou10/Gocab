@@ -19,7 +19,14 @@ export async function GET(
       return NextResponse.json({ error: "Identifiant partenaire requis" }, { status: 400 });
     }
 
-    const summary = await getPartnerSummary(slug);
+    const { searchParams } = new URL(request.url);
+    const lite = searchParams.get("lite") === "1";
+    const fresh = searchParams.get("fresh") === "1";
+
+    const summary = await getPartnerSummary(slug, {
+      includeAvailableCars: !lite,
+      bypassCache: fresh,
+    });
 
     return NextResponse.json(
       { success: true, ...summary },

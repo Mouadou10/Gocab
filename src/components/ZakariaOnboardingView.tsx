@@ -45,10 +45,20 @@ const MOROCCAN_CITIES = [
   "Autre ville",
 ];
 
+const ZAKARIA_CACHE_KEY = "gocab_zakaria_summary_v1";
+
 export default function ZakariaOnboardingView() {
   const { language } = useLanguage();
-  const [data, setData] = useState<PartnerSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<PartnerSummary | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = sessionStorage.getItem(ZAKARIA_CACHE_KEY);
+      return raw ? (JSON.parse(raw) as PartnerSummary) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [loading, setLoading] = useState(() => !data);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState<"ALL" | "SHOWED_UP" | "VALIDATED" | "PENDING" | "LOST">("ALL");
@@ -67,13 +77,19 @@ export default function ZakariaOnboardingView() {
   const [newLeadNotes, setNewLeadNotes] = useState("");
   const [isSubmittingNew, setIsSubmittingNew] = useState(false);
 
-  const fetchPartnerData = useCallback(async (isSilent = false) => {
+  const fetchPartnerData = useCallback(async (isSilent = false, forceFresh = false) => {
     if (!isSilent) setRefreshing(true);
     try {
-      const res = await fetch("/api/partners/zakaria", { cache: "no-store" });
+      const url = forceFresh ? "/api/partners/zakaria?lite=1&fresh=1" : "/api/partners/zakaria?lite=1";
+      const res = await fetch(url, { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Erreur de chargement des leads de Zakaria");
       setData(json);
+      try {
+        sessionStorage.setItem(ZAKARIA_CACHE_KEY, JSON.stringify(json));
+      } catch {
+        // Ignore storage quota errors
+      }
     } catch (err: any) {
       if (!isSilent) toast.error(err.message || "Impossible de charger les données");
     } finally {
@@ -83,16 +99,31 @@ export default function ZakariaOnboardingView() {
   }, []);
 
   useEffect(() => {
-    fetchPartnerData();
+    fetchPartnerData(Boolean(data));
     const interval = setInterval(() => {
       fetchPartnerData(true);
-    }, 15000);
+    }, 20000);
     return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchPartnerData]);
 
-  // Quick Action 1: Mark Presence (Showed Up)
+  // Quick Action 1: Mark Presence (Showed Up) — Optimistic 0ms UI update
   const handleTogglePresence = async (lead: PartnerLeadEvaluation) => {
     const newPresence = !lead.presenceConfirmed;
+    const prevSnapshot = data;
+
+    if (data) {
+      const nextLeads = data.leads.map((l) =>
+        l.id === lead.id ? { ...l, presenceConfirmed: newPresence } : l
+      );
+      const nextShowedUp = nextLeads.filter((l) => l.presenceConfirmed || l.isConverted).length;
+      const nextData = { ...data, leads: nextLeads, showedUpLeads: nextShowedUp };
+      setData(nextData);
+      try {
+        sessionStorage.setItem(ZAKARIA_CACHE_KEY, JSON.stringify(nextData));
+      } catch {}
+    }
+
     setIsUpdating(true);
     try {
       const res = await fetch(`/api/leads/${lead.id}`, {
@@ -111,17 +142,49 @@ export default function ZakariaOnboardingView() {
           ? `✅ ${lead.name} marqué comme PRÉSENT au siège ! Zakaria le voit en temps réel.`
           : `↩️ Présence annulée pour ${lead.name}`
       );
-      await fetchPartnerData(true);
+      void fetchPartnerData(true, true);
     } catch (err: any) {
+      if (prevSnapshot) setData(prevSnapshot);
       toast.error(err.message || "Erreur lors de la mise à jour");
     } finally {
       setIsUpdating(false);
     }
   };
 
-  // Quick Action: Toggle Commission Payment Validation (deducts 150 MAD from remaining total to pay)
+  // Quick Action: Toggle Commission Payment Validation — Optimistic 0ms UI deduction
   const handleToggleCommissionPaid = async (lead: PartnerLeadEvaluation) => {
     const nextPaid = !lead.commissionPaid;
+    const prevSnapshot = data;
+
+    if (data) {
+      const nextLeads = data.leads.map((l) =>
+        l.id === lead.id
+          ? {
+              ...l,
+              commissionPaid: nextPaid,
+              commissionPaidAt: nextPaid ? new Date().toISOString() : null,
+            }
+          : l
+      );
+      const paidLeadsCount = nextLeads.filter((l) => l.isConverted && l.commissionPaid).length;
+      const totalCommissionPaidMAD = paidLeadsCount * (data.commissionRateMAD || 150);
+      const remainingCommissionToPayMAD = Math.max(
+        0,
+        (data.totalCommissionEarnedMAD || 0) - totalCommissionPaidMAD
+      );
+      const nextData = {
+        ...data,
+        leads: nextLeads,
+        paidLeadsCount,
+        totalCommissionPaidMAD,
+        remainingCommissionToPayMAD,
+      };
+      setData(nextData);
+      try {
+        sessionStorage.setItem(ZAKARIA_CACHE_KEY, JSON.stringify(nextData));
+      } catch {}
+    }
+
     setIsUpdating(true);
     try {
       const res = await fetch(`/api/leads/${lead.id}`, {
@@ -140,8 +203,9 @@ export default function ZakariaOnboardingView() {
           ? `💸 Paiement de ${lead.commissionMAD} DH validé pour ${lead.name} (déduit du reste à payer).`
           : `↩️ Paiement annulé pour ${lead.name} (+${lead.commissionMAD} DH remis dans le reste à payer).`
       );
-      await fetchPartnerData(true);
+      void fetchPartnerData(true, true);
     } catch (err: any) {
+      if (prevSnapshot) setData(prevSnapshot);
       toast.error(err.message || "Erreur lors de la validation du paiement");
     } finally {
       setIsUpdating(false);
