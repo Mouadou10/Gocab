@@ -31,6 +31,8 @@ export interface PartnerLeadEvaluation {
   isConverted: boolean;
   conversionReason: "VEHICLE_ASSIGNED" | "PREORDER_DEPOSITED" | null;
   commissionMAD: number;
+  commissionPaid: boolean;
+  commissionPaidAt: string | null;
   status: "VALIDATED" | "PENDING" | "LOST";
   statusLabel: string;
   stageBadgeColor: "emerald" | "amber" | "slate" | "rose" | "blue" | "purple";
@@ -55,6 +57,9 @@ export interface PartnerSummary {
   pendingLeads: number;
   lostLeads: number;
   totalCommissionEarnedMAD: number;
+  paidLeadsCount: number;
+  totalCommissionPaidMAD: number;
+  remainingCommissionToPayMAD: number;
   potentialPendingCommissionMAD: number;
   commissionRateMAD: number;
   conversionRatePct: number;
@@ -81,6 +86,8 @@ export function evaluateLeadCommission(lead: {
   presence_confirmed?: boolean | null;
   presence_confirmed_at?: Date | string | null;
   reminder_date?: Date | string | null;
+  partner_commission_paid?: boolean | null;
+  partner_commission_paid_at?: Date | string | null;
 }): PartnerLeadEvaluation {
   const boardCol = (lead.board_column || "NEW_LEADS").trim();
   const brandStat = (lead.brand_status || "").trim();
@@ -198,6 +205,11 @@ export function evaluateLeadCommission(lead: {
     isConverted,
     conversionReason,
     commissionMAD,
+    commissionPaid: Boolean(lead.partner_commission_paid && isConverted),
+    commissionPaidAt:
+      lead.partner_commission_paid && isConverted && lead.partner_commission_paid_at
+        ? new Date(lead.partner_commission_paid_at).toISOString()
+        : null,
     status,
     statusLabel,
     stageBadgeColor,
@@ -269,6 +281,9 @@ export async function getPartnerSummary(partnerNameOrSlug: string): Promise<Part
   const pendingLeads = totalLeads - convertedLeads - lostLeads;
 
   const totalCommissionEarnedMAD = convertedLeads * PARTNER_COMMISSION_RATE_MAD;
+  const paidLeadsCount = evaluatedLeads.filter((l) => l.isConverted && l.commissionPaid).length;
+  const totalCommissionPaidMAD = paidLeadsCount * PARTNER_COMMISSION_RATE_MAD;
+  const remainingCommissionToPayMAD = Math.max(0, totalCommissionEarnedMAD - totalCommissionPaidMAD);
   const potentialPendingCommissionMAD = pendingLeads * PARTNER_COMMISSION_RATE_MAD;
   const conversionRatePct = totalLeads > 0 ? Math.round((convertedLeads / totalLeads) * 100) : 0;
 
@@ -281,6 +296,9 @@ export async function getPartnerSummary(partnerNameOrSlug: string): Promise<Part
     pendingLeads,
     lostLeads,
     totalCommissionEarnedMAD,
+    paidLeadsCount,
+    totalCommissionPaidMAD,
+    remainingCommissionToPayMAD,
     potentialPendingCommissionMAD,
     commissionRateMAD: PARTNER_COMMISSION_RATE_MAD,
     conversionRatePct,

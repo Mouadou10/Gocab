@@ -660,12 +660,22 @@ export default function PartnerPortalPage() {
           <div className="relative z-10 my-3">
             <div className="flex items-baseline space-x-2">
               <span className="text-4xl md:text-5xl font-extrabold tracking-tight">
-                {showBalance ? (data?.totalCommissionEarnedMAD || 0).toLocaleString("fr-FR") : "••••"}
+                {showBalance
+                  ? (data?.remainingCommissionToPayMAD ?? data?.totalCommissionEarnedMAD ?? 0).toLocaleString("fr-FR")
+                  : "••••"}
               </span>
               <span className="text-xl md:text-2xl font-bold text-emerald-300">DH</span>
             </div>
-            <p className="text-xs text-emerald-200/80 mt-1 font-normal flex items-center gap-1.5">
+            <p className="text-xs text-emerald-200/80 mt-1 font-normal flex flex-wrap items-center gap-1.5">
               <span>{data?.convertedLeads || 0} chauffeur(s) validé(s)</span>
+              {(data?.totalCommissionPaidMAD ?? 0) > 0 && (
+                <>
+                  <span>•</span>
+                  <span className="text-sky-300 font-semibold">
+                    Déjà payé : {showBalance ? (data?.totalCommissionPaidMAD || 0).toLocaleString("fr-FR") : "••••"} DH ({data?.paidLeadsCount || 0})
+                  </span>
+                </>
+              )}
               <span>•</span>
               <span className="text-emerald-300">
                 {data?.leads?.length ? Math.round(((data.convertedLeads || 0) / data.leads.length) * 100) : 0}% de conversion

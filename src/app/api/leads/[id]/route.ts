@@ -57,6 +57,8 @@ export async function PATCH(
       handled_by?: string | null;
       referrer_name?: string | null;
       referrer_phone?: string | null;
+      partner_commission_paid?: boolean;
+      partner_commission_paid_at?: Date | null;
       campaign_source?: string;
     } = {};
 
@@ -135,6 +137,10 @@ export async function PATCH(
     }
     if (body.referrer_phone !== undefined) {
       updateData.referrer_phone = body.referrer_phone ? body.referrer_phone.trim() : null;
+    }
+    if (body.partner_commission_paid !== undefined) {
+      updateData.partner_commission_paid = Boolean(body.partner_commission_paid);
+      updateData.partner_commission_paid_at = body.partner_commission_paid ? new Date() : null;
     }
     if (body.campaign_source) {
       updateData.campaign_source = body.campaign_source;

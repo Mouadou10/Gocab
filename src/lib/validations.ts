@@ -56,6 +56,7 @@ export const LeadUpdateSchema = z.object({
   handled_by: z.string().optional().nullable(),
   referrer_name: z.string().optional().nullable(),
   referrer_phone: z.string().optional().nullable(),
+  partner_commission_paid: z.boolean().optional(),
   assigned_vehicle_id: z.string().optional().nullable(),
   is_recalled: z.boolean().optional(),
   mark_as_called: z.boolean().optional(),

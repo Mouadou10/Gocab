@@ -119,6 +119,35 @@ export default function ZakariaOnboardingView() {
     }
   };
 
+  // Quick Action: Toggle Commission Payment Validation (deducts 150 MAD from remaining total to pay)
+  const handleToggleCommissionPaid = async (lead: PartnerLeadEvaluation) => {
+    const nextPaid = !lead.commissionPaid;
+    setIsUpdating(true);
+    try {
+      const res = await fetch(`/api/leads/${lead.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          partner_commission_paid: nextPaid,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Erreur lors de la validation du paiement");
+
+      toast.success(
+        nextPaid
+          ? `💸 Paiement de ${lead.commissionMAD} DH validé pour ${lead.name} (déduit du reste à payer).`
+          : `↩️ Paiement annulé pour ${lead.name} (+${lead.commissionMAD} DH remis dans le reste à payer).`
+      );
+      await fetchPartnerData(true);
+    } catch (err: any) {
+      toast.error(err.message || "Erreur lors de la validation du paiement");
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
   // Quick Action 2: Approve Vehicle Assignment (+150 DH Commission Confirmed)
   const handleApproveVehicle = async (lead: PartnerLeadEvaluation) => {
     if (!confirm(`Confirmer que ${lead.name} a pris un véhicule GoCab ?\n\nCela validera définitivement la commission de 150 DH pour Zakaria.`)) {
@@ -441,15 +470,18 @@ export default function ZakariaOnboardingView() {
           </div>
         </div>
 
-        {/* Total Earned MAD */}
+        {/* Total Remaining To Pay MAD */}
         <div className="bg-gradient-to-br from-navy to-slate-900 rounded-3xl p-5 text-white shadow-md flex items-center justify-between">
           <div>
             <p className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Total Dû à Zakaria</p>
             <h3 className="text-2xl font-black text-white mt-1">
-              {(data?.totalCommissionEarnedMAD ?? 0).toLocaleString("fr-FR")} <span className="text-sm font-bold text-emerald-300">MAD</span>
+              {(data?.remainingCommissionToPayMAD ?? data?.totalCommissionEarnedMAD ?? 0).toLocaleString("fr-FR")}{" "}
+              <span className="text-sm font-bold text-emerald-300">MAD</span>
             </h3>
             <p className="text-[11px] text-slate-300 font-medium mt-0.5">
-              {data?.potentialPendingCommissionMAD ?? 0} MAD potentiels en attente
+              {(data?.totalCommissionPaidMAD ?? 0) > 0
+                ? `Payé : ${(data?.totalCommissionPaidMAD ?? 0).toLocaleString("fr-FR")} MAD (${data?.paidLeadsCount ?? 0}) • ${data?.potentialPendingCommissionMAD ?? 0} MAD potentiels`
+                : `${data?.potentialPendingCommissionMAD ?? 0} MAD potentiels en attente`}
             </p>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-white/10 flex items-center justify-center text-emerald-400">
@@ -786,6 +818,33 @@ export default function ZakariaOnboardingView() {
                         : "Précommande (+150 DH)"}
                     </span>
                   </button>
+
+                  {/* Action 3b: Payment Validation Checkbox (deducts 150 DH from remaining total to pay) */}
+                  {lead.isConverted && (
+                    <label
+                      className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer select-none border shadow-2xs ${
+                        lead.commissionPaid
+                          ? "bg-blue-600 text-white border-blue-700 shadow-blue-600/20"
+                          : "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300"
+                      } ${isUpdating ? "opacity-60 pointer-events-none" : ""}`}
+                      title={
+                        lead.commissionPaid
+                          ? "Commission déjà payée et déduite du total dû (cliquer pour annuler)"
+                          : "Cocher pour valider le paiement de 150 DH et le déduire du total dû"
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(lead.commissionPaid)}
+                        disabled={isUpdating}
+                        onChange={() => handleToggleCommissionPaid(lead)}
+                        className="w-4 h-4 rounded accent-blue-700 cursor-pointer"
+                      />
+                      <span>
+                        {lead.commissionPaid ? "Payé ✓ (-150 DH)" : "Valider Paiement"}
+                      </span>
+                    </label>
+                  )}
 
                   {/* Action 4: Refused / Not Attended */}
                   {!lead.isConverted && (

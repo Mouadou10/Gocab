@@ -34,6 +34,8 @@ model Lead {
   handled_by                 String?   // Agent name / email who handled or updated this lead
   referrer_name              String?   // Tiers / Apporteur d'Affaires (e.g. "Zakaria")
   referrer_phone             String?   // Phone of referrer
+  partner_commission_paid    Boolean   @default(false) // Partner commission (150 MAD) already paid out
+  partner_commission_paid_at DateTime? // Timestamp when partner commission payment was validated
   is_archived                Boolean   @default(false)
   notes                      String?   // Free-form notes from agents
   
