@@ -639,7 +639,18 @@ export default function FleetView() {
             </span>
             <Car className={`w-3.5 h-3.5 ${activeQuickTab === "ALL" ? "text-slate-300" : "text-slate-400"}`} />
           </div>
-          <div className="text-xl font-black font-mono tracking-tight">{totalCount}</div>
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="text-xl font-black font-mono tracking-tight">{totalCount}</div>
+            <span
+              className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded-md ${
+                activeQuickTab === "ALL"
+                  ? "bg-white/15 text-slate-200"
+                  : "bg-slate-100 text-slate-600"
+              }`}
+            >
+              100%
+            </span>
+          </div>
           <div className={`text-[10px] mt-0.5 ${activeQuickTab === "ALL" ? "text-slate-300" : "text-slate-400"}`}>
             véhicules enregistrés
           </div>
@@ -660,7 +671,18 @@ export default function FleetView() {
             </span>
             <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
           </div>
-          <div className="text-xl font-black font-mono tracking-tight">{activeCount}</div>
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="text-xl font-black font-mono tracking-tight">{activeCount}</div>
+            <span
+              className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded-md ${
+                activeQuickTab === "ACTIVE"
+                  ? "bg-white/20 text-white"
+                  : "bg-blue-50 text-blue-700"
+              }`}
+            >
+              {totalCount > 0 ? ((activeCount / totalCount) * 100).toFixed(1) : "0.0"}%
+            </span>
+          </div>
           <div className={`text-[10px] mt-0.5 ${activeQuickTab === "ACTIVE" ? "text-blue-200" : "text-slate-400"}`}>
             sur les routes
           </div>
@@ -681,7 +703,18 @@ export default function FleetView() {
             </span>
             <CheckCircle2 className={`w-3.5 h-3.5 ${activeQuickTab === "AVAILABLE" ? "text-emerald-200" : "text-emerald-500"}`} />
           </div>
-          <div className="text-xl font-black font-mono tracking-tight">{availableCount}</div>
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="text-xl font-black font-mono tracking-tight">{availableCount}</div>
+            <span
+              className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded-md ${
+                activeQuickTab === "AVAILABLE"
+                  ? "bg-white/20 text-white"
+                  : "bg-emerald-50 text-emerald-700"
+              }`}
+            >
+              {totalCount > 0 ? ((availableCount / totalCount) * 100).toFixed(1) : "0.0"}%
+            </span>
+          </div>
           <div className={`text-[10px] mt-0.5 ${activeQuickTab === "AVAILABLE" ? "text-emerald-200" : "text-slate-400"}`}>
             au parc / prêts
           </div>
@@ -702,7 +735,18 @@ export default function FleetView() {
             </span>
             <Wrench className={`w-3.5 h-3.5 ${activeQuickTab === "GARAGE" ? "text-amber-200" : "text-amber-600"}`} />
           </div>
-          <div className="text-xl font-black font-mono tracking-tight">{inGarageCount}</div>
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="text-xl font-black font-mono tracking-tight">{inGarageCount}</div>
+            <span
+              className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded-md ${
+                activeQuickTab === "GARAGE"
+                  ? "bg-white/20 text-white"
+                  : "bg-amber-50 text-amber-700"
+              }`}
+            >
+              {totalCount > 0 ? ((inGarageCount / totalCount) * 100).toFixed(1) : "0.0"}%
+            </span>
+          </div>
           <div className={`text-[10px] mt-0.5 ${activeQuickTab === "GARAGE" ? "text-amber-100" : "text-slate-400"}`}>
             en réparation / accident
           </div>
@@ -725,7 +769,18 @@ export default function FleetView() {
             </span>
             <ShieldAlert className={`w-3.5 h-3.5 ${activeQuickTab === "EXPIRED" ? "text-rose-200" : "text-rose-600"}`} />
           </div>
-          <div className="text-xl font-black font-mono tracking-tight">{expiredItems.length}</div>
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="text-xl font-black font-mono tracking-tight">{expiredItems.length}</div>
+            <span
+              className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded-md ${
+                activeQuickTab === "EXPIRED"
+                  ? "bg-white/20 text-white"
+                  : "bg-rose-100 text-rose-700"
+              }`}
+            >
+              {totalCount > 0 ? ((expiredVehicleIds.size / totalCount) * 100).toFixed(1) : "0.0"}%
+            </span>
+          </div>
           <div className={`text-[10px] mt-0.5 ${activeQuickTab === "EXPIRED" ? "text-rose-200" : "text-rose-600/80"}`}>
             sur {expiredVehicleIds.size} véhicules
           </div>
