@@ -16,8 +16,19 @@ import {
   AlertTriangle,
   Search,
   X,
+  Bell,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useLiveSync } from "@/context/LiveSyncContext";
+import {
+  initChatAudioUnlock,
+  isChatSoundMuted,
+  setChatSoundMuted,
+  getDesktopNotificationPermission,
+  requestDesktopNotificationPermission,
+  playMessageNotificationSound,
+} from "@/lib/chat-notifications";
 import {
   downloadBonDeCommandePdf,
   printBonDeCommande,
@@ -135,6 +146,16 @@ export default function TicketChatMessenger({
   const [teamMembers, setTeamMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
   const [showNewTeamChat, setShowNewTeamChat] = useState(false);
   const [creatingTeamChat, setCreatingTeamChat] = useState(false);
+
+  // Sound & desktop notification controls
+  const [soundMuted, setSoundMuted] = useState(false);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | "unsupported">("default");
+
+  useEffect(() => {
+    initChatAudioUnlock();
+    setSoundMuted(isChatSoundMuted());
+    setNotifPermission(getDesktopNotificationPermission());
+  }, []);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -506,6 +527,40 @@ export default function TicketChatMessenger({
         </div>
 
         <div className="flex items-center gap-2 relative">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !soundMuted;
+              setSoundMuted(next);
+              setChatSoundMuted(next);
+              if (!next) playMessageNotificationSound();
+            }}
+            title={soundMuted ? "Activer le son des messages" : "Couper le son"}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+          >
+            {soundMuted ? (
+              <VolumeX className="w-3.5 h-3.5 text-rose-500" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5 text-emerald-600" />
+            )}
+          </button>
+          {notifPermission !== "granted" && notifPermission !== "unsupported" && (
+            <button
+              type="button"
+              onClick={async () => {
+                const perm = await requestDesktopNotificationPermission();
+                setNotifPermission(perm);
+                if (perm === "granted") {
+                  playMessageNotificationSound();
+                  showToast("Notifications sur l'ordinateur activées !");
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              Activer Notifs PC
+            </button>
+          )}
           {isStrictAdmin && (
             <div className="relative">
               <button

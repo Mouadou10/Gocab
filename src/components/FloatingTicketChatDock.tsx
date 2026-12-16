@@ -15,8 +15,21 @@ import {
   Download,
   ChevronDown,
   ChevronUp,
+  Bell,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useLiveSync } from "@/context/LiveSyncContext";
+import {
+  initChatAudioUnlock,
+  isChatSoundMuted,
+  setChatSoundMuted,
+  getDesktopNotificationPermission,
+  requestDesktopNotificationPermission,
+  notifyIncomingChatMessage,
+  markMessageAlreadySeen,
+  playMessageNotificationSound,
+} from "@/lib/chat-notifications";
 import {
   downloadBonDeCommandePdf,
   printBonDeCommande,
@@ -98,6 +111,17 @@ export default function FloatingTicketChatDock({
   const [showTeamPicker, setShowTeamPicker] = useState(false);
   const [creatingTeamChat, setCreatingTeamChat] = useState(false);
 
+  // Notification sound & laptop desktop alert state
+  const [soundMuted, setSoundMuted] = useState(false);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | "unsupported">("default");
+  const initialSeedDoneRef = useRef(false);
+
+  useEffect(() => {
+    initChatAudioUnlock();
+    setSoundMuted(isChatSoundMuted());
+    setNotifPermission(getDesktopNotificationPermission());
+  }, []);
+
   const scrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const showToast = (msg: string) => {
@@ -123,16 +147,50 @@ export default function FloatingTicketChatDock({
   }, [openTabs]);
 
   const fetchThreads = useCallback(async () => {
-    if (typeof document !== "undefined" && document.hidden) return;
     try {
       const res = await fetch("/api/ticket-chats", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
       const list: TicketChatThread[] = data.threads || [];
+
+      const myEmail = (currentUserEmail || "").toLowerCase();
+
+      if (!initialSeedDoneRef.current) {
+        // Seed existing messages on first load so we never alert for historical messages
+        for (const t of list) {
+          for (const m of t.messages || []) {
+            markMessageAlreadySeen(m.id);
+          }
+        }
+        initialSeedDoneRef.current = true;
+      } else {
+        // Detect brand-new incoming messages from other users and trigger chime + laptop notification
+        for (const t of list) {
+          for (const m of t.messages || []) {
+            const isFromMe = myEmail && (m.sender_email || "").toLowerCase() === myEmail;
+            if (isFromMe || m.message_type === "SYSTEM") {
+              markMessageAlreadySeen(m.id);
+              continue;
+            }
+            const title =
+              t.ticket_type === "TEAM_CHAT"
+                ? `💬 ${m.sender_name}`
+                : `💬 ${t.plate_number} (${t.service_label}) — ${m.sender_name}`;
+            notifyIncomingChatMessage({
+              messageId: m.id,
+              title,
+              body: m.body,
+              tag: `gocab-chat-${t.id}`,
+              onClick: () => openChatTab(t.id),
+            });
+          }
+        }
+      }
+
       setThreads(list);
       if (onOpenCountChange) onOpenCountChange(data.openCount || 0);
     } catch {}
-  }, [onOpenCountChange]);
+  }, [onOpenCountChange, currentUserEmail]);
 
   const fetchGarages = useCallback(async () => {
     try {
@@ -820,6 +878,36 @@ export default function FloatingTicketChatDock({
               <div className="px-3.5 py-2.5 bg-slate-900 text-white flex items-center justify-between gap-2">
                 <span className="text-xs font-bold">Messenger ({openCount} actif)</span>
                 <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !soundMuted;
+                      setSoundMuted(next);
+                      setChatSoundMuted(next);
+                      if (!next) playMessageNotificationSound();
+                    }}
+                    title={soundMuted ? "Activer le son des messages" : "Couper le son"}
+                    className="p-1 rounded hover:bg-white/15"
+                  >
+                    {soundMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-300" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-300" />}
+                  </button>
+                  {notifPermission !== "granted" && notifPermission !== "unsupported" && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const perm = await requestDesktopNotificationPermission();
+                        setNotifPermission(perm);
+                        if (perm === "granted") {
+                          playMessageNotificationSound();
+                          showToast("Notifications bureau activées !");
+                        }
+                      }}
+                      title="Activer les notifications sur l'ordinateur"
+                      className="px-1.5 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-bold inline-flex items-center gap-1"
+                    >
+                      <Bell className="w-3 h-3" /> Notifs
+                    </button>
+                  )}
                   {isStrictAdmin && (
                     <button
                       type="button"
