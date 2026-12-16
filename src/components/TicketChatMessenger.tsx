@@ -100,6 +100,18 @@ interface TicketChatMessengerProps {
 
 const STATUS_STEPS = ["START", "PENDING", "VALIDATE", "COMPLETE"] as const;
 
+function getTeamChatPeerName(
+  thread: Pick<TicketChatThread, "driver_name" | "initiated_by_email" | "initiated_by_name" | "assigned_coordinator_email">,
+  viewerEmail: string
+): string {
+  const me = (viewerEmail || "").toLowerCase();
+  const recipient = (thread.assigned_coordinator_email || "").toLowerCase();
+  if (me && recipient && me === recipient) {
+    return thread.initiated_by_name || "Direction";
+  }
+  return thread.driver_name || "Équipe";
+}
+
 function statusPillClasses(status: string) {
   switch (status) {
     case "START":
@@ -746,7 +758,7 @@ export default function TicketChatMessenger({
                         }`}
                       >
                         {t.ticket_type === "TEAM_CHAT"
-                          ? `💬 ${t.driver_name}`
+                          ? `💬 ${getTeamChatPeerName(t, userEmailLower)}`
                           : `${t.plate_number} · ${t.service_label}`}
                       </span>
                       {unread > 0 ? (
@@ -800,15 +812,19 @@ export default function TicketChatMessenger({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-mono font-bold text-sm px-2.5 py-1 rounded-lg bg-indigo-600 text-white">
-                      {activeThread.plate_number}
+                      {activeThread.ticket_type === "TEAM_CHAT"
+                        ? `💬 ${getTeamChatPeerName(activeThread, userEmailLower)}`
+                        : activeThread.plate_number}
                     </span>
                     <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-800">
                       {activeThread.service_label}
                     </span>
-                    <span className="text-xs text-slate-600 font-medium">
-                      {activeThread.driver_name} ·{" "}
-                      <span className="font-mono">{activeThread.driver_phone || "Sans tél"}</span>
-                    </span>
+                    {activeThread.ticket_type !== "TEAM_CHAT" && (
+                      <span className="text-xs text-slate-600 font-medium">
+                        {activeThread.driver_name} ·{" "}
+                        <span className="font-mono">{activeThread.driver_phone || "Sans tél"}</span>
+                      </span>
+                    )}
                   </div>
 
                   {/* Initiator-only Complete action */}

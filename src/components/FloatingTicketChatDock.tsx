@@ -56,6 +56,18 @@ interface OpenDockTab {
   minimized: boolean;
 }
 
+function getTeamChatPeerName(
+  thread: Pick<TicketChatThread, "driver_name" | "initiated_by_email" | "initiated_by_name" | "assigned_coordinator_email">,
+  viewerEmail: string
+): string {
+  const me = (viewerEmail || "").toLowerCase();
+  const recipient = (thread.assigned_coordinator_email || "").toLowerCase();
+  if (me && recipient && me === recipient) {
+    return thread.initiated_by_name || "Direction";
+  }
+  return thread.driver_name || "Équipe";
+}
+
 function statusDotColor(st: string) {
   switch (st) {
     case "START":
@@ -606,7 +618,9 @@ export default function FloatingTicketChatDock({
             >
               <span className={`w-2 h-2 rounded-full ${statusDotColor(thread.chat_status)}`} />
               <span className="font-mono font-bold text-xs">
-                {thread.ticket_type === "TEAM_CHAT" ? `💬 ${thread.driver_name}` : thread.plate_number}
+                {thread.ticket_type === "TEAM_CHAT"
+                  ? `💬 ${getTeamChatPeerName(thread, userEmailLower)}`
+                  : thread.plate_number}
               </span>
               {thread.ticket_type !== "TEAM_CHAT" && (
                 <span
@@ -667,7 +681,9 @@ export default function FloatingTicketChatDock({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="font-mono font-bold text-xs truncate">
-                    {isTeamChat ? `💬 ${thread.driver_name}` : `${thread.plate_number} · ${thread.service_label}`}
+                    {isTeamChat
+                      ? `💬 ${getTeamChatPeerName(thread, userEmailLower)}`
+                      : `${thread.plate_number} · ${thread.service_label}`}
                   </span>
                   {hasUnread && (
                     <span className="px-1.5 py-0.5 rounded-full bg-white text-blue-700 text-[9px] font-black">
@@ -1095,7 +1111,7 @@ export default function FloatingTicketChatDock({
                             />
                             <span className="font-mono font-bold text-xs text-slate-900 truncate">
                               {t.ticket_type === "TEAM_CHAT"
-                                ? `💬 ${t.driver_name}`
+                                ? `💬 ${getTeamChatPeerName(t, userEmailLower)}`
                                 : `${t.plate_number} · ${t.service_label}`}
                             </span>
                           </div>
