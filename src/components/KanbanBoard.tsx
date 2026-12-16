@@ -56,6 +56,8 @@ function ViewLoadingSkeleton() {
 
 const FleetView = dynamic(() => import("./FleetView"), { loading: ViewLoadingSkeleton });
 const SupportTicketsView = dynamic(() => import("./SupportTicketsView"), { loading: ViewLoadingSkeleton });
+const TicketChatMessenger = dynamic(() => import("./TicketChatMessenger"), { loading: ViewLoadingSkeleton });
+const GarageDirectoryView = dynamic(() => import("./GarageDirectoryView"), { loading: ViewLoadingSkeleton });
 const FleetPerformanceView = dynamic(() => import("./FleetPerformanceView"), { loading: ViewLoadingSkeleton });
 const InvoicesHubView = dynamic(() => import("./InvoicesHubView"), { loading: ViewLoadingSkeleton });
 const FieldSupervisorView = dynamic(() => import("./FieldSupervisorView"), { loading: ViewLoadingSkeleton });
@@ -110,12 +112,12 @@ const DEFAULT_ROLE_PERMISSIONS: Record<string, TabType[]> = {
   LEAD_ACQUISITION_JR:   ["my-space", "dashboard", "kpi-dashboard", "leads", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
   BRAND_MANAGER:         ["my-space", "dashboard", "kpi-dashboard", "leads", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
   ONBOARDING_SPECIALIST: ["my-space", "dashboard", "kpi-dashboard", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "whatsapp"],
-  FLEET_PERF_MANAGER:    ["my-space", "dashboard", "kpi-dashboard", "leads", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "invoices", "whatsapp"],
-  FIELD_SUPERVISOR:      ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "field", "field-missions", "tickets", "invoices", "whatsapp"],
+  FLEET_PERF_MANAGER:    ["my-space", "dashboard", "kpi-dashboard", "leads", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "ticket-chats", "garages", "performance", "invoices", "whatsapp"],
+  FIELD_SUPERVISOR:      ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "field", "field-missions", "tickets", "ticket-chats", "invoices", "whatsapp"],
   FINANCE_OFFICER:       ["my-space", "dashboard", "kpi-dashboard", "drivers", "flagged-drivers", "vehicle-ops", "performance", "invoices", "insurance", "whatsapp"],
   ASSURANCE:             ["insurance"],
-  OPS_MANAGER:           ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "invoices", "field", "field-missions", "insurance", "whatsapp", "settings"],
-  ADMIN:                 ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "performance", "invoices", "field", "field-missions", "insurance", "whatsapp", "settings"],
+  OPS_MANAGER:           ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "ticket-chats", "garages", "performance", "invoices", "field", "field-missions", "insurance", "whatsapp", "settings"],
+  ADMIN:                 ["my-space", "dashboard", "kpi-dashboard", "leads", "training", "zakaria-onboarding", "drivers", "flagged-drivers", "fleet", "vehicle-ops", "tickets", "ticket-chats", "garages", "performance", "invoices", "field", "field-missions", "insurance", "whatsapp", "settings"],
 };
 
 const DEFAULT_ROLE_LABELS: Record<string, string> = {
@@ -142,7 +144,7 @@ const ROLE_COLORS: Record<string, string> = {
   ADMIN:                 "bg-red-100 text-red-700",
 };
 
-type TabType = "my-space" | "dashboard" | "kpi-dashboard" | "leads" | "training" | "zakaria-onboarding" | "drivers" | "flagged-drivers" | "fleet" | "vehicle-ops" | "tickets" | "performance" | "invoices" | "field" | "field-missions" | "insurance" | "whatsapp" | "settings";
+type TabType = "my-space" | "dashboard" | "kpi-dashboard" | "leads" | "training" | "zakaria-onboarding" | "drivers" | "flagged-drivers" | "fleet" | "vehicle-ops" | "tickets" | "ticket-chats" | "garages" | "performance" | "invoices" | "field" | "field-missions" | "insurance" | "whatsapp" | "settings";
 
 // Default Landing Page for each role on initial login
 const ROLE_DEFAULT_LANDING_TAB: Record<string, TabType> = {
@@ -321,6 +323,19 @@ export default function KanbanBoard() {
     ) {
       allowedTabs = [...allowedTabs, "invoices"];
     }
+    if (
+      (allowedTabs.includes("tickets") ||
+        ["ADMIN", "OPS_MANAGER", "FLEET_PERF_MANAGER", "FIELD_SUPERVISOR"].includes(userRole)) &&
+      !allowedTabs.includes("ticket-chats")
+    ) {
+      allowedTabs = [...allowedTabs, "ticket-chats"];
+    }
+    if (
+      ["ADMIN", "OPS_MANAGER", "FLEET_PERF_MANAGER"].includes(userRole) &&
+      !allowedTabs.includes("garages")
+    ) {
+      allowedTabs = [...allowedTabs, "garages"];
+    }
   }
 
   const [isAgentLogOpen, setIsAgentLogOpen] = useState(false);
@@ -394,15 +409,24 @@ export default function KanbanBoard() {
   const [whatsappTemplate, setWhatsappTemplate] = useState("");
   const [whatsappMissingDocsTemplate, setWhatsappMissingDocsTemplate] = useState("");
   const [unreadWhatsAppCount, setUnreadWhatsAppCount] = useState(0);
+  const [openTicketChatsCount, setOpenTicketChatsCount] = useState(0);
+  const [activeTicketChatId, setActiveTicketChatId] = useState<string | null>(null);
 
-  // Poll unread WhatsApp count via lightweight aggregate endpoint (~40ms, 50B)
+  // Poll unread WhatsApp count + open Ticket Chats count
   const fetchWhatsAppUnread = useCallback(async () => {
     if (typeof document !== "undefined" && document.hidden) return;
     try {
-      const res = await fetch("/api/whatsapp/conversations?summary=unread");
-      if (res.ok) {
-        const data = await res.json();
+      const [waRes, tcRes] = await Promise.all([
+        fetch("/api/whatsapp/conversations?summary=unread"),
+        fetch("/api/ticket-chats"),
+      ]);
+      if (waRes.ok) {
+        const data = await waRes.json();
         setUnreadWhatsAppCount(data.totalUnread || 0);
+      }
+      if (tcRes.ok) {
+        const tcData = await tcRes.json();
+        setOpenTicketChatsCount(tcData.openCount || 0);
       }
     } catch (e) {}
   }, []);
@@ -1992,6 +2016,8 @@ export default function KanbanBoard() {
       fleet: t.fleet || "Flotte",
       "vehicle-ops": t.vehicleOps || "Journal Flotte",
       tickets: t.support || "Support",
+      "ticket-chats": "Ticket Messenger (Immat)",
+      garages: "Annuaire Garages (Salma)",
       performance: t.perf || "Encaissements & Perf",
       invoices:
         language === "ar"
@@ -2021,6 +2047,7 @@ export default function KanbanBoard() {
         trainingCount={trainingCount}
         zakariaCount={zakariaCount}
         unreadWhatsAppCount={unreadWhatsAppCount}
+        openTicketChatsCount={openTicketChatsCount}
         language={language as "fr" | "ar" | "en" | "ru"}
         onChangeLanguage={(lang) => setLanguage(lang)}
         dir={dir as "ltr" | "rtl"}
@@ -2388,8 +2415,23 @@ export default function KanbanBoard() {
           <SharedVehicleHubView />
         ) : activeTab === "tickets" ? (
           <SupportTicketsView />
+        ) : activeTab === "ticket-chats" ? (
+          <TicketChatMessenger
+            currentUserEmail={session?.user?.email || ""}
+            currentUserName={effectiveUserName}
+            currentUserRole={userRole}
+            initialThreadId={activeTicketChatId}
+            onOpenGaragesTab={() => handleSelectTab("garages")}
+          />
+        ) : activeTab === "garages" ? (
+          <GarageDirectoryView />
         ) : activeTab === "performance" ? (
-          <FleetPerformanceView />
+          <FleetPerformanceView
+            onOpenTicketChat={(ticketId) => {
+              setActiveTicketChatId(ticketId);
+              handleSelectTab("ticket-chats");
+            }}
+          />
         ) : activeTab === "invoices" ? (
           <InvoicesHubView />
         ) : activeTab === "field" ? (

@@ -1,0 +1,107 @@
+import { NextResponse } from "next/server";
+import { prisma, flushDatabaseSync } from "@/lib/prisma";
+import { touchSyncState } from "@/lib/sync";
+import { requireAuth } from "@/lib/api-auth";
+
+export const dynamic = "force-dynamic";
+
+function serializeGarage(g: any) {
+  let serviceTypes: string[] = [];
+  let defaultPrices: Record<string, number> = {};
+  try {
+    serviceTypes = JSON.parse(g.service_types || "[]");
+  } catch {}
+  try {
+    defaultPrices = JSON.parse(g.default_prices_json || "{}");
+  } catch {}
+  return {
+    id: g.id,
+    name: g.name,
+    service_types: Array.isArray(serviceTypes) ? serviceTypes : [],
+    city: g.city,
+    address: g.address,
+    maps_url: g.maps_url || "",
+    contact_name: g.contact_name,
+    contact_phone: g.contact_phone,
+    default_prices: defaultPrices && typeof defaultPrices === "object" ? defaultPrices : {},
+    notes: g.notes || "",
+    is_active: g.is_active,
+    created_by: g.created_by,
+    created_at: g.created_at,
+    updated_at: g.updated_at,
+  };
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const authResult = await requireAuth();
+    if ("error" in authResult) return authResult.error;
+
+    const { id } = await context.params;
+    const body = await request.json();
+
+    const data: Record<string, any> = {};
+    if (body.name !== undefined) data.name = String(body.name).trim();
+    if (body.city !== undefined) data.city = String(body.city).trim() || "Casablanca";
+    if (body.address !== undefined) data.address = String(body.address).trim();
+    if (body.maps_url !== undefined) data.maps_url = body.maps_url ? String(body.maps_url).trim() : null;
+    if (body.contact_name !== undefined) data.contact_name = String(body.contact_name).trim();
+    if (body.contact_phone !== undefined) data.contact_phone = String(body.contact_phone).trim();
+    if (body.notes !== undefined) data.notes = body.notes ? String(body.notes).trim() : null;
+    if (typeof body.is_active === "boolean") data.is_active = body.is_active;
+    if (Array.isArray(body.service_types)) {
+      data.service_types = JSON.stringify(
+        body.service_types.map((s: any) => String(s).trim()).filter(Boolean)
+      );
+    }
+    if (body.default_prices && typeof body.default_prices === "object") {
+      data.default_prices_json = JSON.stringify(body.default_prices);
+    }
+
+    const updated = await prisma.serviceGarage.update({
+      where: { id },
+      data,
+    });
+
+    await touchSyncState("settings");
+    await flushDatabaseSync();
+
+    return NextResponse.json({
+      success: true,
+      garage: serializeGarage(updated),
+    });
+  } catch (error: any) {
+    console.error("PATCH /api/garages/[id] error:", error);
+    return NextResponse.json(
+      { error: "Erreur lors de la mise à jour du garage", details: error?.message },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const authResult = await requireAuth();
+    if ("error" in authResult) return authResult.error;
+
+    const { id } = await context.params;
+    await prisma.serviceGarage.delete({ where: { id } });
+
+    await touchSyncState("settings");
+    await flushDatabaseSync();
+
+    return NextResponse.json({ success: true });
+  } catch (error: any) {
+    console.error("DELETE /api/garages/[id] error:", error);
+    return NextResponse.json(
+      { error: "Erreur lors de la suppression du garage", details: error?.message },
+      { status: 500 }
+    );
+  }
+}

@@ -144,8 +144,55 @@ interface DailySummary {
   endDate?: string;
 }
 
-export default function FleetPerformanceView() {
+export default function FleetPerformanceView({
+  onOpenTicketChat,
+}: {
+  onOpenTicketChat?: (ticketId: string) => void;
+} = {}) {
   const { t, language } = useLanguage();
+  const [initiatingChatKey, setInitiatingChatKey] = useState<string | null>(null);
+
+  const handleInitiateTicketChat = async (
+    driver: DriverDailyItem,
+    ticketType: "Vidange" | "AdBleu" | "Repair"
+  ) => {
+    if (!driver.vehicle?.plate_number) {
+      toast.error("Aucun véhicule assigné à ce chauffeur.");
+      return;
+    }
+    const key = `${driver.id}-${ticketType}`;
+    setInitiatingChatKey(key);
+    try {
+      const res = await fetch("/api/ticket-chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vehicle_id: driver.vehicle.id,
+          plate_number: driver.vehicle.plate_number,
+          driver_name: driver.fullName,
+          driver_phone: driver.phoneSanitized,
+          ticket_type: ticketType,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erreur lors de l'ouverture du chat");
+
+      if (data.duplicateReused) {
+        toast(`Discussion ${ticketType} déjà active pour ${driver.vehicle.plate_number}`, {
+          icon: "💬",
+        });
+      } else {
+        toast.success(`Ticket Chat ${driver.vehicle.plate_number} (${ticketType}) ouvert avec Salma !`);
+      }
+      if (onOpenTicketChat && data.ticketId) {
+        onOpenTicketChat(data.ticketId);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Impossible d'ouvrir la discussion ticket.");
+    } finally {
+      setInitiatingChatKey(null);
+    }
+  };
   const [startDate, setStartDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [endDate, setEndDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [activePreset, setActivePreset] = useState<"today" | "yesterday" | "week" | "month" | "7d" | "custom">("today");
@@ -2753,6 +2800,33 @@ export default function FleetPerformanceView() {
                                      : "+ Commentaire"}
                                  </span>
                                </button>
+
+                               {/* Quick Ticket Chat Triggers (Aziz / Mehdi -> Salma) */}
+                               {driver.vehicle?.plate_number && (
+                                 <div className="flex items-center justify-center gap-1 w-full max-w-[140px]">
+                                   {(
+                                     [
+                                       { type: "Vidange" as const, label: "🛢️", title: "Demande Vidange (Chat Salma)" },
+                                       { type: "AdBleu" as const, label: "💧", title: "Demande AdBlue (Chat Salma)" },
+                                       { type: "Repair" as const, label: "🔧", title: "Petite Réparation (Chat Salma)" },
+                                     ]
+                                   ).map((btn) => {
+                                     const busy = initiatingChatKey === `${driver.id}-${btn.type}`;
+                                     return (
+                                       <button
+                                         key={btn.type}
+                                         type="button"
+                                         disabled={busy}
+                                         onClick={() => handleInitiateTicketChat(driver, btn.type)}
+                                         title={btn.title}
+                                         className="flex-1 py-1 px-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-800 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                                       >
+                                         {busy ? "…" : btn.label}
+                                       </button>
+                                     );
+                                   })}
+                                 </div>
+                               )}
                              </div>
                            );
                          })()}

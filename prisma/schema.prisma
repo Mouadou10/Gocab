@@ -136,6 +136,15 @@ model MaintenanceTicket {
   garage_name    String?
   resolution_notes String?
   is_archived    Boolean   @default(false)
+
+  // Messenger-Style Ticket Chat & Garage Coordination (Fleet Manager <-> Salma)
+  chat_status                String?   // null (legacy), START, PENDING, VALIDATE, COMPLETE
+  initiated_by_email         String?
+  initiated_by_name          String?
+  assigned_coordinator_email String?
+  garage_id                  String?
+  rdv_datetime               String?
+  chat_messages              TicketChatMessage[]
   
   started_at     DateTime?
   created_at     DateTime  @default(now())
@@ -144,6 +153,7 @@ model MaintenanceTicket {
 
   @@index([vehicle_id, status])
   @@index([status])
+  @@index([chat_status])
 }
 
 /// Daily cash collection summary â€” one entry per collector per day.
@@ -644,4 +654,41 @@ model InvoiceAttachment {
   file_data  String   // Base64 data URI or URL
   created_at DateTime @default(now())
 }
+
+/// Partner Garages & Service Providers Directory managed by Salma for 1-click BC & Driver RDV messaging.
+model ServiceGarage {
+  id                  String   @id @default(uuid())
+  name                String
+  service_types       String   @default("[]") // JSON array e.g. ["Vidange","AdBleu","Repair"]
+  city                String   @default("Casablanca")
+  address             String
+  maps_url            String?
+  contact_name        String
+  contact_phone       String
+  default_prices_json String   @default("{}") // JSON map e.g. {"Vidange":450,"AdBleu":180}
+  notes               String?
+  is_active           Boolean  @default(true)
+  created_by          String?
+  created_at          DateTime @default(now())
+  updated_at          DateTime @updatedAt
+
+  @@index([is_active])
+}
+
+/// Messenger-style chat messages tied 1-to-1 with a MaintenanceTicket (labeled by Immatriculation).
+model TicketChatMessage {
+  id            String            @id @default(uuid())
+  ticket_id     String
+  ticket        MaintenanceTicket @relation(fields: [ticket_id], references: [id], onDelete: Cascade)
+  sender_email  String
+  sender_name   String
+  sender_role   String            @default("FLEET_PERF_MANAGER")
+  message_type  String            @default("TEXT") // TEXT, SYSTEM, BC_CARD, DRIVER_TEMPLATE
+  body          String
+  metadata_json String?
+  created_at    DateTime          @default(now())
+
+  @@index([ticket_id, created_at])
+}
+
 

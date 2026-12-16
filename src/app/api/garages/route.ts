@@ -1,0 +1,119 @@
+import { NextResponse } from "next/server";
+import { prisma, flushDatabaseSync } from "@/lib/prisma";
+import { touchSyncState } from "@/lib/sync";
+import { requireAuth } from "@/lib/api-auth";
+
+export const dynamic = "force-dynamic";
+
+function serializeGarage(g: any) {
+  let serviceTypes: string[] = [];
+  let defaultPrices: Record<string, number> = {};
+  try {
+    serviceTypes = JSON.parse(g.service_types || "[]");
+  } catch {}
+  try {
+    defaultPrices = JSON.parse(g.default_prices_json || "{}");
+  } catch {}
+  return {
+    id: g.id,
+    name: g.name,
+    service_types: Array.isArray(serviceTypes) ? serviceTypes : [],
+    city: g.city,
+    address: g.address,
+    maps_url: g.maps_url || "",
+    contact_name: g.contact_name,
+    contact_phone: g.contact_phone,
+    default_prices: defaultPrices && typeof defaultPrices === "object" ? defaultPrices : {},
+    notes: g.notes || "",
+    is_active: g.is_active,
+    created_by: g.created_by,
+    created_at: g.created_at,
+    updated_at: g.updated_at,
+  };
+}
+
+export async function GET(request: Request) {
+  try {
+    const authResult = await requireAuth();
+    if ("error" in authResult) return authResult.error;
+
+    const { searchParams } = new URL(request.url);
+    const activeOnly = searchParams.get("active") === "true";
+
+    const garages = await prisma.serviceGarage.findMany({
+      where: activeOnly ? { is_active: true } : undefined,
+      orderBy: [{ is_active: "desc" }, { name: "asc" }],
+    });
+
+    return NextResponse.json({
+      success: true,
+      garages: garages.map(serializeGarage),
+    });
+  } catch (error: any) {
+    console.error("GET /api/garages error:", error);
+    return NextResponse.json(
+      { error: "Erreur lors du chargement des garages", details: error?.message },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const authResult = await requireAuth();
+    if ("error" in authResult) return authResult.error;
+
+    const body = await request.json();
+    const name = String(body.name || "").trim();
+    const address = String(body.address || "").trim();
+    const contact_name = String(body.contact_name || "").trim();
+    const contact_phone = String(body.contact_phone || "").trim();
+    const city = String(body.city || "Casablanca").trim() || "Casablanca";
+    const maps_url = body.maps_url ? String(body.maps_url).trim() : null;
+    const notes = body.notes ? String(body.notes).trim() : null;
+    const service_types = Array.isArray(body.service_types)
+      ? body.service_types.map((s: any) => String(s).trim()).filter(Boolean)
+      : ["Vidange", "AdBleu", "Repair"];
+    const default_prices =
+      body.default_prices && typeof body.default_prices === "object"
+        ? body.default_prices
+        : {};
+
+    if (!name || !address || !contact_name || !contact_phone) {
+      return NextResponse.json(
+        { error: "Nom, adresse, personne à contacter et téléphone sont obligatoires." },
+        { status: 400 }
+      );
+    }
+
+    const created = await prisma.serviceGarage.create({
+      data: {
+        name,
+        service_types: JSON.stringify(service_types),
+        city,
+        address,
+        maps_url,
+        contact_name,
+        contact_phone,
+        default_prices_json: JSON.stringify(default_prices),
+        notes,
+        is_active: true,
+        created_by: authResult.user.name || authResult.user.email || "Salma",
+      },
+    });
+
+    await touchSyncState("settings");
+    await flushDatabaseSync();
+
+    return NextResponse.json({
+      success: true,
+      garage: serializeGarage(created),
+    });
+  } catch (error: any) {
+    console.error("POST /api/garages error:", error);
+    return NextResponse.json(
+      { error: "Erreur lors de la création du garage", details: error?.message },
+      { status: 500 }
+    );
+  }
+}

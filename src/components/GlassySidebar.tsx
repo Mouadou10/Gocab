@@ -43,6 +43,8 @@ export type SidebarTabType =
   | "fleet"
   | "vehicle-ops"
   | "tickets"
+  | "ticket-chats"
+  | "garages"
   | "performance"
   | "invoices"
   | "field"
@@ -59,6 +61,7 @@ interface GlassySidebarProps {
   trainingCount: number;
   zakariaCount: number;
   unreadWhatsAppCount: number;
+  openTicketChatsCount?: number;
   language: "fr" | "ar" | "en" | "ru";
   onChangeLanguage: (lang: "fr" | "ar" | "en" | "ru") => void;
   dir?: "ltr" | "rtl";
@@ -93,6 +96,7 @@ export default function GlassySidebar({
   trainingCount,
   zakariaCount,
   unreadWhatsAppCount,
+  openTicketChatsCount = 0,
   language,
   onChangeLanguage,
   dir = "ltr",
@@ -228,6 +232,18 @@ export default function GlassySidebar({
         en: "Maintenance & Support",
         ru: "ТО и Поддержка",
       },
+      "ticket-chats": {
+        fr: "Messenger Tickets (Immat)",
+        ar: "محادثات التذاكر",
+        en: "Ticket Messenger",
+        ru: "Чат Заявок",
+      },
+      garages: {
+        fr: "Annuaire Garages (Salma)",
+        ar: "دليل الورشات",
+        en: "Garages Directory",
+        ru: "Справочник СТО",
+      },
       performance: {
         fr: "Encaissements & Soldes",
         ar: "التحصيل والأرصدة",
@@ -350,6 +366,18 @@ export default function GlassySidebar({
       {
         id: "tickets",
         label: t.support || "Support",
+        icon: Wrench,
+      },
+      {
+        id: "ticket-chats",
+        label: "Ticket Chat",
+        icon: MessageCircle,
+        badge: openTicketChatsCount > 0 ? openTicketChatsCount : undefined,
+        badgeTone: "accent",
+      },
+      {
+        id: "garages",
+        label: "Garages (Salma)",
         icon: Wrench,
       },
       {

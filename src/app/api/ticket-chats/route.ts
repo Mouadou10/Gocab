@@ -1,0 +1,328 @@
+import { NextResponse } from "next/server";
+import { prisma, flushDatabaseSync } from "@/lib/prisma";
+import { touchSyncState } from "@/lib/sync";
+import { requireAuth } from "@/lib/api-auth";
+
+export const dynamic = "force-dynamic";
+
+const DEFAULT_COORDINATOR_EMAIL = "salma.abouri@gocab.io";
+
+function normalizeTicketType(raw: string): string {
+  const s = (raw || "").trim().toLowerCase();
+  if (s.includes("vidange")) return "Vidange";
+  if (s.includes("adblue") || s.includes("adbleu")) return "AdBleu";
+  if (s.includes("repar") || s.includes("répar") || s.includes("repair")) return "Repair";
+  return raw?.trim() || "Repair";
+}
+
+function serviceDisplayLabel(ticketType: string): string {
+  if (ticketType === "AdBleu") return "AdBlue";
+  if (ticketType === "Repair") return "Petite Réparation";
+  return ticketType;
+}
+
+/**
+ * GET /api/ticket-chats
+ * Lists all Messenger-style Ticket Chat threads (labeled by plate_number),
+ * enriched with vehicle KM / last vidange / recent 30d tickets and latest message.
+ */
+export async function GET(request: Request) {
+  try {
+    const authResult = await requireAuth();
+    if ("error" in authResult) return authResult.error;
+
+    const { searchParams } = new URL(request.url);
+    const statusFilter = (searchParams.get("status") || "").trim().toUpperCase();
+
+    const where: any = {
+      chat_status: { not: null },
+      is_archived: false,
+    };
+    if (statusFilter && ["START", "PENDING", "VALIDATE", "COMPLETE"].includes(statusFilter)) {
+      where.chat_status = statusFilter;
+    }
+
+    const tickets = await prisma.maintenanceTicket.findMany({
+      where,
+      include: {
+        chat_messages: {
+          orderBy: { created_at: "asc" },
+        },
+      },
+      orderBy: { updated_at: "desc" },
+    });
+
+    const vehicleIds = Array.from(
+      new Set(tickets.map((t) => t.vehicle_id).filter((id) => id && id !== "UNASSIGNED"))
+    );
+
+    const vehicles = vehicleIds.length
+      ? await prisma.vehicle.findMany({
+          where: { id: { in: vehicleIds } },
+          select: {
+            id: true,
+            plate_number: true,
+            make_model: true,
+            current_mileage: true,
+            lastVidangeOdoKM: true,
+            adBlueLevelPct: true,
+            assigned_driver_name: true,
+            assigned_driver_phone: true,
+          },
+        })
+      : [];
+
+    const vehicleMap = new Map(vehicles.map((v) => [v.id, v]));
+
+    // 30-day history count per vehicle
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const recentTickets = vehicleIds.length
+      ? await prisma.maintenanceTicket.findMany({
+          where: {
+            vehicle_id: { in: vehicleIds },
+            created_at: { gte: thirtyDaysAgo },
+          },
+          select: {
+            id: true,
+            vehicle_id: true,
+            ticket_type: true,
+            created_at: true,
+            status: true,
+          },
+        })
+      : [];
+
+    const recentByVehicle = new Map<string, typeof recentTickets>();
+    for (const rt of recentTickets) {
+      const arr = recentByVehicle.get(rt.vehicle_id) || [];
+      arr.push(rt);
+      recentByVehicle.set(rt.vehicle_id, arr);
+    }
+
+    const threads = tickets.map((t) => {
+      const veh = vehicleMap.get(t.vehicle_id);
+      const history30d = (recentByVehicle.get(t.vehicle_id) || []).filter((r) => r.id !== t.id);
+
+      let bonDeCommande: any = null;
+      if (t.resolution_notes) {
+        try {
+          const parsed = JSON.parse(t.resolution_notes);
+          if (parsed?.bon_de_commande) bonDeCommande = parsed.bon_de_commande;
+        } catch {}
+      }
+
+      const lastMsg = t.chat_messages[t.chat_messages.length - 1] || null;
+
+      return {
+        id: t.id,
+        vehicle_id: t.vehicle_id,
+        plate_number: t.plate_number,
+        make_model: veh?.make_model || "Dacia Logan",
+        driver_name: t.driver_name || veh?.assigned_driver_name || "Chauffeur GoCab",
+        driver_phone: t.driver_phone || veh?.assigned_driver_phone || "",
+        ticket_type: t.ticket_type,
+        service_label: serviceDisplayLabel(t.ticket_type),
+        description: t.description,
+        status: t.status,
+        chat_status: t.chat_status || "START",
+        initiated_by_email: t.initiated_by_email || "",
+        initiated_by_name: t.initiated_by_name || "Fleet Manager",
+        assigned_coordinator_email: t.assigned_coordinator_email || DEFAULT_COORDINATOR_EMAIL,
+        garage_id: t.garage_id || null,
+        garage_name: t.garage_name || null,
+        rdv_datetime: t.rdv_datetime || null,
+        repair_cost: t.repair_cost ?? null,
+        bon_de_commande: bonDeCommande,
+        current_mileage: veh?.current_mileage ?? 0,
+        last_vidange_km: veh?.lastVidangeOdoKM ?? 0,
+        recent_tickets_30d: history30d.map((r) => ({
+          id: r.id,
+          ticket_type: r.ticket_type,
+          status: r.status,
+          created_at: r.created_at,
+        })),
+        message_count: t.chat_messages.length,
+        last_message: lastMsg
+          ? {
+              id: lastMsg.id,
+              message_type: lastMsg.message_type,
+              sender_name: lastMsg.sender_name,
+              body: lastMsg.body,
+              created_at: lastMsg.created_at,
+            }
+          : null,
+        messages: t.chat_messages.map((m) => {
+          let metadata: any = null;
+          if (m.metadata_json) {
+            try {
+              metadata = JSON.parse(m.metadata_json);
+            } catch {}
+          }
+          return {
+            id: m.id,
+            ticket_id: m.ticket_id,
+            sender_email: m.sender_email,
+            sender_name: m.sender_name,
+            sender_role: m.sender_role,
+            message_type: m.message_type,
+            body: m.body,
+            metadata,
+            created_at: m.created_at,
+          };
+        }),
+        created_at: t.created_at,
+        updated_at: t.updated_at,
+        resolved_at: t.resolved_at,
+      };
+    });
+
+    const openCount = threads.filter((t) => t.chat_status !== "COMPLETE").length;
+
+    return NextResponse.json({
+      success: true,
+      openCount,
+      threads,
+    });
+  } catch (error: any) {
+    console.error("GET /api/ticket-chats error:", error);
+    return NextResponse.json(
+      { error: "Erreur lors du chargement des discussions tickets", details: error?.message },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * POST /api/ticket-chats
+ * Initiates a new Messenger Ticket Chat from Encaissement (Aziz / Mehdi -> Salma).
+ * Enforces duplicate guardrail on active (plate_number, ticket_type) threads.
+ */
+export async function POST(request: Request) {
+  try {
+    const authResult = await requireAuth();
+    if ("error" in authResult) return authResult.error;
+
+    const body = await request.json();
+    const rawPlate = String(body.plate_number || "").trim();
+    const vehicleIdInput = String(body.vehicle_id || "").trim();
+    const ticketType = normalizeTicketType(String(body.ticket_type || body.service || "Vidange"));
+    const customNote = String(body.note || "").trim();
+
+    if (!rawPlate && !vehicleIdInput) {
+      return NextResponse.json(
+        { error: "Immatriculation ou ID véhicule requis." },
+        { status: 400 }
+      );
+    }
+
+    const vehicle = await prisma.vehicle.findFirst({
+      where: vehicleIdInput
+        ? { id: vehicleIdInput }
+        : { plate_number: rawPlate },
+      include: { driverProfile: true },
+    });
+
+    const resolvedPlate = vehicle?.plate_number || rawPlate;
+    const resolvedVehicleId = vehicle?.id || vehicleIdInput || "UNASSIGNED";
+    const resolvedDriverName =
+      String(body.driver_name || "").trim() ||
+      vehicle?.driverProfile?.fullName ||
+      vehicle?.assigned_driver_name ||
+      "Chauffeur GoCab";
+    const resolvedDriverPhone =
+      String(body.driver_phone || "").trim() ||
+      vehicle?.driverProfile?.phoneSanitized ||
+      vehicle?.assigned_driver_phone ||
+      "";
+
+    // Duplicate-request guardrail: reuse active thread for same plate + ticketType
+    const existingActive = await prisma.maintenanceTicket.findFirst({
+      where: {
+        plate_number: resolvedPlate,
+        ticket_type: ticketType,
+        chat_status: { in: ["START", "PENDING", "VALIDATE"] },
+        is_archived: false,
+      },
+      orderBy: { updated_at: "desc" },
+    });
+
+    if (existingActive) {
+      return NextResponse.json({
+        success: true,
+        duplicateReused: true,
+        ticketId: existingActive.id,
+        chat_status: existingActive.chat_status,
+      });
+    }
+
+    const initiatorEmail = (authResult.user.email || "").toLowerCase();
+    const initiatorName = authResult.user.name || authResult.user.email || "Fleet Manager";
+    const initiatorRole = authResult.user.role || "FLEET_PERF_MANAGER";
+    const label = serviceDisplayLabel(ticketType);
+    const slaDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    const createdTicket = await prisma.maintenanceTicket.create({
+      data: {
+        vehicle_id: resolvedVehicleId,
+        plate_number: resolvedPlate,
+        driver_name: resolvedDriverName,
+        driver_phone: resolvedDriverPhone || null,
+        ticket_type: ticketType,
+        description:
+          customNote ||
+          `Demande ${label} initiée depuis Encaissement par ${initiatorName} pour ${resolvedDriverName} (${resolvedPlate}).`,
+        status: "OPEN",
+        priority: ticketType === "Repair" ? "Urgent" : "Normal",
+        sla_deadline: slaDeadline,
+        chat_status: "START",
+        initiated_by_email: initiatorEmail,
+        initiated_by_name: initiatorName,
+        assigned_coordinator_email: DEFAULT_COORDINATOR_EMAIL,
+        is_archived: false,
+      },
+    });
+
+    const kmInfo = vehicle?.current_mileage
+      ? `, ${vehicle.current_mileage.toLocaleString("fr-FR")} km`
+      : "";
+
+    await prisma.ticketChatMessage.createMany({
+      data: [
+        {
+          ticket_id: createdTicket.id,
+          sender_email: "system@gocab.io",
+          sender_name: "Système GoCab",
+          sender_role: "SYSTEM",
+          message_type: "SYSTEM",
+          body: `Ticket créé automatiquement (${resolvedPlate} · ${label}) — Statut: START.`,
+        },
+        {
+          ticket_id: createdTicket.id,
+          sender_email: initiatorEmail,
+          sender_name: initiatorName,
+          sender_role: initiatorRole,
+          message_type: "TEXT",
+          body:
+            customNote ||
+            `Salam Salma, le chauffeur ${resolvedDriverName} (${resolvedPlate}${kmInfo}) demande : ${label}. Merci de fixer le RDV et le Bon de Commande.`,
+        },
+      ],
+    });
+
+    await touchSyncState("tickets");
+    await flushDatabaseSync();
+
+    return NextResponse.json({
+      success: true,
+      duplicateReused: false,
+      ticketId: createdTicket.id,
+      chat_status: "START",
+    });
+  } catch (error: any) {
+    console.error("POST /api/ticket-chats error:", error);
+    return NextResponse.json(
+      { error: "Erreur lors de l'initialisation du chat ticket", details: error?.message },
+      { status: 500 }
+    );
+  }
+}

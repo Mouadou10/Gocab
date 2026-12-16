@@ -1,0 +1,899 @@
+"use client";
+
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import {
+  Send,
+  Copy,
+  Check,
+  CheckCircle2,
+  Clock,
+  FileText,
+  MessageSquare,
+  Printer,
+  Download,
+  RefreshCw,
+  Wrench,
+  AlertTriangle,
+  Search,
+  X,
+} from "lucide-react";
+import { useLiveSync } from "@/context/LiveSyncContext";
+import {
+  downloadBonDeCommandePdf,
+  printBonDeCommande,
+  BonDeCommandeData,
+} from "@/lib/bonDeCommandeCatalog";
+import type { ServiceGarageItem } from "./GarageDirectoryView";
+
+export interface TicketChatMessageItem {
+  id: string;
+  ticket_id: string;
+  sender_email: string;
+  sender_name: string;
+  sender_role: string;
+  message_type: "TEXT" | "SYSTEM" | "BC_CARD" | "DRIVER_TEMPLATE" | string;
+  body: string;
+  metadata?: any;
+  created_at: string;
+}
+
+export interface TicketChatThread {
+  id: string;
+  vehicle_id: string;
+  plate_number: string;
+  make_model: string;
+  driver_name: string;
+  driver_phone: string;
+  ticket_type: string;
+  service_label: string;
+  description: string;
+  status: string;
+  chat_status: "START" | "PENDING" | "VALIDATE" | "COMPLETE" | string;
+  initiated_by_email: string;
+  initiated_by_name: string;
+  assigned_coordinator_email: string;
+  garage_id: string | null;
+  garage_name: string | null;
+  rdv_datetime: string | null;
+  repair_cost: number | null;
+  bon_de_commande: BonDeCommandeData | null;
+  current_mileage: number;
+  last_vidange_km: number;
+  recent_tickets_30d: { id: string; ticket_type: string; status: string; created_at: string }[];
+  message_count: number;
+  last_message: {
+    id: string;
+    message_type: string;
+    sender_name: string;
+    body: string;
+    created_at: string;
+  } | null;
+  messages: TicketChatMessageItem[];
+  created_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+}
+
+interface TicketChatMessengerProps {
+  currentUserEmail?: string;
+  currentUserName?: string;
+  currentUserRole?: string;
+  initialThreadId?: string | null;
+  onOpenGaragesTab?: () => void;
+  compactModal?: boolean;
+  onCloseModal?: () => void;
+}
+
+const STATUS_STEPS = ["START", "PENDING", "VALIDATE", "COMPLETE"] as const;
+
+function statusPillClasses(status: string) {
+  switch (status) {
+    case "START":
+      return "bg-blue-50 text-blue-700 border-blue-200";
+    case "PENDING":
+      return "bg-amber-50 text-amber-700 border-amber-200";
+    case "VALIDATE":
+      return "bg-purple-50 text-purple-700 border-purple-200";
+    case "COMPLETE":
+      return "bg-emerald-50 text-emerald-700 border-emerald-200";
+    default:
+      return "bg-slate-100 text-slate-600 border-slate-200";
+  }
+}
+
+export default function TicketChatMessenger({
+  currentUserEmail = "",
+  currentUserName = "",
+  currentUserRole = "",
+  initialThreadId = null,
+  onOpenGaragesTab,
+  compactModal = false,
+  onCloseModal,
+}: TicketChatMessengerProps) {
+  const [threads, setThreads] = useState<TicketChatThread[]>([]);
+  const [garages, setGarages] = useState<ServiceGarageItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [activeId, setActiveId] = useState<string | null>(initialThreadId);
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [messageInput, setMessageInput] = useState("");
+  const [sending, setSending] = useState(false);
+
+  // Salma Garage + BC Controls
+  const [selectedGarageId, setSelectedGarageId] = useState<string>("");
+  const [rdvInput, setRdvInput] = useState("Demain à 10h00");
+  const [priceInput, setPriceInput] = useState("450");
+  const [submittingBc, setSubmittingBc] = useState(false);
+
+  // Complete Modal / Odometer optional
+  const [closingKm, setClosingKm] = useState("");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [waSendingId, setWaSendingId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((prev) => (prev === msg ? null : prev)), 3500);
+  };
+
+  const fetchThreads = useCallback(async (silent = false) => {
+    try {
+      if (!silent) setLoading(true);
+      const res = await fetch("/api/ticket-chats", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const list: TicketChatThread[] = data.threads || [];
+      setThreads(list);
+      setActiveId((prev) => {
+        if (prev && list.some((t) => t.id === prev)) return prev;
+        return list[0]?.id || null;
+      });
+    } catch (e) {
+      console.error("Failed to fetch ticket chats:", e);
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  const fetchGarages = useCallback(async () => {
+    try {
+      const res = await fetch("/api/garages?active=true", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setGarages(data.garages || []);
+    } catch {}
+  }, []);
+
+  const handleLiveRefresh = useCallback(() => {
+    fetchThreads(true);
+    fetchGarages();
+  }, [fetchThreads, fetchGarages]);
+
+  const { notifyMutation } = useLiveSync("tickets", handleLiveRefresh);
+
+  useEffect(() => {
+    fetchThreads();
+    fetchGarages();
+  }, [fetchThreads, fetchGarages]);
+
+  useEffect(() => {
+    if (initialThreadId) setActiveId(initialThreadId);
+  }, [initialThreadId]);
+
+  // Lightweight 4-second live polling while Messenger view is open
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        fetchThreads(true);
+      }
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [fetchThreads]);
+
+  const activeThread = threads.find((t) => t.id === activeId) || null;
+
+  // Auto-select matching garage & default price when switching active thread
+  useEffect(() => {
+    if (!activeThread || garages.length === 0) return;
+    const match =
+      garages.find((g) => g.service_types.includes(activeThread.ticket_type)) || garages[0];
+    if (match) {
+      setSelectedGarageId(match.id);
+      const defPrice = match.default_prices?.[activeThread.ticket_type];
+      setPriceInput(defPrice !== undefined ? String(defPrice) : "450");
+    }
+  }, [activeThread?.id, garages]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [activeThread?.messages?.length]);
+
+  const userEmailLower = currentUserEmail.toLowerCase();
+  const isAdmin =
+    currentUserRole.toUpperCase() === "ADMIN" ||
+    currentUserRole.toUpperCase() === "OPS_MANAGER";
+  const isSalma = userEmailLower.includes("salma") || isAdmin;
+  const isInitiator =
+    !!activeThread &&
+    (userEmailLower === (activeThread.initiated_by_email || "").toLowerCase() || isAdmin);
+
+  const filteredThreads = threads.filter((t) => {
+    if (statusFilter !== "ALL" && t.chat_status !== statusFilter) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      return (
+        t.plate_number.toLowerCase().includes(q) ||
+        t.driver_name.toLowerCase().includes(q) ||
+        t.service_label.toLowerCase().includes(q) ||
+        (t.garage_name || "").toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeThread || !messageInput.trim() || sending) return;
+    const text = messageInput.trim();
+    setMessageInput("");
+    setSending(true);
+    try {
+      const res = await fetch(`/api/ticket-chats/${activeThread.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body: text }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || "Erreur envoi message");
+      }
+      await fetchThreads(true);
+      notifyMutation("tickets");
+    } catch (err: any) {
+      showToast(err?.message || "Erreur lors de l'envoi.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleMarkPending = async () => {
+    if (!activeThread) return;
+    try {
+      const res = await fetch(`/api/ticket-chats/${activeThread.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "SET_PENDING" }),
+      });
+      if (!res.ok) throw new Error("Impossible de passer en Pending");
+      await fetchThreads(true);
+      notifyMutation("tickets");
+      showToast("Statut passé à PENDING.");
+    } catch (err: any) {
+      showToast(err?.message || "Erreur");
+    }
+  };
+
+  const handleConfirmBcAndValidate = async () => {
+    if (!activeThread || !selectedGarageId || submittingBc) return;
+    setSubmittingBc(true);
+    try {
+      const res = await fetch(`/api/ticket-chats/${activeThread.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CONFIRM_BC_VALIDATE",
+          garage_id: selectedGarageId,
+          rdv_datetime: rdvInput.trim() || "Aujourd'hui",
+          price_ttc: Number(priceInput) || 0,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erreur confirmation BC");
+      await fetchThreads(true);
+      notifyMutation("all");
+      showToast(`BC ${data.bc_number} confirmé et sauvegardé ! Message chauffeur prêt.`);
+    } catch (err: any) {
+      showToast(err?.message || "Erreur lors de la création du BC.");
+    } finally {
+      setSubmittingBc(false);
+    }
+  };
+
+  const handleCopyText = async (text: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      showToast("Message copié dans le presse-papiers !");
+      setTimeout(() => setCopiedKey(null), 2000);
+    } catch {
+      showToast("Copie impossible — sélectionnez le texte manuellement.");
+    }
+  };
+
+  const handleSendWhatsApp = async (thread: TicketChatThread, text: string, lang: string) => {
+    if (!thread.driver_phone) {
+      showToast("Aucun numéro de téléphone enregistré pour ce chauffeur.");
+      return;
+    }
+    setWaSendingId(`${thread.id}-${lang}`);
+    try {
+      const res = await fetch("/api/whatsapp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          phoneNumber: thread.driver_phone,
+          text,
+          contactName: thread.driver_name,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erreur d'envoi WhatsApp");
+
+      await fetch(`/api/ticket-chats/${thread.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "LOG_WHATSAPP_SENT", lang }),
+      });
+      await fetchThreads(true);
+      notifyMutation("tickets");
+      showToast(`Message RDV (${lang}) envoyé sur WhatsApp à ${thread.driver_name} !`);
+    } catch (err: any) {
+      showToast(err?.message || "Échec WhatsApp — utilisez le bouton Copier.");
+    } finally {
+      setWaSendingId(null);
+    }
+  };
+
+  const handleCompleteThread = async () => {
+    if (!activeThread) return;
+    try {
+      const res = await fetch(`/api/ticket-chats/${activeThread.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "COMPLETE",
+          new_mileage: closingKm ? Number(closingKm) : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Impossible de clôturer");
+      setClosingKm("");
+      await fetchThreads(true);
+      notifyMutation("tickets");
+      showToast(`Discussion ${activeThread.plate_number} clôturée (Ticket RESOLVED).`);
+    } catch (err: any) {
+      showToast(err?.message || "Erreur lors de la clôture.");
+    }
+  };
+
+  const selectedGarage = garages.find((g) => g.id === selectedGarageId) || null;
+  const openCount = threads.filter((t) => t.chat_status !== "COMPLETE").length;
+
+  return (
+    <div className={`space-y-4 ${compactModal ? "h-full flex flex-col" : ""}`}>
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-[90] bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-xl border border-slate-700">
+          {toast}
+        </div>
+      )}
+
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-sm">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+            <MessageSquare className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900">Ticket Messenger Flotte</h2>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                {openCount} actif(s)
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Discussions par Immatriculation (Aziz / Mehdi ↔ Salma) · Ticket, BC &amp; Dépenses sauvegardés automatiquement
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {onOpenGaragesTab && (
+            <button
+              onClick={onOpenGaragesTab}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-xs font-semibold text-indigo-700"
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              Annuaire Garages
+            </button>
+          )}
+          <button
+            onClick={() => fetchThreads()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            Actualiser
+          </button>
+          {compactModal && onCloseModal && (
+            <button
+              onClick={onCloseModal}
+              className="p-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Messenger Split Pane */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-[600px]">
+        {/* Left Sidebar — Threads labeled by Immatriculation */}
+        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl shadow-sm flex flex-col overflow-hidden">
+          <div className="p-3 border-b border-slate-200 space-y-2.5">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Rechercher par immat, chauffeur, garage..."
+                className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div className="flex gap-1 overflow-x-auto pb-0.5 text-[11px]">
+              {["ALL", ...STATUS_STEPS].map((st) => (
+                <button
+                  key={st}
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-2.5 py-1 rounded-lg font-semibold whitespace-nowrap border transition ${
+                    statusFilter === st
+                      ? "bg-indigo-600 text-white border-indigo-600"
+                      : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  {st === "ALL" ? "Tous" : st}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[560px]">
+            {loading ? (
+              <div className="p-8 text-center text-xs text-slate-400">Chargement...</div>
+            ) : filteredThreads.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                Aucune discussion trouvée. Initiez une demande Vidange / AdBlue / Réparation depuis <strong>Encaissement</strong>.
+              </div>
+            ) : (
+              filteredThreads.map((t) => {
+                const selected = t.id === activeId;
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => setActiveId(t.id)}
+                    className={`w-full text-left p-3.5 transition ${
+                      selected
+                        ? "bg-indigo-50/70 border-l-4 border-indigo-600"
+                        : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="font-mono font-bold text-xs text-slate-900">
+                        {t.plate_number} · {t.service_label}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${statusPillClasses(
+                          t.chat_status
+                        )}`}
+                      >
+                        {t.chat_status}
+                      </span>
+                    </div>
+                    <div className="text-xs font-medium text-slate-700 truncate">
+                      {t.driver_name}{" "}
+                      <span className="text-slate-400 font-normal">
+                        ({t.initiated_by_name.split(" ")[0]} ↔ Salma)
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                      {t.last_message?.body || t.description}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Right Pane — Active Messenger Conversation */}
+        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl shadow-sm flex flex-col overflow-hidden">
+          {!activeThread ? (
+            <div className="flex-1 flex items-center justify-center p-10 text-center text-xs text-slate-400">
+              Sélectionnez une discussion par immatriculation à gauche.
+            </div>
+          ) : (
+            <>
+              {/* Conversation Header */}
+              <div className="p-4 border-b border-slate-200 bg-slate-50/70 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono font-bold text-sm px-2.5 py-1 rounded-lg bg-indigo-600 text-white">
+                      {activeThread.plate_number}
+                    </span>
+                    <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-800">
+                      {activeThread.service_label}
+                    </span>
+                    <span className="text-xs text-slate-600 font-medium">
+                      {activeThread.driver_name} ·{" "}
+                      <span className="font-mono">{activeThread.driver_phone || "Sans tél"}</span>
+                    </span>
+                  </div>
+
+                  {/* Initiator-only Complete action */}
+                  <div className="flex items-center gap-2">
+                    {activeThread.chat_status === "VALIDATE" && isInitiator && (
+                      <div className="flex items-center gap-1.5">
+                        {activeThread.ticket_type === "Vidange" && (
+                          <input
+                            type="number"
+                            value={closingKm}
+                            onChange={(e) => setClosingKm(e.target.value)}
+                            placeholder="KM actuel (opt.)"
+                            className="w-28 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-mono"
+                          />
+                        )}
+                        <button
+                          onClick={handleCompleteThread}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Clôturer (Complete)
+                        </button>
+                      </div>
+                    )}
+                    {activeThread.chat_status === "VALIDATE" && !isInitiator && (
+                      <span className="text-[11px] text-slate-500">
+                        En attente clôture par {activeThread.initiated_by_name}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* 4-Stage Status Stepper */}
+                <div className="grid grid-cols-4 gap-1.5 text-[11px]">
+                  {STATUS_STEPS.map((step, idx) => {
+                    const currentIdx = STATUS_STEPS.indexOf(activeThread.chat_status as any);
+                    const reached = idx <= currentIdx;
+                    return (
+                      <div
+                        key={step}
+                        className={`py-1 px-2 rounded-lg text-center font-bold border ${
+                          reached
+                            ? "bg-indigo-600 text-white border-indigo-600"
+                            : "bg-white text-slate-400 border-slate-200"
+                        }`}
+                      >
+                        {idx + 1}. {step}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Anti-Abuse Mileage & 30d History Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-slate-600">
+                  <span>
+                    KM véhicule :{" "}
+                    <strong className="font-mono text-slate-900">
+                      {activeThread.current_mileage.toLocaleString("fr-FR")} km
+                    </strong>{" "}
+                    · Dern. Vidange :{" "}
+                    <strong className="font-mono text-slate-900">
+                      {activeThread.last_vidange_km.toLocaleString("fr-FR")} km
+                    </strong>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    {activeThread.recent_tickets_30d.length > 0 && (
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                    )}
+                    Historique 30j :{" "}
+                    <strong className="text-slate-900">
+                      {activeThread.recent_tickets_30d.length === 0
+                        ? "Aucun ticket récent"
+                        : `${activeThread.recent_tickets_30d.length} ticket(s) (${activeThread.recent_tickets_30d
+                            .map((r) => r.ticket_type)
+                            .join(", ")})`}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+
+              {/* Messages Stream */}
+              <div className="flex-1 p-4 space-y-3 overflow-y-auto max-h-[360px] bg-slate-50/30">
+                {activeThread.messages.map((m) => {
+                  const timeStr = new Date(m.created_at).toLocaleTimeString("fr-FR", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  });
+
+                  if (m.message_type === "SYSTEM") {
+                    return (
+                      <div
+                        key={m.id}
+                        className="mx-auto w-fit max-w-full text-center text-[11px] text-slate-500 bg-slate-100 border border-slate-200 rounded-full px-3 py-1"
+                      >
+                        {m.body} · {timeStr}
+                      </div>
+                    );
+                  }
+
+                  if (m.message_type === "BC_CARD") {
+                    const bc: BonDeCommandeData | null =
+                      m.metadata?.bon_de_commande || activeThread.bon_de_commande;
+                    return (
+                      <div
+                        key={m.id}
+                        className="border border-indigo-200 bg-indigo-50/60 rounded-2xl p-3.5 space-y-2 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-bold text-indigo-900 flex items-center gap-1.5">
+                            <FileText className="w-4 h-4 text-indigo-600" />
+                            Bon de Commande N° {m.metadata?.bc_number || bc?.bc_number}
+                          </div>
+                          <span className="font-mono font-bold text-indigo-900 bg-white px-2.5 py-0.5 rounded-lg border border-indigo-200">
+                            {m.metadata?.price_ttc ?? bc?.total_ttc ?? 0} MAD TTC
+                          </span>
+                        </div>
+                        <div className="text-slate-700">
+                          Garage : <strong>{m.metadata?.garage_name}</strong> · RDV :{" "}
+                          <strong>{m.metadata?.rdv_datetime}</strong>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            Sauvegardé automatiquement dans Tickets, Dépenses Flotte &amp; Factures.
+                          </div>
+                        </div>
+                        {bc && (
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => printBonDeCommande(bc)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <Printer className="w-3.5 h-3.5" /> Imprimer BC
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => downloadBonDeCommandePdf(bc)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold hover:bg-indigo-700"
+                            >
+                              <Download className="w-3.5 h-3.5" /> Télécharger PDF
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  if (m.message_type === "DRIVER_TEMPLATE") {
+                    const frText = m.metadata?.fr || m.body;
+                    const arText = m.metadata?.ar || "";
+                    return (
+                      <div
+                        key={m.id}
+                        className="border border-purple-200 bg-purple-50/50 rounded-2xl p-3.5 space-y-2.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-purple-900">
+                            📋 Message Chauffeur (Prêt à copier / envoyer)
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyText(frText, `${m.id}-fr`)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-700 hover:border-purple-400"
+                            >
+                              {copiedKey === `${m.id}-fr` ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              Copier FR
+                            </button>
+                            {arText && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyText(arText, `${m.id}-ar`)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-700 hover:border-purple-400"
+                              >
+                                {copiedKey === `${m.id}-ar` ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                                Copier AR
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={waSendingId === `${activeThread.id}-AR`}
+                              onClick={() =>
+                                handleSendWhatsApp(activeThread, arText || frText, arText ? "AR" : "FR")
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold"
+                            >
+                              <Send className="w-3 h-3" />
+                              {waSendingId === `${activeThread.id}-AR`
+                                ? "Envoi..."
+                                : "Envoyer WhatsApp"}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                          <pre className="whitespace-pre-wrap font-sans bg-white border border-slate-200 rounded-xl p-2.5 text-[11px] text-slate-800">
+                            {frText}
+                          </pre>
+                          {arText && (
+                            <pre
+                              dir="rtl"
+                              className="whitespace-pre-wrap font-sans bg-white border border-slate-200 rounded-xl p-2.5 text-[11px] text-slate-800 text-right"
+                            >
+                              {arText}
+                            </pre>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const isMine =
+                    userEmailLower && m.sender_email.toLowerCase() === userEmailLower;
+                  return (
+                    <div
+                      key={m.id}
+                      className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}
+                    >
+                      <span className="text-[10px] text-slate-400 mb-0.5 px-1">
+                        {m.sender_name} · {timeStr}
+                      </span>
+                      <div
+                        className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
+                          isMine
+                            ? "bg-indigo-600 text-white rounded-br-sm"
+                            : "bg-white border border-slate-200 text-slate-800 rounded-bl-sm"
+                        }`}
+                      >
+                        {m.body}
+                      </div>
+                    </div>
+                  );
+                })}
+                <div ref={messagesEndRef} />
+              </div>
+
+              {/* Salma Action Bar: Select Garage + RDV + Auto-BC -> VALIDATE */}
+              {isSalma &&
+                (activeThread.chat_status === "START" ||
+                  activeThread.chat_status === "PENDING") && (
+                  <div className="border-t border-slate-200 bg-indigo-50/40 p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-indigo-900">
+                        Coordination Salma — Fixer RDV &amp; Confirmer le Bon de Commande (BC)
+                      </span>
+                      {activeThread.chat_status === "START" && (
+                        <button
+                          type="button"
+                          onClick={handleMarkPending}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-[11px] font-bold"
+                        >
+                          <Clock className="w-3 h-3" /> Passer en Pending
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Garage partenaire
+                        </label>
+                        <select
+                          value={selectedGarageId}
+                          onChange={(e) => {
+                            const gId = e.target.value;
+                            setSelectedGarageId(gId);
+                            const g = garages.find((x) => x.id === gId);
+                            if (g) {
+                              const p = g.default_prices?.[activeThread.ticket_type];
+                              if (p !== undefined) setPriceInput(String(p));
+                            }
+                          }}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          {garages.length === 0 && <option value="">Aucun garage actif</option>}
+                          {garages.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.name} ({g.city})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Date &amp; Heure RDV
+                        </label>
+                        <input
+                          value={rdvInput}
+                          onChange={(e) => setRdvInput(e.target.value)}
+                          placeholder="Demain à 10h00"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Prix BC (MAD TTC)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={10}
+                          value={priceInput}
+                          onChange={(e) => setPriceInput(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    {selectedGarage && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-[11px] text-slate-600">
+                        <span>
+                          📍 <strong>{selectedGarage.address}</strong> · 👤{" "}
+                          <strong>{selectedGarage.contact_name}</strong> ({selectedGarage.contact_phone})
+                        </span>
+                        <button
+                          type="button"
+                          disabled={submittingBc}
+                          onClick={handleConfirmBcAndValidate}
+                          className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold text-xs shadow-sm"
+                        >
+                          {submittingBc
+                            ? "Création BC..."
+                            : "Confirmer RDV + Créer BC & Valider"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+              {/* Message Composer */}
+              {activeThread.chat_status !== "COMPLETE" ? (
+                <form
+                  onSubmit={handleSendMessage}
+                  className="p-3 border-t border-slate-200 bg-white flex items-center gap-2"
+                >
+                  <input
+                    value={messageInput}
+                    onChange={(e) => setMessageInput(e.target.value)}
+                    placeholder={`Écrire dans ${activeThread.plate_number} (${currentUserName || "Vous"})...`}
+                    className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sending || !messageInput.trim()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Envoyer
+                  </button>
+                </form>
+              ) : (
+                <div className="p-3 border-t border-slate-200 bg-emerald-50 text-center text-xs font-semibold text-emerald-700">
+                  ✅ Discussion clôturée (COMPLETE) — Ticket résolu et archivé dans l'historique.
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
