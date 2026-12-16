@@ -68,7 +68,7 @@ export async function GET(request: Request) {
     // - Non-fleet roles only see their own direct TEAM_CHAT threads.
     const tickets = ticketsRaw.filter((t) => {
       if (t.ticket_type === "TEAM_CHAT") {
-        if (viewerRole === "ADMIN") return true;
+        if (viewerRole === "ADMIN" || viewerEmail === "mouad.koudia@gocab.io") return true;
         return (
           (t.assigned_coordinator_email || "").toLowerCase() === viewerEmail ||
           (t.initiated_by_email || "").toLowerCase() === viewerEmail
@@ -229,11 +229,13 @@ export async function POST(request: Request) {
 
     const body = await request.json();
 
-    // Admin-only Direct Team Chat creation (1-on-1 with any team member)
+    // Mouad / Admin-only Direct Team Chat creation (1-on-1 with any team member)
     if (String(body.mode || "").toUpperCase() === "DIRECT_TEAM") {
-      if ((authResult.user.role || "").toUpperCase() !== "ADMIN") {
+      const callerEmail = (authResult.user.email || "").toLowerCase();
+      const callerRole = (authResult.user.role || "").toUpperCase();
+      if (callerEmail !== "mouad.koudia@gocab.io" && callerRole !== "ADMIN") {
         return NextResponse.json(
-          { error: "Seul l'administrateur peut créer un chat direct avec l'équipe." },
+          { error: "Seul Mouad Koudia peut créer un chat direct avec l'équipe." },
           { status: 403 }
         );
       }

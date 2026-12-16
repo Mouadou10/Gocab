@@ -13,14 +13,17 @@ export async function GET() {
     const authResult = await requireAuth();
     if ("error" in authResult) return authResult.error;
 
-    if ((authResult.user.role || "").toUpperCase() !== "ADMIN") {
+    const myEmail = (authResult.user.email || "").toLowerCase();
+    const isMouadOrAdmin =
+      myEmail === "mouad.koudia@gocab.io" ||
+      (authResult.user.role || "").toUpperCase() === "ADMIN";
+
+    if (!isMouadOrAdmin) {
       return NextResponse.json(
-        { error: "Réservé à l'administrateur." },
+        { error: "Réservé à Mouad Koudia / Administrateur." },
         { status: 403 }
       );
     }
-
-    const myEmail = (authResult.user.email || "").toLowerCase();
 
     const users = await prisma.user.findMany({
       where: { isActive: true },

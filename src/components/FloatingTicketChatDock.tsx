@@ -375,7 +375,9 @@ export default function FloatingTicketChatDock({
   };
 
   const userEmailLower = currentUserEmail.toLowerCase();
-  const isStrictAdmin = currentUserRole.toUpperCase() === "ADMIN";
+  const isStrictAdmin =
+    userEmailLower === "mouad.koudia@gocab.io" ||
+    currentUserRole.toUpperCase() === "ADMIN";
   const isAdmin =
     isStrictAdmin || currentUserRole.toUpperCase() === "OPS_MANAGER";
   const isSalma = userEmailLower.includes("salma") || isAdmin;
