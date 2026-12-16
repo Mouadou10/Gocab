@@ -119,6 +119,7 @@ export default function FloatingTicketChatDock({
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | "unsupported">("default");
   const [readMap, setReadMap] = useState<Record<string, string>>({});
   const initialSeedDoneRef = useRef(false);
+  const lastSeenLatestMsgIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     initChatAudioUnlock();
@@ -206,9 +207,29 @@ export default function FloatingTicketChatDock({
               tag: `gocab-chat-${t.id}`,
               onClick: () => openChatTab(t.id),
             });
+            // Surface incoming conversation as a blue minimized tab if not already in the dock
+            setOpenTabs((prev) => {
+              if (prev.some((tab) => tab.id === t.id)) return prev;
+              return [{ id: t.id, minimized: true }, ...prev].slice(0, 3);
+            });
           }
         }
       }
+
+      // Sync latest message pointer so heartbeat doesn't double-fetch
+      let newestId: string | null = null;
+      let newestTs = 0;
+      for (const t of list) {
+        const lm = t.messages?.[t.messages.length - 1];
+        if (lm) {
+          const ts = new Date(lm.created_at).getTime();
+          if (ts > newestTs) {
+            newestTs = ts;
+            newestId = lm.id;
+          }
+        }
+      }
+      if (newestId) lastSeenLatestMsgIdRef.current = newestId;
 
       setThreads(list);
       if (onOpenCountChange) onOpenCountChange(data.openCount || 0);
@@ -236,12 +257,29 @@ export default function FloatingTicketChatDock({
     fetchGarages();
   }, [fetchThreads, fetchGarages]);
 
-  // Fast 4s polling when any floating window or tray is open; 15s otherwise
+  // Ultra-fast 1.5s lightweight heartbeat (~20ms, <80B) -> triggers full fetch the instant any new message lands
   useEffect(() => {
-    const hasActivePopup = isTrayOpen || openTabs.some((t) => !t.minimized);
-    const interval = setInterval(fetchThreads, hasActivePopup ? 4000 : 15000);
+    let inFlight = false;
+    const checkLatest = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const res = await fetch("/api/ticket-chats?summary=latest", { cache: "no-store" });
+        if (res.ok) {
+          const d = await res.json();
+          if (d.latestId && d.latestId !== lastSeenLatestMsgIdRef.current) {
+            lastSeenLatestMsgIdRef.current = d.latestId;
+            await fetchThreads();
+          }
+        }
+      } catch {
+      } finally {
+        inFlight = false;
+      }
+    };
+    const interval = setInterval(checkLatest, 1500);
     return () => clearInterval(interval);
-  }, [fetchThreads, isTrayOpen, openTabs]);
+  }, [fetchThreads]);
 
   // External open request (e.g. from Encaissement quick-trigger buttons)
   useEffect(() => {

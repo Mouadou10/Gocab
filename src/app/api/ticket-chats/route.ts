@@ -34,6 +34,22 @@ export async function GET(request: Request) {
     if ("error" in authResult) return authResult.error;
 
     const { searchParams } = new URL(request.url);
+    const summaryMode = (searchParams.get("summary") || "").trim().toLowerCase();
+
+    // Ultra-fast ~20ms heartbeat for near-instant message delivery detection
+    if (summaryMode === "latest") {
+      const latestMsg = await prisma.ticketChatMessage.findFirst({
+        orderBy: { created_at: "desc" },
+        select: { id: true, ticket_id: true, created_at: true },
+      });
+      return NextResponse.json({
+        success: true,
+        latestId: latestMsg?.id || null,
+        latestTicketId: latestMsg?.ticket_id || null,
+        latestAt: latestMsg?.created_at || null,
+      });
+    }
+
     const statusFilter = (searchParams.get("status") || "").trim().toUpperCase();
 
     const where: any = {

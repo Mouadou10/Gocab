@@ -166,6 +166,7 @@ export default function TicketChatMessenger({
   }, []);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const lastSeenLatestMsgIdRef = useRef<string | null>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -179,6 +180,19 @@ export default function TicketChatMessenger({
       if (!res.ok) return;
       const data = await res.json();
       const list: TicketChatThread[] = data.threads || [];
+      let newestId: string | null = null;
+      let newestTs = 0;
+      for (const t of list) {
+        const lm = t.messages?.[t.messages.length - 1];
+        if (lm) {
+          const ts = new Date(lm.created_at).getTime();
+          if (ts > newestTs) {
+            newestTs = ts;
+            newestId = lm.id;
+          }
+        }
+      }
+      if (newestId) lastSeenLatestMsgIdRef.current = newestId;
       setThreads(list);
       setActiveId((prev) => {
         if (prev && list.some((t) => t.id === prev)) return prev;
@@ -216,13 +230,26 @@ export default function TicketChatMessenger({
     if (initialThreadId) setActiveId(initialThreadId);
   }, [initialThreadId]);
 
-  // Lightweight 4-second live polling while Messenger view is open
+  // Ultra-fast 1.5s lightweight heartbeat -> fetches immediately when a new message lands
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        fetchThreads(true);
+    let inFlight = false;
+    const timer = setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const res = await fetch("/api/ticket-chats?summary=latest", { cache: "no-store" });
+        if (res.ok) {
+          const d = await res.json();
+          if (d.latestId && d.latestId !== lastSeenLatestMsgIdRef.current) {
+            lastSeenLatestMsgIdRef.current = d.latestId;
+            await fetchThreads(true);
+          }
+        }
+      } catch {
+      } finally {
+        inFlight = false;
       }
-    }, 4000);
+    }, 1500);
     return () => clearInterval(timer);
   }, [fetchThreads]);
 
