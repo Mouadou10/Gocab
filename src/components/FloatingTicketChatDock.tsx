@@ -29,6 +29,9 @@ import {
   notifyIncomingChatMessage,
   markMessageAlreadySeen,
   playMessageNotificationSound,
+  getChatReadMap,
+  markThreadRead,
+  getUnreadCountForThread,
 } from "@/lib/chat-notifications";
 import {
   downloadBonDeCommandePdf,
@@ -114,12 +117,26 @@ export default function FloatingTicketChatDock({
   // Notification sound & laptop desktop alert state
   const [soundMuted, setSoundMuted] = useState(false);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | "unsupported">("default");
+  const [readMap, setReadMap] = useState<Record<string, string>>({});
   const initialSeedDoneRef = useRef(false);
 
   useEffect(() => {
     initChatAudioUnlock();
     setSoundMuted(isChatSoundMuted());
     setNotifPermission(getDesktopNotificationPermission());
+    setReadMap(getChatReadMap());
+    const onReadUpdate = () => setReadMap(getChatReadMap());
+    window.addEventListener("gocab_chat_read_updated", onReadUpdate);
+    return () => window.removeEventListener("gocab_chat_read_updated", onReadUpdate);
+  }, []);
+
+  const scrollTabToBottom = useCallback((ticketId: string) => {
+    const doScroll = () => {
+      const el = scrollRefs.current[ticketId];
+      if (el) el.scrollTop = el.scrollHeight;
+    };
+    requestAnimationFrame(doScroll);
+    setTimeout(doScroll, 60);
   }, []);
 
   const scrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -157,11 +174,17 @@ export default function FloatingTicketChatDock({
 
       if (!initialSeedDoneRef.current) {
         // Seed existing messages on first load so we never alert for historical messages
+        const existingRead = getChatReadMap();
         for (const t of list) {
           for (const m of t.messages || []) {
             markMessageAlreadySeen(m.id);
           }
+          // Initialize read marker for threads never seen before so existing threads start white (read)
+          if (!existingRead[t.id] && t.messages && t.messages.length > 0) {
+            markThreadRead(t.id, t.messages[t.messages.length - 1].created_at);
+          }
         }
+        setReadMap(getChatReadMap());
         initialSeedDoneRef.current = true;
       } else {
         // Detect brand-new incoming messages from other users and trigger chime + laptop notification
@@ -236,6 +259,10 @@ export default function FloatingTicketChatDock({
   }, [openRequest, fetchThreads]);
 
   const openChatTab = (ticketId: string) => {
+    const found = threads.find((t) => t.id === ticketId);
+    const latestIso = found?.messages?.[found.messages.length - 1]?.created_at;
+    markThreadRead(ticketId, latestIso);
+    setReadMap(getChatReadMap());
     setOpenTabs((prev) => {
       const exists = prev.find((t) => t.id === ticketId);
       if (exists) {
@@ -244,13 +271,33 @@ export default function FloatingTicketChatDock({
       return [{ id: ticketId, minimized: false }, ...prev].slice(0, 3);
     });
     setIsTrayOpen(false);
+    scrollTabToBottom(ticketId);
   };
 
   const toggleMinimizeTab = (ticketId: string) => {
     setOpenTabs((prev) =>
-      prev.map((t) => (t.id === ticketId ? { ...t, minimized: !t.minimized } : t))
+      prev.map((t) => {
+        if (t.id !== ticketId) return t;
+        const nextMin = !t.minimized;
+        if (!nextMin) {
+          const found = threads.find((x) => x.id === ticketId);
+          markThreadRead(ticketId, found?.messages?.[found.messages.length - 1]?.created_at);
+          setReadMap(getChatReadMap());
+          scrollTabToBottom(ticketId);
+        }
+        return { ...t, minimized: nextMin };
+      })
     );
   };
+
+  // Auto-scroll all expanded floating chat tabs to the latest message whenever messages update
+  useEffect(() => {
+    for (const tab of openTabs) {
+      if (!tab.minimized) {
+        scrollTabToBottom(tab.id);
+      }
+    }
+  }, [threads, openTabs, scrollTabToBottom]);
 
   const closeTab = (ticketId: string) => {
     setOpenTabs((prev) => prev.filter((t) => t.id !== ticketId));
@@ -504,13 +551,19 @@ export default function FloatingTicketChatDock({
 
         const isInitiator =
           userEmailLower === (thread.initiated_by_email || "").toLowerCase() || isAdmin;
+        const unreadCount = getUnreadCountForThread(thread, userEmailLower, readMap);
+        const hasUnread = unreadCount > 0;
 
-        // Minimized Facebook-style pill tab
+        // Minimized Facebook-style pill tab: White when all read, Blue when unread message received
         if (tab.minimized) {
           return (
             <div
               key={tab.id}
-              className="pointer-events-auto flex items-center gap-2 bg-indigo-700 hover:bg-indigo-800 text-white rounded-t-xl px-3 py-2 shadow-lg border border-b-0 border-indigo-500 cursor-pointer transition"
+              className={`pointer-events-auto flex items-center gap-2 rounded-t-xl px-3 py-2 shadow-lg border border-b-0 cursor-pointer transition ${
+                hasUnread
+                  ? "bg-blue-600 hover:bg-blue-700 text-white border-blue-500 ring-2 ring-blue-300"
+                  : "bg-white hover:bg-slate-50 text-slate-900 border-slate-300"
+              }`}
               onClick={() => toggleMinimizeTab(tab.id)}
             >
               <span className={`w-2 h-2 rounded-full ${statusDotColor(thread.chat_status)}`} />
@@ -518,8 +571,17 @@ export default function FloatingTicketChatDock({
                 {thread.ticket_type === "TEAM_CHAT" ? `💬 ${thread.driver_name}` : thread.plate_number}
               </span>
               {thread.ticket_type !== "TEAM_CHAT" && (
-                <span className="text-[11px] text-indigo-100 truncate max-w-[90px]">
+                <span
+                  className={`text-[11px] truncate max-w-[90px] ${
+                    hasUnread ? "text-blue-100" : "text-slate-500"
+                  }`}
+                >
                   {thread.service_label}
+                </span>
+              )}
+              {hasUnread && (
+                <span className="px-1.5 py-0.5 rounded-full bg-white text-blue-700 text-[10px] font-black leading-none">
+                  {unreadCount}
                 </span>
               )}
               <button
@@ -528,7 +590,7 @@ export default function FloatingTicketChatDock({
                   e.stopPropagation();
                   closeTab(tab.id);
                 }}
-                className="p-0.5 rounded hover:bg-white/20"
+                className={`p-0.5 rounded ${hasUnread ? "hover:bg-white/20" : "hover:bg-slate-200 text-slate-500"}`}
                 title="Fermer l'onglet"
               >
                 <X className="w-3.5 h-3.5" />
@@ -545,29 +607,48 @@ export default function FloatingTicketChatDock({
         return (
           <div
             key={tab.id}
-            className="pointer-events-auto w-[340px] h-[460px] bg-white rounded-t-2xl shadow-2xl border border-b-0 border-slate-300 flex flex-col overflow-hidden"
+            onClick={() => {
+              if (hasUnread) {
+                markThreadRead(thread.id, thread.messages?.[thread.messages.length - 1]?.created_at);
+                setReadMap(getChatReadMap());
+              }
+            }}
+            className={`pointer-events-auto w-[340px] h-[460px] bg-white rounded-t-2xl shadow-2xl border border-b-0 flex flex-col overflow-hidden ${
+              hasUnread ? "border-blue-500 ring-2 ring-blue-300" : "border-slate-300"
+            }`}
           >
-            {/* Messenger Header */}
+            {/* Messenger Header: White when read, Blue when unread */}
             <div
               onClick={() => toggleMinimizeTab(tab.id)}
-              className="bg-indigo-700 text-white px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none"
+              className={`px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none border-b ${
+                hasUnread
+                  ? "bg-blue-600 text-white border-blue-500"
+                  : "bg-white text-slate-900 border-slate-200"
+              }`}
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="font-mono font-bold text-xs truncate">
                     {isTeamChat ? `💬 ${thread.driver_name}` : `${thread.plate_number} · ${thread.service_label}`}
                   </span>
+                  {hasUnread && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-white text-blue-700 text-[9px] font-black">
+                      {unreadCount} nouveau
+                    </span>
+                  )}
                   {!isTeamChat && (
                     <span
-                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${statusBadgeStyle(
-                        thread.chat_status
-                      )}`}
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${
+                        hasUnread
+                          ? statusBadgeStyle(thread.chat_status)
+                          : "bg-slate-100 text-slate-700 border-slate-200"
+                      }`}
                     >
                       {thread.chat_status}
                     </span>
                   )}
                 </div>
-                <div className="text-[10px] text-indigo-100 truncate">
+                <div className={`text-[10px] truncate ${hasUnread ? "text-blue-100" : "text-slate-500"}`}>
                   {isTeamChat
                     ? `Direct · ${thread.initiated_by_name.split(" ")[0]} ↔ ${thread.driver_name}`
                     : `${thread.driver_name} (${thread.initiated_by_name.split(" ")[0]} ↔ Salma)`}
@@ -581,7 +662,7 @@ export default function FloatingTicketChatDock({
                   type="button"
                   onClick={() => onExpandToFullPage(thread.id)}
                   title="Ouvrir en plein écran"
-                  className="p-1 rounded-lg hover:bg-white/20"
+                  className={`p-1 rounded-lg ${hasUnread ? "hover:bg-white/20" : "hover:bg-slate-100 text-slate-600"}`}
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
                 </button>
@@ -589,7 +670,7 @@ export default function FloatingTicketChatDock({
                   type="button"
                   onClick={() => toggleMinimizeTab(tab.id)}
                   title="Réduire"
-                  className="p-1 rounded-lg hover:bg-white/20"
+                  className={`p-1 rounded-lg ${hasUnread ? "hover:bg-white/20" : "hover:bg-slate-100 text-slate-600"}`}
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
@@ -597,7 +678,7 @@ export default function FloatingTicketChatDock({
                   type="button"
                   onClick={() => closeTab(tab.id)}
                   title="Fermer"
-                  className="p-1 rounded-lg hover:bg-white/20"
+                  className={`p-1 rounded-lg ${hasUnread ? "hover:bg-white/20" : "hover:bg-slate-100 text-slate-600"}`}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>

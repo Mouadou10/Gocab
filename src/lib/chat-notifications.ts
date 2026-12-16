@@ -54,7 +54,8 @@ export function setChatSoundMuted(muted: boolean) {
 }
 
 /**
- * Plays a pleasant Facebook Messenger–style two-tone chime (A5 -> C#6).
+ * Plays a loud, bright, cut-through-music triple-chime (C6 -> E6 -> G6)
+ * using dual oscillators + DynamicsCompressorNode so it stays crystal clear even over music.
  */
 export function playMessageNotificationSound() {
   if (typeof window === "undefined" || isChatSoundMuted()) return;
@@ -66,26 +67,92 @@ export function playMessageNotificationSound() {
     }
     const now = ctx.currentTime;
 
-    const playTone = (freq: number, startOffset: number, duration: number, peakGain: number) => {
-      const osc = ctx.createOscillator();
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-12, now);
+    compressor.knee.setValueAtTime(10, now);
+    compressor.ratio.setValueAtTime(6, now);
+    compressor.attack.setValueAtTime(0.003, now);
+    compressor.release.setValueAtTime(0.15, now);
+    compressor.connect(ctx.destination);
+
+    const playPunchyNote = (freq: number, startOffset: number, duration: number, peakGain: number) => {
+      // Fundamental triangle wave (cuts through music) + bright octave sine overtone
+      const oscMain = ctx.createOscillator();
+      const oscHarm = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, now + startOffset);
+      const harmGain = ctx.createGain();
+
+      oscMain.type = "triangle";
+      oscMain.frequency.setValueAtTime(freq, now + startOffset);
+
+      oscHarm.type = "sine";
+      oscHarm.frequency.setValueAtTime(freq * 2, now + startOffset);
+      harmGain.gain.setValueAtTime(0.32, now + startOffset);
+
       gain.gain.setValueAtTime(0.0001, now + startOffset);
-      gain.gain.exponentialRampToValueAtTime(peakGain, now + startOffset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(peakGain, now + startOffset + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + startOffset);
-      osc.stop(now + startOffset + duration + 0.02);
+
+      oscMain.connect(gain);
+      oscHarm.connect(harmGain);
+      harmGain.connect(gain);
+      gain.connect(compressor);
+
+      oscMain.start(now + startOffset);
+      oscHarm.start(now + startOffset);
+      oscMain.stop(now + startOffset + duration + 0.03);
+      oscHarm.stop(now + startOffset + duration + 0.03);
     };
 
-    // Crisp two-note Messenger pop
-    playTone(880, 0, 0.14, 0.16);
-    playTone(1174.66, 0.09, 0.18, 0.14);
+    // Distinct loud 3-note chime (C6 -> E6 -> G6)
+    playPunchyNote(1046.5, 0.0, 0.18, 0.85);
+    playPunchyNote(1318.5, 0.11, 0.2, 0.85);
+    playPunchyNote(1568.0, 0.22, 0.28, 0.9);
   } catch {
     // Ignore audio context errors on restricted browsers
   }
+}
+
+/**
+ * Shared localStorage read-receipt map: ticketId -> ISO timestamp of last read message.
+ */
+const READ_MAP_KEY = "gocab_chat_last_read_map";
+
+export function getChatReadMap(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(READ_MAP_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function markThreadRead(ticketId: string, latestIso?: string) {
+  if (typeof window === "undefined" || !ticketId) return;
+  try {
+    const map = getChatReadMap();
+    map[ticketId] = latestIso || new Date().toISOString();
+    localStorage.setItem(READ_MAP_KEY, JSON.stringify(map));
+    window.dispatchEvent(new CustomEvent("gocab_chat_read_updated"));
+  } catch {}
+}
+
+export function getUnreadCountForThread(
+  thread: { id: string; messages?: { sender_email?: string; message_type?: string; created_at: string }[] },
+  myEmail: string,
+  readMap: Record<string, string>
+): number {
+  const me = (myEmail || "").toLowerCase();
+  const lastReadMs = readMap[thread.id] ? new Date(readMap[thread.id]).getTime() : 0;
+  let unread = 0;
+  for (const m of thread.messages || []) {
+    if (m.message_type === "SYSTEM") continue;
+    if (me && (m.sender_email || "").toLowerCase() === me) continue;
+    const ts = new Date(m.created_at).getTime();
+    if (ts > lastReadMs) unread++;
+  }
+  return unread;
 }
 
 export function getDesktopNotificationPermission(): NotificationPermission | "unsupported" {

@@ -28,6 +28,9 @@ import {
   getDesktopNotificationPermission,
   requestDesktopNotificationPermission,
   playMessageNotificationSound,
+  getChatReadMap,
+  markThreadRead,
+  getUnreadCountForThread,
 } from "@/lib/chat-notifications";
 import {
   downloadBonDeCommandePdf,
@@ -150,11 +153,16 @@ export default function TicketChatMessenger({
   // Sound & desktop notification controls
   const [soundMuted, setSoundMuted] = useState(false);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | "unsupported">("default");
+  const [readMap, setReadMap] = useState<Record<string, string>>({});
 
   useEffect(() => {
     initChatAudioUnlock();
     setSoundMuted(isChatSoundMuted());
     setNotifPermission(getDesktopNotificationPermission());
+    setReadMap(getChatReadMap());
+    const onReadUpdate = () => setReadMap(getChatReadMap());
+    window.addEventListener("gocab_chat_read_updated", onReadUpdate);
+    return () => window.removeEventListener("gocab_chat_read_updated", onReadUpdate);
   }, []);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -232,9 +240,16 @@ export default function TicketChatMessenger({
     }
   }, [activeThread?.id, garages]);
 
+  // Jump directly to last message whenever active thread or messages change, and mark thread read
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [activeThread?.messages?.length]);
+    if (!activeThread) return;
+    const latestIso = activeThread.messages?.[activeThread.messages.length - 1]?.created_at;
+    markThreadRead(activeThread.id, latestIso);
+    setReadMap(getChatReadMap());
+    requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+    });
+  }, [activeThread?.id, activeThread?.messages?.length]);
 
   const userEmailLower = currentUserEmail.toLowerCase();
   const isStrictAdmin =
@@ -680,35 +695,62 @@ export default function TicketChatMessenger({
             ) : (
               filteredThreads.map((t) => {
                 const selected = t.id === activeId;
+                const unread = getUnreadCountForThread(t, userEmailLower, readMap);
                 return (
                   <button
                     key={t.id}
-                    onClick={() => setActiveId(t.id)}
+                    onClick={() => {
+                      setActiveId(t.id);
+                      markThreadRead(t.id, t.messages?.[t.messages.length - 1]?.created_at);
+                      setReadMap(getChatReadMap());
+                    }}
                     className={`w-full text-left p-3.5 transition ${
-                      selected
-                        ? "bg-indigo-50/70 border-l-4 border-indigo-600"
-                        : "hover:bg-slate-50"
+                      unread > 0
+                        ? "bg-blue-600 text-white border-l-4 border-blue-800"
+                        : selected
+                        ? "bg-slate-50 border-l-4 border-indigo-600"
+                        : "bg-white hover:bg-slate-50"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="font-mono font-bold text-xs text-slate-900">
-                        {t.plate_number} · {t.service_label}
-                      </span>
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${statusPillClasses(
-                          t.chat_status
-                        )}`}
+                        className={`font-mono font-bold text-xs ${
+                          unread > 0 ? "text-white" : "text-slate-900"
+                        }`}
                       >
-                        {t.chat_status}
+                        {t.ticket_type === "TEAM_CHAT"
+                          ? `💬 ${t.driver_name}`
+                          : `${t.plate_number} · ${t.service_label}`}
                       </span>
+                      {unread > 0 ? (
+                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-white text-blue-700">
+                          {unread} nouveau
+                        </span>
+                      ) : (
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${statusPillClasses(
+                            t.chat_status
+                          )}`}
+                        >
+                          {t.chat_status}
+                        </span>
+                      )}
                     </div>
-                    <div className="text-xs font-medium text-slate-700 truncate">
+                    <div
+                      className={`text-xs font-medium truncate ${
+                        unread > 0 ? "text-blue-100" : "text-slate-700"
+                      }`}
+                    >
                       {t.driver_name}{" "}
-                      <span className="text-slate-400 font-normal">
-                        ({t.initiated_by_name.split(" ")[0]} ↔ Salma)
+                      <span className={unread > 0 ? "text-blue-200 font-normal" : "text-slate-400 font-normal"}>
+                        ({t.initiated_by_name.split(" ")[0]} ↔ {t.ticket_type === "TEAM_CHAT" ? t.driver_name.split(" ")[0] : "Salma"})
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                    <div
+                      className={`text-[11px] truncate mt-0.5 ${
+                        unread > 0 ? "text-white font-semibold" : "text-slate-500"
+                      }`}
+                    >
                       {t.last_message?.body || t.description}
                     </div>
                   </button>
