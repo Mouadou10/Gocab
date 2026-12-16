@@ -134,7 +134,15 @@ export async function POST(
       return NextResponse.json({ error: "Message vide." }, { status: 400 });
     }
 
-    const ticket = await prisma.maintenanceTicket.findUnique({ where: { id } });
+    const ticket = await prisma.maintenanceTicket.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        chat_status: true,
+        initiated_by_email: true,
+        started_at: true,
+      },
+    });
     if (!ticket) {
       return NextResponse.json({ error: "Discussion introuvable" }, { status: 404 });
     }
@@ -149,53 +157,66 @@ export async function POST(
     const senderName = authResult.user.name || authResult.user.email || "Agent GoCab";
     const senderRole = authResult.user.role || "FLEET_PERF_MANAGER";
 
-    const msg = await prisma.ticketChatMessage.create({
-      data: {
-        ticket_id: id,
-        sender_email: senderEmail,
-        sender_name: senderName,
-        sender_role: senderRole,
-        message_type: "TEXT",
-        body: text,
-      },
-    });
+    const currentStatus = ticket.chat_status || "START";
+    const shouldMovePending =
+      currentStatus === "START" &&
+      senderEmail !== (ticket.initiated_by_email || "").toLowerCase();
+    const nextChatStatus = shouldMovePending ? "PENDING" : currentStatus;
 
-    // Auto-transition START -> PENDING when Salma (or coordinator) sends first reply
-    let nextChatStatus = ticket.chat_status || "START";
-    if (nextChatStatus === "START" && senderEmail !== (ticket.initiated_by_email || "").toLowerCase()) {
-      nextChatStatus = "PENDING";
-      await prisma.maintenanceTicket.update({
-        where: { id },
-        data: {
-          chat_status: "PENDING",
-          status: "IN_PROGRESS",
-          started_at: ticket.started_at || new Date(),
-        },
-      });
-      await prisma.ticketChatMessage.create({
+    // Run message creation + ticket update (+ optional system transition) in parallel for minimal latency
+    const [msg, , systemMsg] = await Promise.all([
+      prisma.ticketChatMessage.create({
         data: {
           ticket_id: id,
-          sender_email: "system@gocab.io",
-          sender_name: "Système GoCab",
-          sender_role: "SYSTEM",
-          message_type: "SYSTEM",
-          body: `Statut passé à PENDING — ${senderName} a pris en charge la demande.`,
+          sender_email: senderEmail,
+          sender_name: senderName,
+          sender_role: senderRole,
+          message_type: "TEXT",
+          body: text,
         },
-      });
-    } else {
-      await prisma.maintenanceTicket.update({
+      }),
+      prisma.maintenanceTicket.update({
         where: { id },
-        data: { updated_at: new Date() },
-      });
-    }
+        data: shouldMovePending
+          ? {
+              chat_status: "PENDING",
+              status: "IN_PROGRESS",
+              started_at: ticket.started_at || new Date(),
+            }
+          : { updated_at: new Date() },
+        select: { id: true },
+      }),
+      shouldMovePending
+        ? prisma.ticketChatMessage.create({
+            data: {
+              ticket_id: id,
+              sender_email: "system@gocab.io",
+              sender_name: "Système GoCab",
+              sender_role: "SYSTEM",
+              message_type: "SYSTEM",
+              body: `Statut passé à PENDING — ${senderName} a pris en charge la demande.`,
+            },
+          })
+        : Promise.resolve(null),
+    ]);
 
-    await touchSyncState("tickets");
-    await flushDatabaseSync();
+    // Non-blocking sync notification so the HTTP response returns immediately
+    touchSyncState("tickets").catch(() => {});
+    flushDatabaseSync().catch(() => {});
 
     return NextResponse.json({
       success: true,
       chat_status: nextChatStatus,
-      message: msg,
+      message: {
+        ...msg,
+        metadata: null,
+      },
+      systemMessage: systemMsg
+        ? {
+            ...systemMsg,
+            metadata: null,
+          }
+        : null,
     });
   } catch (error: any) {
     console.error("POST /api/ticket-chats/[id] error:", error);

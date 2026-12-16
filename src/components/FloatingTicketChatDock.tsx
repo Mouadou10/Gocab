@@ -1,0 +1,827 @@
+"use client";
+
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import {
+  MessageCircle,
+  Send,
+  Minus,
+  X,
+  Maximize2,
+  Copy,
+  Check,
+  CheckCircle2,
+  FileText,
+  Printer,
+  Download,
+  ChevronDown,
+  ChevronUp,
+} from "lucide-react";
+import { useLiveSync } from "@/context/LiveSyncContext";
+import {
+  downloadBonDeCommandePdf,
+  printBonDeCommande,
+  BonDeCommandeData,
+} from "@/lib/bonDeCommandeCatalog";
+import type { TicketChatThread, TicketChatMessageItem } from "./TicketChatMessenger";
+import type { ServiceGarageItem } from "./GarageDirectoryView";
+
+interface FloatingTicketChatDockProps {
+  currentUserEmail: string;
+  currentUserName: string;
+  currentUserRole: string;
+  openRequest?: { ticketId: string; nonce: number } | null;
+  onExpandToFullPage: (ticketId: string) => void;
+  onOpenCountChange?: (count: number) => void;
+  hideLauncherWhenOnFullPage?: boolean;
+}
+
+interface OpenDockTab {
+  id: string;
+  minimized: boolean;
+}
+
+function statusDotColor(st: string) {
+  switch (st) {
+    case "START":
+      return "bg-blue-500";
+    case "PENDING":
+      return "bg-amber-500";
+    case "VALIDATE":
+      return "bg-purple-500";
+    case "COMPLETE":
+      return "bg-emerald-500";
+    default:
+      return "bg-slate-400";
+  }
+}
+
+function statusBadgeStyle(st: string) {
+  switch (st) {
+    case "START":
+      return "bg-blue-500/20 text-blue-100 border-blue-300/40";
+    case "PENDING":
+      return "bg-amber-500/20 text-amber-100 border-amber-300/40";
+    case "VALIDATE":
+      return "bg-purple-500/20 text-purple-100 border-purple-300/40";
+    case "COMPLETE":
+      return "bg-emerald-500/20 text-emerald-100 border-emerald-300/40";
+    default:
+      return "bg-white/15 text-white border-white/25";
+  }
+}
+
+export default function FloatingTicketChatDock({
+  currentUserEmail,
+  currentUserName,
+  currentUserRole,
+  openRequest,
+  onExpandToFullPage,
+  onOpenCountChange,
+  hideLauncherWhenOnFullPage = false,
+}: FloatingTicketChatDockProps) {
+  const [threads, setThreads] = useState<TicketChatThread[]>([]);
+  const [garages, setGarages] = useState<ServiceGarageItem[]>([]);
+  const [isTrayOpen, setIsTrayOpen] = useState(false);
+  const [openTabs, setOpenTabs] = useState<OpenDockTab[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [salmaPanelOpen, setSalmaPanelOpen] = useState<Record<string, boolean>>({});
+  const [bcFormByThread, setBcFormByThread] = useState<
+    Record<string, { garageId: string; rdv: string; price: string }>
+  >({});
+  const [submittingBcId, setSubmittingBcId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [waSendingKey, setWaSendingKey] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const scrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 2800);
+  };
+
+  // Restore open floating tabs from sessionStorage
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("gocab_floating_chat_tabs");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setOpenTabs(parsed.slice(0, 3));
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("gocab_floating_chat_tabs", JSON.stringify(openTabs));
+    } catch {}
+  }, [openTabs]);
+
+  const fetchThreads = useCallback(async () => {
+    if (typeof document !== "undefined" && document.hidden) return;
+    try {
+      const res = await fetch("/api/ticket-chats", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const list: TicketChatThread[] = data.threads || [];
+      setThreads(list);
+      if (onOpenCountChange) onOpenCountChange(data.openCount || 0);
+    } catch {}
+  }, [onOpenCountChange]);
+
+  const fetchGarages = useCallback(async () => {
+    try {
+      const res = await fetch("/api/garages?active=true", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setGarages(data.garages || []);
+    } catch {}
+  }, []);
+
+  const handleLiveRefresh = useCallback(() => {
+    fetchThreads();
+    fetchGarages();
+  }, [fetchThreads, fetchGarages]);
+
+  const { notifyMutation } = useLiveSync("tickets", handleLiveRefresh);
+
+  useEffect(() => {
+    fetchThreads();
+    fetchGarages();
+  }, [fetchThreads, fetchGarages]);
+
+  // Fast 4s polling when any floating window or tray is open; 15s otherwise
+  useEffect(() => {
+    const hasActivePopup = isTrayOpen || openTabs.some((t) => !t.minimized);
+    const interval = setInterval(fetchThreads, hasActivePopup ? 4000 : 15000);
+    return () => clearInterval(interval);
+  }, [fetchThreads, isTrayOpen, openTabs]);
+
+  // External open request (e.g. from Encaissement quick-trigger buttons)
+  useEffect(() => {
+    if (!openRequest?.ticketId) return;
+    const tid = openRequest.ticketId;
+    fetchThreads();
+    setOpenTabs((prev) => {
+      const exists = prev.find((t) => t.id === tid);
+      if (exists) {
+        return prev.map((t) => (t.id === tid ? { ...t, minimized: false } : t));
+      }
+      return [{ id: tid, minimized: false }, ...prev].slice(0, 3);
+    });
+    setIsTrayOpen(false);
+  }, [openRequest, fetchThreads]);
+
+  const openChatTab = (ticketId: string) => {
+    setOpenTabs((prev) => {
+      const exists = prev.find((t) => t.id === ticketId);
+      if (exists) {
+        return prev.map((t) => (t.id === ticketId ? { ...t, minimized: false } : t));
+      }
+      return [{ id: ticketId, minimized: false }, ...prev].slice(0, 3);
+    });
+    setIsTrayOpen(false);
+  };
+
+  const toggleMinimizeTab = (ticketId: string) => {
+    setOpenTabs((prev) =>
+      prev.map((t) => (t.id === ticketId ? { ...t, minimized: !t.minimized } : t))
+    );
+  };
+
+  const closeTab = (ticketId: string) => {
+    setOpenTabs((prev) => prev.filter((t) => t.id !== ticketId));
+  };
+
+  const getBcForm = (thread: TicketChatThread) => {
+    const existing = bcFormByThread[thread.id];
+    if (existing) return existing;
+    const match =
+      garages.find((g) => g.service_types.includes(thread.ticket_type)) || garages[0];
+    const defPrice = match?.default_prices?.[thread.ticket_type];
+    return {
+      garageId: match?.id || "",
+      rdv: "Demain à 10h00",
+      price: defPrice !== undefined ? String(defPrice) : "450",
+    };
+  };
+
+  const handleSendMessage = async (e: React.FormEvent, thread: TicketChatThread) => {
+    e.preventDefault();
+    const text = (drafts[thread.id] || "").trim();
+    if (!text) return;
+
+    const tempId = `opt-${Date.now()}`;
+    const optimisticMsg: TicketChatMessageItem = {
+      id: tempId,
+      ticket_id: thread.id,
+      sender_email: currentUserEmail || "me@gocab.io",
+      sender_name: currentUserName || "Vous",
+      sender_role: currentUserRole || "FLEET_PERF_MANAGER",
+      message_type: "TEXT",
+      body: text,
+      metadata: null,
+      created_at: new Date().toISOString(),
+    };
+
+    // 0ms instant optimistic send
+    setDrafts((prev) => ({ ...prev, [thread.id]: "" }));
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === thread.id
+          ? {
+              ...t,
+              messages: [...t.messages, optimisticMsg],
+              message_count: t.message_count + 1,
+            }
+          : t
+      )
+    );
+    setTimeout(() => {
+      const el = scrollRefs.current[thread.id];
+      if (el) el.scrollTop = el.scrollHeight;
+    }, 10);
+
+    try {
+      const res = await fetch(`/api/ticket-chats/${thread.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body: text }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Erreur d'envoi");
+
+      setThreads((prev) =>
+        prev.map((t) => {
+          if (t.id !== thread.id) return t;
+          const nextMsgs = t.messages.map((m) =>
+            m.id === tempId && data.message ? data.message : m
+          );
+          if (data.systemMessage && !nextMsgs.some((m) => m.id === data.systemMessage.id)) {
+            nextMsgs.push(data.systemMessage);
+          }
+          return {
+            ...t,
+            chat_status: data.chat_status || t.chat_status,
+            messages: nextMsgs,
+          };
+        })
+      );
+      notifyMutation("tickets");
+    } catch (err: any) {
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === thread.id
+            ? { ...t, messages: t.messages.filter((m) => m.id !== tempId) }
+            : t
+        )
+      );
+      setDrafts((prev) => ({ ...prev, [thread.id]: text }));
+      showToast(err?.message || "Erreur d'envoi");
+    }
+  };
+
+  const handleConfirmBc = async (thread: TicketChatThread) => {
+    const form = getBcForm(thread);
+    if (!form.garageId || submittingBcId === thread.id) return;
+    setSubmittingBcId(thread.id);
+    try {
+      const res = await fetch(`/api/ticket-chats/${thread.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CONFIRM_BC_VALIDATE",
+          garage_id: form.garageId,
+          rdv_datetime: form.rdv || "Aujourd'hui",
+          price_ttc: Number(form.price) || 0,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erreur création BC");
+      setSalmaPanelOpen((prev) => ({ ...prev, [thread.id]: false }));
+      await fetchThreads();
+      notifyMutation("all");
+      showToast(`BC ${data.bc_number} confirmé !`);
+    } catch (err: any) {
+      showToast(err?.message || "Erreur BC");
+    } finally {
+      setSubmittingBcId(null);
+    }
+  };
+
+  const handleComplete = async (thread: TicketChatThread) => {
+    try {
+      const res = await fetch(`/api/ticket-chats/${thread.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "COMPLETE" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Impossible de clôturer");
+      await fetchThreads();
+      notifyMutation("tickets");
+      showToast(`Ticket ${thread.plate_number} clôturé !`);
+    } catch (err: any) {
+      showToast(err?.message || "Erreur clôture");
+    }
+  };
+
+  const handleCopy = async (text: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      showToast("Message copié !");
+      setTimeout(() => setCopiedKey(null), 1800);
+    } catch {}
+  };
+
+  const handleSendWa = async (thread: TicketChatThread, text: string, lang: string) => {
+    if (!thread.driver_phone) {
+      showToast("Téléphone chauffeur manquant.");
+      return;
+    }
+    const key = `${thread.id}-${lang}`;
+    setWaSendingKey(key);
+    try {
+      const res = await fetch("/api/whatsapp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          phoneNumber: thread.driver_phone,
+          text,
+          contactName: thread.driver_name,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erreur WhatsApp");
+      await fetch(`/api/ticket-chats/${thread.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "LOG_WHATSAPP_SENT", lang }),
+      });
+      await fetchThreads();
+      notifyMutation("tickets");
+      showToast(`WhatsApp envoyé à ${thread.driver_name} !`);
+    } catch (err: any) {
+      showToast(err?.message || "Échec WhatsApp");
+    } finally {
+      setWaSendingKey(null);
+    }
+  };
+
+  const userEmailLower = currentUserEmail.toLowerCase();
+  const isAdmin =
+    currentUserRole.toUpperCase() === "ADMIN" ||
+    currentUserRole.toUpperCase() === "OPS_MANAGER";
+  const isSalma = userEmailLower.includes("salma") || isAdmin;
+
+  const activeThreads = threads.filter((t) => t.chat_status !== "COMPLETE");
+  const openCount = activeThreads.length;
+
+  if (hideLauncherWhenOnFullPage && openTabs.length === 0) return null;
+
+  return (
+    <div className="fixed bottom-0 right-4 z-[70] flex items-end gap-2.5 pointer-events-none">
+      {toastMsg && (
+        <div className="fixed bottom-16 right-5 z-[95] bg-slate-900 text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow-xl border border-slate-700 pointer-events-auto">
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Open Floating Messenger Chat Tabs (up to 3 side-by-side) */}
+      {openTabs.map((tab) => {
+        const thread = threads.find((t) => t.id === tab.id);
+        if (!thread) return null;
+
+        const isInitiator =
+          userEmailLower === (thread.initiated_by_email || "").toLowerCase() || isAdmin;
+
+        // Minimized Facebook-style pill tab
+        if (tab.minimized) {
+          return (
+            <div
+              key={tab.id}
+              className="pointer-events-auto flex items-center gap-2 bg-indigo-700 hover:bg-indigo-800 text-white rounded-t-xl px-3 py-2 shadow-lg border border-b-0 border-indigo-500 cursor-pointer transition"
+              onClick={() => toggleMinimizeTab(tab.id)}
+            >
+              <span className={`w-2 h-2 rounded-full ${statusDotColor(thread.chat_status)}`} />
+              <span className="font-mono font-bold text-xs">
+                {thread.plate_number}
+              </span>
+              <span className="text-[11px] text-indigo-100 truncate max-w-[90px]">
+                {thread.service_label}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTab(tab.id);
+                }}
+                className="p-0.5 rounded hover:bg-white/20"
+                title="Fermer l'onglet"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          );
+        }
+
+        const bcForm = getBcForm(thread);
+        const showSalmaAccordion =
+          isSalma && (thread.chat_status === "START" || thread.chat_status === "PENDING");
+
+        return (
+          <div
+            key={tab.id}
+            className="pointer-events-auto w-[340px] h-[460px] bg-white rounded-t-2xl shadow-2xl border border-b-0 border-slate-300 flex flex-col overflow-hidden"
+          >
+            {/* Messenger Header */}
+            <div
+              onClick={() => toggleMinimizeTab(tab.id)}
+              className="bg-indigo-700 text-white px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono font-bold text-xs truncate">
+                    {thread.plate_number} · {thread.service_label}
+                  </span>
+                  <span
+                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${statusBadgeStyle(
+                      thread.chat_status
+                    )}`}
+                  >
+                    {thread.chat_status}
+                  </span>
+                </div>
+                <div className="text-[10px] text-indigo-100 truncate">
+                  {thread.driver_name} ({thread.initiated_by_name.split(" ")[0]} ↔ Salma)
+                </div>
+              </div>
+              <div
+                className="flex items-center gap-0.5 shrink-0"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => onExpandToFullPage(thread.id)}
+                  title="Ouvrir en plein écran"
+                  className="p-1 rounded-lg hover:bg-white/20"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleMinimizeTab(tab.id)}
+                  title="Réduire"
+                  className="p-1 rounded-lg hover:bg-white/20"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => closeTab(tab.id)}
+                  title="Fermer"
+                  className="p-1 rounded-lg hover:bg-white/20"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Initiator Complete Bar (when VALIDATE) */}
+            {thread.chat_status === "VALIDATE" && isInitiator && (
+              <div className="bg-emerald-50 border-b border-emerald-200 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold text-emerald-800">RDV &amp; BC validés</span>
+                <button
+                  type="button"
+                  onClick={() => handleComplete(thread)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                >
+                  <CheckCircle2 className="w-3 h-3" /> Clôturer
+                </button>
+              </div>
+            )}
+
+            {/* Messages Stream */}
+            <div
+              ref={(el) => {
+                scrollRefs.current[thread.id] = el;
+              }}
+              className="flex-1 overflow-y-auto p-2.5 space-y-2 bg-slate-50/70"
+            >
+              {thread.messages.map((m) => {
+                const timeStr = new Date(m.created_at).toLocaleTimeString("fr-FR", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                });
+
+                if (m.message_type === "SYSTEM") {
+                  return (
+                    <div
+                      key={m.id}
+                      className="text-center text-[10px] text-slate-500 bg-slate-200/60 rounded-full px-2.5 py-0.5 mx-auto w-fit max-w-full"
+                    >
+                      {m.body}
+                    </div>
+                  );
+                }
+
+                if (m.message_type === "BC_CARD") {
+                  const bc: BonDeCommandeData | null =
+                    m.metadata?.bon_de_commande || thread.bon_de_commande;
+                  return (
+                    <div
+                      key={m.id}
+                      className="bg-indigo-50 border border-indigo-200 rounded-xl p-2 text-[11px] space-y-1"
+                    >
+                      <div className="flex items-center justify-between font-bold text-indigo-900">
+                        <span className="flex items-center gap-1">
+                          <FileText className="w-3 h-3" /> BC {m.metadata?.bc_number}
+                        </span>
+                        <span className="font-mono">{m.metadata?.price_ttc} MAD</span>
+                      </div>
+                      <div className="text-slate-600 text-[10px]">
+                        {m.metadata?.garage_name} · {m.metadata?.rdv_datetime}
+                      </div>
+                      {bc && (
+                        <div className="flex gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => printBonDeCommande(bc)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-semibold"
+                          >
+                            <Printer className="w-3 h-3" /> Impr.
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => downloadBonDeCommandePdf(bc)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-semibold"
+                          >
+                            <Download className="w-3 h-3" /> PDF
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                if (m.message_type === "DRIVER_TEMPLATE") {
+                  const frText = m.metadata?.fr || m.body;
+                  const arText = m.metadata?.ar || "";
+                  return (
+                    <div
+                      key={m.id}
+                      className="bg-purple-50 border border-purple-200 rounded-xl p-2 text-[10px] space-y-1.5"
+                    >
+                      <div className="font-bold text-purple-900">📋 Message Chauffeur prêt</div>
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(frText, `${m.id}-fr`)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white border border-slate-200 font-semibold"
+                        >
+                          {copiedKey === `${m.id}-fr` ? (
+                            <Check className="w-3 h-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          Copier FR
+                        </button>
+                        {arText && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(arText, `${m.id}-ar`)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white border border-slate-200 font-semibold"
+                          >
+                            {copiedKey === `${m.id}-ar` ? (
+                              <Check className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            Copier AR
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={waSendingKey === `${thread.id}-AR`}
+                          onClick={() =>
+                            handleSendWa(thread, arText || frText, arText ? "AR" : "FR")
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 text-white font-semibold disabled:opacity-60"
+                        >
+                          <Send className="w-2.5 h-2.5" /> WhatsApp
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const mine =
+                  userEmailLower && m.sender_email.toLowerCase() === userEmailLower;
+                return (
+                  <div
+                    key={m.id}
+                    className={`flex flex-col ${mine ? "items-end" : "items-start"}`}
+                  >
+                    <span className="text-[9px] text-slate-400 px-1">
+                      {m.sender_name.split(" ")[0]} · {timeStr}
+                    </span>
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-3 py-1.5 text-xs leading-snug ${
+                        mine
+                          ? "bg-indigo-600 text-white rounded-br-sm"
+                          : "bg-white border border-slate-200 text-slate-800 rounded-bl-sm"
+                      }`}
+                    >
+                      {m.body}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Salma Compact RDV + BC Drawer inside Floating Chat */}
+            {showSalmaAccordion && (
+              <div className="border-t border-slate-200 bg-indigo-50/70">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSalmaPanelOpen((prev) => ({ ...prev, [thread.id]: !prev[thread.id] }))
+                  }
+                  className="w-full px-3 py-1.5 flex items-center justify-between text-[11px] font-bold text-indigo-900 hover:bg-indigo-100/60"
+                >
+                  <span>🔧 Salma : Sélectionner Garage &amp; Créer BC</span>
+                  {salmaPanelOpen[thread.id] ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                {salmaPanelOpen[thread.id] && (
+                  <div className="px-3 pb-2.5 space-y-1.5 text-[11px]">
+                    <select
+                      value={bcForm.garageId}
+                      onChange={(e) => {
+                        const gId = e.target.value;
+                        const g = garages.find((x) => x.id === gId);
+                        const p = g?.default_prices?.[thread.ticket_type];
+                        setBcFormByThread((prev) => ({
+                          ...prev,
+                          [thread.id]: {
+                            ...bcForm,
+                            garageId: gId,
+                            price: p !== undefined ? String(p) : bcForm.price,
+                          },
+                        }));
+                      }}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1"
+                    >
+                      {garages.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} ({g.city})
+                        </option>
+                      ))}
+                    </select>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        value={bcForm.rdv}
+                        onChange={(e) =>
+                          setBcFormByThread((prev) => ({
+                            ...prev,
+                            [thread.id]: { ...bcForm, rdv: e.target.value },
+                          }))
+                        }
+                        placeholder="Demain 10h"
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1"
+                      />
+                      <input
+                        type="number"
+                        value={bcForm.price}
+                        onChange={(e) =>
+                          setBcFormByThread((prev) => ({
+                            ...prev,
+                            [thread.id]: { ...bcForm, price: e.target.value },
+                          }))
+                        }
+                        placeholder="MAD TTC"
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={submittingBcId === thread.id}
+                      onClick={() => handleConfirmBc(thread)}
+                      className="w-full py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold"
+                    >
+                      {submittingBcId === thread.id
+                        ? "Création BC..."
+                        : "Confirmer RDV + BC & Valider"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Instant Optimistic Composer */}
+            {thread.chat_status !== "COMPLETE" ? (
+              <form
+                onSubmit={(e) => handleSendMessage(e, thread)}
+                className="p-2 border-t border-slate-200 bg-white flex items-center gap-1.5"
+              >
+                <input
+                  value={drafts[thread.id] || ""}
+                  onChange={(e) =>
+                    setDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))
+                  }
+                  placeholder="Message rapide..."
+                  className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <button
+                  type="submit"
+                  disabled={!(drafts[thread.id] || "").trim()}
+                  className="p-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white"
+                  title="Envoyer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            ) : (
+              <div className="p-2 border-t border-slate-200 bg-emerald-50 text-center text-[11px] font-semibold text-emerald-700">
+                ✅ Clôturé (COMPLETE)
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {/* Rightmost Messenger Launcher + Active Conversations Tray */}
+      {!hideLauncherWhenOnFullPage && (
+        <div className="pointer-events-auto relative flex flex-col items-end">
+          {isTrayOpen && (
+            <div className="mb-2 w-[300px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+              <div className="px-3.5 py-2.5 bg-slate-900 text-white flex items-center justify-between">
+                <span className="text-xs font-bold">Ticket Messenger ({openCount} actif)</span>
+                <button
+                  type="button"
+                  onClick={() => setIsTrayOpen(false)}
+                  className="p-0.5 rounded hover:bg-white/15"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100">
+                {threads.length === 0 ? (
+                  <div className="p-5 text-center text-xs text-slate-400">
+                    Aucune discussion active.
+                  </div>
+                ) : (
+                  threads.slice(0, 15).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => openChatTab(t.id)}
+                      className="w-full text-left px-3 py-2.5 hover:bg-indigo-50/60 transition flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${statusDotColor(
+                              t.chat_status
+                            )}`}
+                          />
+                          <span className="font-mono font-bold text-xs text-slate-900 truncate">
+                            {t.plate_number} · {t.service_label}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {t.driver_name}
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-bold text-slate-500 shrink-0">
+                        {t.chat_status}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsTrayOpen((prev) => !prev)}
+            className="mb-3 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-xl border border-indigo-400/40 text-xs font-bold transition cursor-pointer"
+          >
+            <MessageCircle className="w-4 h-4" />
+            <span>Ticket Chat</span>
+            {openCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-white text-indigo-700 text-[10px] font-black">
+                {openCount}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

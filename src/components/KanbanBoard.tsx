@@ -58,6 +58,7 @@ const FleetView = dynamic(() => import("./FleetView"), { loading: ViewLoadingSke
 const SupportTicketsView = dynamic(() => import("./SupportTicketsView"), { loading: ViewLoadingSkeleton });
 const TicketChatMessenger = dynamic(() => import("./TicketChatMessenger"), { loading: ViewLoadingSkeleton });
 const GarageDirectoryView = dynamic(() => import("./GarageDirectoryView"), { loading: ViewLoadingSkeleton });
+const FloatingTicketChatDock = dynamic(() => import("./FloatingTicketChatDock"));
 const FleetPerformanceView = dynamic(() => import("./FleetPerformanceView"), { loading: ViewLoadingSkeleton });
 const InvoicesHubView = dynamic(() => import("./InvoicesHubView"), { loading: ViewLoadingSkeleton });
 const FieldSupervisorView = dynamic(() => import("./FieldSupervisorView"), { loading: ViewLoadingSkeleton });
@@ -411,6 +412,10 @@ export default function KanbanBoard() {
   const [unreadWhatsAppCount, setUnreadWhatsAppCount] = useState(0);
   const [openTicketChatsCount, setOpenTicketChatsCount] = useState(0);
   const [activeTicketChatId, setActiveTicketChatId] = useState<string | null>(null);
+  const [floatingChatOpenRequest, setFloatingChatOpenRequest] = useState<{
+    ticketId: string;
+    nonce: number;
+  } | null>(null);
 
   // Poll unread WhatsApp count + open Ticket Chats count
   const fetchWhatsAppUnread = useCallback(async () => {
@@ -2429,7 +2434,7 @@ export default function KanbanBoard() {
           <FleetPerformanceView
             onOpenTicketChat={(ticketId) => {
               setActiveTicketChatId(ticketId);
-              handleSelectTab("ticket-chats");
+              setFloatingChatOpenRequest({ ticketId, nonce: Date.now() });
             }}
           />
         ) : activeTab === "invoices" ? (
@@ -2811,6 +2816,21 @@ export default function KanbanBoard() {
             </button>
           </div>
         </div>
+      )}
+      {/* Persistent Facebook Messenger–Style Floating Ticket Chat Dock across all CRM pages */}
+      {allowedTabs.includes("ticket-chats") && (
+        <FloatingTicketChatDock
+          currentUserEmail={session?.user?.email || ""}
+          currentUserName={effectiveUserName}
+          currentUserRole={userRole}
+          openRequest={floatingChatOpenRequest}
+          onOpenCountChange={setOpenTicketChatsCount}
+          hideLauncherWhenOnFullPage={activeTab === "ticket-chats"}
+          onExpandToFullPage={(ticketId) => {
+            setActiveTicketChatId(ticketId);
+            handleSelectTab("ticket-chats");
+          }}
+        />
       )}
     </div>
   );

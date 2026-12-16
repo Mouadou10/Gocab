@@ -235,26 +235,89 @@ export default function TicketChatMessenger({
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeThread || !messageInput.trim() || sending) return;
+    if (!activeThread || !messageInput.trim()) return;
     const text = messageInput.trim();
+    const targetId = activeThread.id;
+    const tempId = `opt-${Date.now()}`;
+    const optimisticMsg: TicketChatMessageItem = {
+      id: tempId,
+      ticket_id: targetId,
+      sender_email: currentUserEmail || "me@gocab.io",
+      sender_name: currentUserName || "Vous",
+      sender_role: currentUserRole || "FLEET_PERF_MANAGER",
+      message_type: "TEXT",
+      body: text,
+      metadata: null,
+      created_at: new Date().toISOString(),
+    };
+
+    // 0ms instant optimistic UI update
     setMessageInput("");
-    setSending(true);
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === targetId
+          ? {
+              ...t,
+              messages: [...t.messages, optimisticMsg],
+              message_count: t.message_count + 1,
+              last_message: {
+                id: tempId,
+                message_type: "TEXT",
+                sender_name: optimisticMsg.sender_name,
+                body: text,
+                created_at: optimisticMsg.created_at,
+              },
+            }
+          : t
+      )
+    );
+
     try {
-      const res = await fetch(`/api/ticket-chats/${activeThread.id}`, {
+      const res = await fetch(`/api/ticket-chats/${targetId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ body: text }),
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        throw new Error(d.error || "Erreur envoi message");
+        throw new Error(data.error || "Erreur envoi message");
       }
-      await fetchThreads(true);
+      // Replace optimistic message with confirmed server message (no full thread reload!)
+      setThreads((prev) =>
+        prev.map((t) => {
+          if (t.id !== targetId) return t;
+          const nextMsgs = t.messages.map((m) => (m.id === tempId && data.message ? data.message : m));
+          if (data.systemMessage && !nextMsgs.some((m) => m.id === data.systemMessage.id)) {
+            nextMsgs.push(data.systemMessage);
+          }
+          return {
+            ...t,
+            chat_status: data.chat_status || t.chat_status,
+            messages: nextMsgs,
+            last_message: data.message
+              ? {
+                  id: data.message.id,
+                  message_type: data.message.message_type,
+                  sender_name: data.message.sender_name,
+                  body: data.message.body,
+                  created_at: data.message.created_at,
+                }
+              : t.last_message,
+          };
+        })
+      );
       notifyMutation("tickets");
     } catch (err: any) {
+      // Rollback optimistic message on error
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === targetId
+            ? { ...t, messages: t.messages.filter((m) => m.id !== tempId) }
+            : t
+        )
+      );
+      setMessageInput(text);
       showToast(err?.message || "Erreur lors de l'envoi.");
-    } finally {
-      setSending(false);
     }
   };
 
