@@ -93,6 +93,11 @@ export default function FloatingTicketChatDock({
   const [waSendingKey, setWaSendingKey] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  // Admin-only Direct Team Chat picker state
+  const [teamMembers, setTeamMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
+  const [showTeamPicker, setShowTeamPicker] = useState(false);
+  const [creatingTeamChat, setCreatingTeamChat] = useState(false);
+
   const scrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const showToast = (msg: string) => {
@@ -370,14 +375,58 @@ export default function FloatingTicketChatDock({
   };
 
   const userEmailLower = currentUserEmail.toLowerCase();
+  const isStrictAdmin = currentUserRole.toUpperCase() === "ADMIN";
   const isAdmin =
-    currentUserRole.toUpperCase() === "ADMIN" ||
-    currentUserRole.toUpperCase() === "OPS_MANAGER";
+    isStrictAdmin || currentUserRole.toUpperCase() === "OPS_MANAGER";
   const isSalma = userEmailLower.includes("salma") || isAdmin;
+  const isFleetRole = [
+    "ADMIN",
+    "OPS_MANAGER",
+    "FLEET_PERF_MANAGER",
+    "FIELD_SUPERVISOR",
+  ].includes(currentUserRole.toUpperCase());
+
+  useEffect(() => {
+    if (!isStrictAdmin || !isTrayOpen || teamMembers.length > 0) return;
+    fetch("/api/ticket-chats/team", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.members) setTeamMembers(d.members);
+      })
+      .catch(() => {});
+  }, [isStrictAdmin, isTrayOpen, teamMembers.length]);
+
+  const handleStartTeamChat = async (member: { name: string; email: string }) => {
+    if (creatingTeamChat) return;
+    setCreatingTeamChat(true);
+    try {
+      const res = await fetch("/api/ticket-chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "DIRECT_TEAM",
+          recipient_email: member.email,
+          recipient_name: member.name,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erreur ouverture chat");
+      await fetchThreads();
+      setShowTeamPicker(false);
+      openChatTab(data.ticketId);
+      notifyMutation("tickets");
+    } catch (err: any) {
+      showToast(err?.message || "Impossible d'ouvrir le chat");
+    } finally {
+      setCreatingTeamChat(false);
+    }
+  };
 
   const activeThreads = threads.filter((t) => t.chat_status !== "COMPLETE");
   const openCount = activeThreads.length;
 
+  // For non-fleet roles, only show the dock when Admin has started a direct chat with them
+  if (!isFleetRole && threads.length === 0 && openTabs.length === 0) return null;
   if (hideLauncherWhenOnFullPage && openTabs.length === 0) return null;
 
   return (
@@ -406,11 +455,13 @@ export default function FloatingTicketChatDock({
             >
               <span className={`w-2 h-2 rounded-full ${statusDotColor(thread.chat_status)}`} />
               <span className="font-mono font-bold text-xs">
-                {thread.plate_number}
+                {thread.ticket_type === "TEAM_CHAT" ? `💬 ${thread.driver_name}` : thread.plate_number}
               </span>
-              <span className="text-[11px] text-indigo-100 truncate max-w-[90px]">
-                {thread.service_label}
-              </span>
+              {thread.ticket_type !== "TEAM_CHAT" && (
+                <span className="text-[11px] text-indigo-100 truncate max-w-[90px]">
+                  {thread.service_label}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
@@ -427,8 +478,9 @@ export default function FloatingTicketChatDock({
         }
 
         const bcForm = getBcForm(thread);
+        const isTeamChat = thread.ticket_type === "TEAM_CHAT";
         const showSalmaAccordion =
-          isSalma && (thread.chat_status === "START" || thread.chat_status === "PENDING");
+          !isTeamChat && isSalma && (thread.chat_status === "START" || thread.chat_status === "PENDING");
 
         return (
           <div
@@ -443,18 +495,22 @@ export default function FloatingTicketChatDock({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="font-mono font-bold text-xs truncate">
-                    {thread.plate_number} · {thread.service_label}
+                    {isTeamChat ? `💬 ${thread.driver_name}` : `${thread.plate_number} · ${thread.service_label}`}
                   </span>
-                  <span
-                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${statusBadgeStyle(
-                      thread.chat_status
-                    )}`}
-                  >
-                    {thread.chat_status}
-                  </span>
+                  {!isTeamChat && (
+                    <span
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${statusBadgeStyle(
+                        thread.chat_status
+                      )}`}
+                    >
+                      {thread.chat_status}
+                    </span>
+                  )}
                 </div>
                 <div className="text-[10px] text-indigo-100 truncate">
-                  {thread.driver_name} ({thread.initiated_by_name.split(" ")[0]} ↔ Salma)
+                  {isTeamChat
+                    ? `Direct · ${thread.initiated_by_name.split(" ")[0]} ↔ ${thread.driver_name}`
+                    : `${thread.driver_name} (${thread.initiated_by_name.split(" ")[0]} ↔ Salma)`}
                 </div>
               </div>
               <div
@@ -759,51 +815,93 @@ export default function FloatingTicketChatDock({
         <div className="pointer-events-auto relative flex flex-col items-end">
           {isTrayOpen && (
             <div className="mb-2 w-[300px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
-              <div className="px-3.5 py-2.5 bg-slate-900 text-white flex items-center justify-between">
-                <span className="text-xs font-bold">Ticket Messenger ({openCount} actif)</span>
-                <button
-                  type="button"
-                  onClick={() => setIsTrayOpen(false)}
-                  className="p-0.5 rounded hover:bg-white/15"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100">
-                {threads.length === 0 ? (
-                  <div className="p-5 text-center text-xs text-slate-400">
-                    Aucune discussion active.
-                  </div>
-                ) : (
-                  threads.slice(0, 15).map((t) => (
+              <div className="px-3.5 py-2.5 bg-slate-900 text-white flex items-center justify-between gap-2">
+                <span className="text-xs font-bold">Messenger ({openCount} actif)</span>
+                <div className="flex items-center gap-1.5">
+                  {isStrictAdmin && (
                     <button
-                      key={t.id}
                       type="button"
-                      onClick={() => openChatTab(t.id)}
-                      className="w-full text-left px-3 py-2.5 hover:bg-indigo-50/60 transition flex items-center justify-between gap-2"
+                      onClick={() => setShowTeamPicker((prev) => !prev)}
+                      className="px-2 py-0.5 rounded-md bg-indigo-500 hover:bg-indigo-400 text-white text-[10px] font-bold"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`w-2 h-2 rounded-full shrink-0 ${statusDotColor(
-                              t.chat_status
-                            )}`}
-                          />
-                          <span className="font-mono font-bold text-xs text-slate-900 truncate">
-                            {t.plate_number} · {t.service_label}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                          {t.driver_name}
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-bold text-slate-500 shrink-0">
-                        {t.chat_status}
-                      </span>
+                      {showTeamPicker ? "Retour" : "+ Équipe"}
                     </button>
-                  ))
-                )}
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsTrayOpen(false)}
+                    className="p-0.5 rounded hover:bg-white/15"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
+              {isStrictAdmin && showTeamPicker ? (
+                <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100">
+                  <div className="px-3 py-2 bg-indigo-50 text-[11px] font-bold text-indigo-900">
+                    Choisir un membre de l&apos;équipe
+                  </div>
+                  {teamMembers.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-slate-400">Chargement de l&apos;équipe...</div>
+                  ) : (
+                    teamMembers.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        disabled={creatingTeamChat}
+                        onClick={() => handleStartTeamChat(m)}
+                        className="w-full text-left px-3 py-2.5 hover:bg-indigo-50 transition flex items-center justify-between gap-2 disabled:opacity-50"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 truncate">{m.name}</div>
+                          <div className="text-[10px] text-slate-500 truncate">{m.email}</div>
+                        </div>
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                          {m.role}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100">
+                  {threads.length === 0 ? (
+                    <div className="p-5 text-center text-xs text-slate-400">
+                      Aucune discussion active.
+                    </div>
+                  ) : (
+                    threads.slice(0, 15).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => openChatTab(t.id)}
+                        className="w-full text-left px-3 py-2.5 hover:bg-indigo-50/60 transition flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${statusDotColor(
+                                t.chat_status
+                              )}`}
+                            />
+                            <span className="font-mono font-bold text-xs text-slate-900 truncate">
+                              {t.ticket_type === "TEAM_CHAT"
+                                ? `💬 ${t.driver_name}`
+                                : `${t.plate_number} · ${t.service_label}`}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {t.ticket_type === "TEAM_CHAT" ? "Discussion directe" : t.driver_name}
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-500 shrink-0">
+                          {t.chat_status}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           )}
 

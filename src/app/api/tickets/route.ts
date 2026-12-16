@@ -84,7 +84,9 @@ export async function GET(request: Request) {
       }
     } catch {}
 
-    const where: any = {};
+    const where: any = {
+      ticket_type: { not: "TEAM_CHAT" },
+    };
 
     if (search) {
       where.OR = [

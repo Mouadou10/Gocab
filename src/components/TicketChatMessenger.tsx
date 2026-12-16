@@ -131,6 +131,11 @@ export default function TicketChatMessenger({
   const [waSendingId, setWaSendingId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Admin-only Direct Team Chat picker
+  const [teamMembers, setTeamMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
+  const [showNewTeamChat, setShowNewTeamChat] = useState(false);
+  const [creatingTeamChat, setCreatingTeamChat] = useState(false);
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const showToast = (msg: string) => {
@@ -211,13 +216,50 @@ export default function TicketChatMessenger({
   }, [activeThread?.messages?.length]);
 
   const userEmailLower = currentUserEmail.toLowerCase();
+  const isStrictAdmin = currentUserRole.toUpperCase() === "ADMIN";
   const isAdmin =
-    currentUserRole.toUpperCase() === "ADMIN" ||
-    currentUserRole.toUpperCase() === "OPS_MANAGER";
+    isStrictAdmin || currentUserRole.toUpperCase() === "OPS_MANAGER";
   const isSalma = userEmailLower.includes("salma") || isAdmin;
   const isInitiator =
     !!activeThread &&
     (userEmailLower === (activeThread.initiated_by_email || "").toLowerCase() || isAdmin);
+
+  useEffect(() => {
+    if (!isStrictAdmin || !showNewTeamChat || teamMembers.length > 0) return;
+    fetch("/api/ticket-chats/team", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.members) setTeamMembers(d.members);
+      })
+      .catch(() => {});
+  }, [isStrictAdmin, showNewTeamChat, teamMembers.length]);
+
+  const handleStartDirectTeamChat = async (member: { name: string; email: string }) => {
+    if (creatingTeamChat) return;
+    setCreatingTeamChat(true);
+    try {
+      const res = await fetch("/api/ticket-chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "DIRECT_TEAM",
+          recipient_email: member.email,
+          recipient_name: member.name,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erreur ouverture chat");
+      await fetchThreads(true);
+      setActiveId(data.ticketId);
+      setShowNewTeamChat(false);
+      notifyMutation("tickets");
+      showToast(`Discussion ouverte avec ${member.name} !`);
+    } catch (err: any) {
+      showToast(err?.message || "Impossible d'ouvrir le chat.");
+    } finally {
+      setCreatingTeamChat(false);
+    }
+  };
 
   const filteredThreads = threads.filter((t) => {
     if (statusFilter !== "ALL" && t.chat_status !== statusFilter) return false;
@@ -461,7 +503,58 @@ export default function TicketChatMessenger({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 relative">
+          {isStrictAdmin && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowNewTeamChat((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                + Nouveau Chat Équipe
+              </button>
+              {showNewTeamChat && (
+                <div className="absolute right-0 mt-2 w-72 bg-white border border-slate-200 rounded-2xl shadow-2xl z-40 overflow-hidden">
+                  <div className="px-3.5 py-2.5 bg-slate-900 text-white text-xs font-bold flex items-center justify-between">
+                    <span>Démarrer un chat équipe</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewTeamChat(false)}
+                      className="p-0.5 rounded hover:bg-white/20"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                    {teamMembers.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-400">
+                        Chargement de l&apos;équipe...
+                      </div>
+                    ) : (
+                      teamMembers.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          disabled={creatingTeamChat}
+                          onClick={() => handleStartDirectTeamChat(m)}
+                          className="w-full text-left px-3.5 py-2.5 hover:bg-indigo-50 transition flex items-center justify-between gap-2 disabled:opacity-50"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-900 truncate">{m.name}</div>
+                            <div className="text-[10px] text-slate-500 truncate">{m.email}</div>
+                          </div>
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                            {m.role}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           {onOpenGaragesTab && (
             <button
               onClick={onOpenGaragesTab}
@@ -622,52 +715,55 @@ export default function TicketChatMessenger({
                   </div>
                 </div>
 
-                {/* 4-Stage Status Stepper */}
-                <div className="grid grid-cols-4 gap-1.5 text-[11px]">
-                  {STATUS_STEPS.map((step, idx) => {
-                    const currentIdx = STATUS_STEPS.indexOf(activeThread.chat_status as any);
-                    const reached = idx <= currentIdx;
-                    return (
-                      <div
-                        key={step}
-                        className={`py-1 px-2 rounded-lg text-center font-bold border ${
-                          reached
-                            ? "bg-indigo-600 text-white border-indigo-600"
-                            : "bg-white text-slate-400 border-slate-200"
-                        }`}
-                      >
-                        {idx + 1}. {step}
-                      </div>
-                    );
-                  })}
-                </div>
+                {/* 4-Stage Status Stepper + Anti-Abuse Strip (Fleet Tickets only) */}
+                {activeThread.ticket_type !== "TEAM_CHAT" && (
+                  <>
+                    <div className="grid grid-cols-4 gap-1.5 text-[11px]">
+                      {STATUS_STEPS.map((step, idx) => {
+                        const currentIdx = STATUS_STEPS.indexOf(activeThread.chat_status as any);
+                        const reached = idx <= currentIdx;
+                        return (
+                          <div
+                            key={step}
+                            className={`py-1 px-2 rounded-lg text-center font-bold border ${
+                              reached
+                                ? "bg-indigo-600 text-white border-indigo-600"
+                                : "bg-white text-slate-400 border-slate-200"
+                            }`}
+                          >
+                            {idx + 1}. {step}
+                          </div>
+                        );
+                      })}
+                    </div>
 
-                {/* Anti-Abuse Mileage & 30d History Strip */}
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-slate-600">
-                  <span>
-                    KM véhicule :{" "}
-                    <strong className="font-mono text-slate-900">
-                      {activeThread.current_mileage.toLocaleString("fr-FR")} km
-                    </strong>{" "}
-                    · Dern. Vidange :{" "}
-                    <strong className="font-mono text-slate-900">
-                      {activeThread.last_vidange_km.toLocaleString("fr-FR")} km
-                    </strong>
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    {activeThread.recent_tickets_30d.length > 0 && (
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                    )}
-                    Historique 30j :{" "}
-                    <strong className="text-slate-900">
-                      {activeThread.recent_tickets_30d.length === 0
-                        ? "Aucun ticket récent"
-                        : `${activeThread.recent_tickets_30d.length} ticket(s) (${activeThread.recent_tickets_30d
-                            .map((r) => r.ticket_type)
-                            .join(", ")})`}
-                    </strong>
-                  </span>
-                </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-slate-600">
+                      <span>
+                        KM véhicule :{" "}
+                        <strong className="font-mono text-slate-900">
+                          {activeThread.current_mileage.toLocaleString("fr-FR")} km
+                        </strong>{" "}
+                        · Dern. Vidange :{" "}
+                        <strong className="font-mono text-slate-900">
+                          {activeThread.last_vidange_km.toLocaleString("fr-FR")} km
+                        </strong>
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        {activeThread.recent_tickets_30d.length > 0 && (
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                        )}
+                        Historique 30j :{" "}
+                        <strong className="text-slate-900">
+                          {activeThread.recent_tickets_30d.length === 0
+                            ? "Aucun ticket récent"
+                            : `${activeThread.recent_tickets_30d.length} ticket(s) (${activeThread.recent_tickets_30d
+                                .map((r) => r.ticket_type)
+                                .join(", ")})`}
+                        </strong>
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Messages Stream */}
@@ -832,8 +928,9 @@ export default function TicketChatMessenger({
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Salma Action Bar: Select Garage + RDV + Auto-BC -> VALIDATE */}
+              {/* Salma Action Bar: Select Garage + RDV + Auto-BC -> VALIDATE (Fleet Tickets only) */}
               {isSalma &&
+                activeThread.ticket_type !== "TEAM_CHAT" &&
                 (activeThread.chat_status === "START" ||
                   activeThread.chat_status === "PENDING") && (
                   <div className="border-t border-slate-200 bg-indigo-50/40 p-3.5 space-y-2.5">

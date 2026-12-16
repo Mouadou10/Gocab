@@ -2817,10 +2817,10 @@ export default function KanbanBoard() {
           </div>
         </div>
       )}
-      {/* Persistent Facebook Messenger–Style Floating Ticket Chat Dock across all CRM pages */}
-      {allowedTabs.includes("ticket-chats") && (
+      {/* Persistent Facebook Messenger–Style Floating Ticket & Team Chat Dock across all CRM pages */}
+      {session?.user?.email && (
         <FloatingTicketChatDock
-          currentUserEmail={session?.user?.email || ""}
+          currentUserEmail={session.user.email}
           currentUserName={effectiveUserName}
           currentUserRole={userRole}
           openRequest={floatingChatOpenRequest}
@@ -2828,7 +2828,9 @@ export default function KanbanBoard() {
           hideLauncherWhenOnFullPage={activeTab === "ticket-chats"}
           onExpandToFullPage={(ticketId) => {
             setActiveTicketChatId(ticketId);
-            handleSelectTab("ticket-chats");
+            if (allowedTabs.includes("ticket-chats")) {
+              handleSelectTab("ticket-chats");
+            }
           }}
         />
       )}

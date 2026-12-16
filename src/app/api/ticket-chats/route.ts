@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma, flushDatabaseSync } from "@/lib/prisma";
 import { touchSyncState } from "@/lib/sync";
 import { requireAuth } from "@/lib/api-auth";
@@ -18,6 +19,7 @@ function normalizeTicketType(raw: string): string {
 function serviceDisplayLabel(ticketType: string): string {
   if (ticketType === "AdBleu") return "AdBlue";
   if (ticketType === "Repair") return "Petite Réparation";
+  if (ticketType === "TEAM_CHAT") return "Chat Équipe";
   return ticketType;
 }
 
@@ -42,7 +44,7 @@ export async function GET(request: Request) {
       where.chat_status = statusFilter;
     }
 
-    const tickets = await prisma.maintenanceTicket.findMany({
+    const ticketsRaw = await prisma.maintenanceTicket.findMany({
       where,
       include: {
         chat_messages: {
@@ -50,6 +52,29 @@ export async function GET(request: Request) {
         },
       },
       orderBy: { updated_at: "desc" },
+    });
+
+    const viewerEmail = (authResult.user.email || "").toLowerCase();
+    const viewerRole = (authResult.user.role || "").toUpperCase();
+    const canViewFleetChats = [
+      "ADMIN",
+      "OPS_MANAGER",
+      "FLEET_PERF_MANAGER",
+      "FIELD_SUPERVISOR",
+    ].includes(viewerRole);
+
+    // Privacy filter:
+    // - TEAM_CHAT threads are private between Admin and the selected team member.
+    // - Non-fleet roles only see their own direct TEAM_CHAT threads.
+    const tickets = ticketsRaw.filter((t) => {
+      if (t.ticket_type === "TEAM_CHAT") {
+        if (viewerRole === "ADMIN") return true;
+        return (
+          (t.assigned_coordinator_email || "").toLowerCase() === viewerEmail ||
+          (t.initiated_by_email || "").toLowerCase() === viewerEmail
+        );
+      }
+      return canViewFleetChats;
     });
 
     const vehicleIds = Array.from(
@@ -203,6 +228,102 @@ export async function POST(request: Request) {
     if ("error" in authResult) return authResult.error;
 
     const body = await request.json();
+
+    // Admin-only Direct Team Chat creation (1-on-1 with any team member)
+    if (String(body.mode || "").toUpperCase() === "DIRECT_TEAM") {
+      if ((authResult.user.role || "").toUpperCase() !== "ADMIN") {
+        return NextResponse.json(
+          { error: "Seul l'administrateur peut créer un chat direct avec l'équipe." },
+          { status: 403 }
+        );
+      }
+
+      const recipientEmail = String(body.recipient_email || "").trim().toLowerCase();
+      const recipientName = String(body.recipient_name || "").trim() || recipientEmail;
+      const initialText = String(body.initial_message || "").trim();
+
+      if (!recipientEmail) {
+        return NextResponse.json(
+          { error: "Veuillez sélectionner un membre de l'équipe." },
+          { status: 400 }
+        );
+      }
+
+      const existingDirect = await prisma.maintenanceTicket.findFirst({
+        where: {
+          ticket_type: "TEAM_CHAT",
+          assigned_coordinator_email: recipientEmail,
+          chat_status: { in: ["START", "PENDING", "VALIDATE"] },
+          is_archived: false,
+        },
+        orderBy: { updated_at: "desc" },
+      });
+
+      if (existingDirect) {
+        return NextResponse.json({
+          success: true,
+          duplicateReused: true,
+          ticketId: existingDirect.id,
+          chat_status: existingDirect.chat_status,
+        });
+      }
+
+      const adminEmail = (authResult.user.email || "").toLowerCase();
+      const adminName = authResult.user.name || "Direction";
+
+      const createdDirect = await prisma.maintenanceTicket.create({
+        data: {
+          vehicle_id: "TEAM_DIRECT",
+          plate_number: "💬 ÉQUIPE",
+          driver_name: recipientName,
+          driver_phone: recipientEmail,
+          ticket_type: "TEAM_CHAT",
+          description: `Discussion directe ${adminName} ↔ ${recipientName}`,
+          status: "OPEN",
+          priority: "Normal",
+          chat_status: "START",
+          initiated_by_email: adminEmail,
+          initiated_by_name: adminName,
+          assigned_coordinator_email: recipientEmail,
+          is_archived: false,
+        },
+      });
+
+      const msgsToCreate: Prisma.TicketChatMessageCreateManyInput[] = [
+        {
+          ticket_id: createdDirect.id,
+          sender_email: "system@gocab.io",
+          sender_name: "Système GoCab",
+          sender_role: "SYSTEM",
+          message_type: "SYSTEM",
+          body: `Discussion directe ouverte entre ${adminName} et ${recipientName}.`,
+        },
+      ];
+
+      if (initialText) {
+        msgsToCreate.push({
+          ticket_id: createdDirect.id,
+          sender_email: adminEmail,
+          sender_name: adminName,
+          sender_role: "ADMIN",
+          message_type: "TEXT",
+          body: initialText,
+        });
+      }
+
+      await prisma.ticketChatMessage.createMany({ data: msgsToCreate });
+
+      touchSyncState("tickets").catch(() => {});
+      flushDatabaseSync().catch(() => {});
+
+      return NextResponse.json({
+        success: true,
+        duplicateReused: false,
+        ticketId: createdDirect.id,
+        chat_status: "START",
+      });
+    }
+
     const rawPlate = String(body.plate_number || "").trim();
     const vehicleIdInput = String(body.vehicle_id || "").trim();
     const ticketType = normalizeTicketType(String(body.ticket_type || body.service || "Vidange"));
