@@ -514,6 +514,80 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      // Authoritative GoCab Console phone & CIN sync:
+      // Always overwrite stale/placeholder CRM phones and synthetic CINs with exact GoCab Drivers export values.
+      if (driver) {
+        const driverProfileUpdates: { phoneSanitized?: string; cinNumber?: string } = {};
+
+        if (rawPhone) {
+          const cleanP = normalizePhone(rawPhone);
+          if (cleanP.length === 9) {
+            const exactPhone = `+212${cleanP}`;
+            if (driver.phoneSanitized !== exactPhone) {
+              const phoneConflict = allDrivers.find(
+                (d) => d.id !== driver!.id && d.phoneSanitized === exactPhone
+              );
+              let canUpdatePhone = true;
+              if (phoneConflict) {
+                if (!phoneConflict.assignedVehicleId) {
+                  const freedPhone = `+212600${Math.floor(100000 + Math.random() * 899999)}`;
+                  try {
+                    await prisma.driverProfile.update({
+                      where: { id: phoneConflict.id },
+                      data: { phoneSanitized: freedPhone },
+                    });
+                    phoneConflict.phoneSanitized = freedPhone;
+                  } catch {
+                    canUpdatePhone = false;
+                  }
+                } else {
+                  canUpdatePhone = false;
+                }
+              }
+              if (canUpdatePhone) {
+                driverProfileUpdates.phoneSanitized = exactPhone;
+              }
+            }
+          }
+        }
+
+        if (rawCin) {
+          const exactCin = rawCin.toUpperCase().trim();
+          const isSyntheticCin = !driver.cinNumber || /^(CIN|AUTO)-/i.test(driver.cinNumber);
+          if (exactCin.length >= 4 && isSyntheticCin && driver.cinNumber !== exactCin) {
+            const cinConflict = allDrivers.find(
+              (d) => d.id !== driver!.id && d.cinNumber.toUpperCase() === exactCin
+            );
+            if (!cinConflict) {
+              driverProfileUpdates.cinNumber = exactCin;
+            }
+          }
+        }
+
+        if (Object.keys(driverProfileUpdates).length > 0) {
+          try {
+            await prisma.driverProfile.update({
+              where: { id: driver.id },
+              data: driverProfileUpdates,
+            });
+            if (driverProfileUpdates.phoneSanitized) {
+              const oldClean = normalizePhone(driver.phoneSanitized);
+              if (oldClean && phoneMap.get(oldClean)?.id === driver.id) {
+                phoneMap.delete(oldClean);
+              }
+              driver.phoneSanitized = driverProfileUpdates.phoneSanitized;
+              phoneMap.set(normalizePhone(driver.phoneSanitized), driver);
+            }
+            if (driverProfileUpdates.cinNumber) {
+              driver.cinNumber = driverProfileUpdates.cinNumber;
+              cinMap.set(driver.cinNumber.toUpperCase(), driver);
+            }
+          } catch (syncProfileErr) {
+            console.warn("Authoritative driver phone/CIN sync skipped:", syncProfileErr);
+          }
+        }
+      }
+
       // Auto-link driver to vehicle if plate is present in spreadsheet
       if (driver && vehicle && driver.assignedVehicleId !== vehicle.id) {
         try {
@@ -568,17 +642,36 @@ export async function POST(request: NextRequest) {
 
           driver.assignedVehicleId = vehicle.id;
           driver.is_archived = false;
+          vehicle.assigned_driver_name = driver.fullName;
+          vehicle.assigned_driver_phone = driver.phoneSanitized;
         } catch (linkErr) {
           console.warn("Auto-linking driver to vehicle failed:", linkErr);
         }
-      } else if (driver && driver.is_archived) {
-        try {
-          await prisma.driverProfile.update({
-            where: { id: driver.id },
-            data: { is_archived: false },
-          });
-          driver.is_archived = false;
-        } catch (e) {}
+      } else {
+        if (driver && driver.is_archived) {
+          try {
+            await prisma.driverProfile.update({
+              where: { id: driver.id },
+              data: { is_archived: false },
+            });
+            driver.is_archived = false;
+          } catch (e) {}
+        }
+        if (
+          driver &&
+          vehicle &&
+          driver.assignedVehicleId === vehicle.id &&
+          vehicle.assigned_driver_phone !== driver.phoneSanitized
+        ) {
+          try {
+            await prisma.vehicle.update({
+              where: { id: vehicle.id },
+              data: { assigned_driver_phone: driver.phoneSanitized },
+              select: { id: true },
+            });
+            vehicle.assigned_driver_phone = driver.phoneSanitized;
+          } catch (e) {}
+        }
       }
 
       return { driver, vehicle };
