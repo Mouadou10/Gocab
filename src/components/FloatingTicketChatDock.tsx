@@ -891,16 +891,20 @@ export default function FloatingTicketChatDock({
               </div>
             )}
 
-            {/* Initiator Complete Bar (when VALIDATE) */}
-            {thread.chat_status === "VALIDATE" && isInitiator && (
-              <div className="bg-emerald-50 border-b border-emerald-200 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-semibold text-emerald-800">RDV &amp; BC validés</span>
+            {/* Initiator Terminate / Complete Bar (available for any open chat) */}
+            {thread.chat_status !== "COMPLETE" && isInitiator && (
+              <div className="bg-slate-50 border-b border-slate-200 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold text-slate-600">
+                  {thread.chat_status === "VALIDATE"
+                    ? "RDV & BC validés"
+                    : "Discussion ouverte"}
+                </span>
                 <button
                   type="button"
                   onClick={() => handleComplete(thread)}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
                 >
-                  <CheckCircle2 className="w-3 h-3" /> Clôturer
+                  <CheckCircle2 className="w-3 h-3" /> Terminer
                 </button>
               </div>
             )}

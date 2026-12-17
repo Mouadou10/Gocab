@@ -1160,23 +1160,37 @@ export default function TicketChatMessenger({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  {!isTeamChatActive && activeThread.chat_status === "VALIDATE" && isInitiator && (
+                  {activeThread.chat_status !== "COMPLETE" && isInitiator && (
                     <div className="flex items-center gap-1.5">
-                      {activeThread.ticket_type === "Vidange" && (
-                        <input
-                          type="number"
-                          value={closingKm}
-                          onChange={(e) => setClosingKm(e.target.value)}
-                          placeholder="KM (opt.)"
-                          className="w-24 px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-mono bg-white"
-                        />
-                      )}
+                      {!isTeamChatActive &&
+                        activeThread.ticket_type === "Vidange" &&
+                        activeThread.chat_status === "VALIDATE" && (
+                          <input
+                            type="number"
+                            value={closingKm}
+                            onChange={(e) => setClosingKm(e.target.value)}
+                            placeholder="KM (opt.)"
+                            className="w-24 px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-mono bg-white"
+                          />
+                        )}
                       <button
                         type="button"
-                        onClick={handleCompleteThread}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                        onClick={() => {
+                          if (
+                            !isTeamChatActive &&
+                            activeThread.chat_status !== "VALIDATE" &&
+                            !confirm(
+                              `Terminer et clôturer la discussion "${activeThread.plate_number} · ${activeThread.service_label}" maintenant ?`
+                            )
+                          ) {
+                            return;
+                          }
+                          handleCompleteThread();
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
+                        title="Terminer la discussion et clôturer le ticket"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Clôturer
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Terminer
                       </button>
                     </div>
                   )}
@@ -1975,6 +1989,28 @@ export default function TicketChatMessenger({
                     <ShieldCheck className="w-3.5 h-3.5" />
                     Notifications PC activées
                   </div>
+                )}
+
+                {activeThread.chat_status !== "COMPLETE" && isInitiator && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        !isTeamChatActive &&
+                        activeThread.chat_status !== "VALIDATE" &&
+                        !confirm(
+                          `Terminer et clôturer la discussion "${activeThread.plate_number} · ${activeThread.service_label}" ?`
+                        )
+                      ) {
+                        return;
+                      }
+                      handleCompleteThread();
+                    }}
+                    className="w-full py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Terminer la discussion
+                  </button>
                 )}
               </div>
             </div>
