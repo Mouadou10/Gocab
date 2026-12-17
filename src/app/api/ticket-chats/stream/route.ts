@@ -69,6 +69,7 @@ export async function GET(request: Request) {
                   chat_status: true,
                   initiated_by_email: true,
                   assigned_coordinator_email: true,
+                  participants_json: true,
                 },
               },
             },
@@ -84,15 +85,29 @@ export async function GET(request: Request) {
             if (!t) continue;
 
             // Enforce exact same privacy rules as GET /api/ticket-chats
-            if (t.ticket_type === "TEAM_CHAT") {
-              const allowed =
-                viewerRole === "ADMIN" ||
-                viewerEmail === "mouad.koudia@gocab.io" ||
-                (t.assigned_coordinator_email || "").toLowerCase() === viewerEmail ||
-                (t.initiated_by_email || "").toLowerCase() === viewerEmail;
-              if (!allowed) continue;
-            } else if (!canViewFleetChats) {
-              continue;
+            let isExplicitParticipant = false;
+            if (t.participants_json) {
+              try {
+                const parsed = JSON.parse(t.participants_json);
+                if (Array.isArray(parsed)) {
+                  isExplicitParticipant = parsed.some(
+                    (p: any) => String(p?.email || "").toLowerCase() === viewerEmail
+                  );
+                }
+              } catch {}
+            }
+
+            if (!isExplicitParticipant) {
+              if (t.ticket_type === "TEAM_CHAT") {
+                const allowed =
+                  viewerRole === "ADMIN" ||
+                  viewerEmail === "mouad.koudia@gocab.io" ||
+                  (t.assigned_coordinator_email || "").toLowerCase() === viewerEmail ||
+                  (t.initiated_by_email || "").toLowerCase() === viewerEmail;
+                if (!allowed) continue;
+              } else if (!canViewFleetChats) {
+                continue;
+              }
             }
 
             let metadata: any = null;

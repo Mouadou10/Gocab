@@ -142,6 +142,7 @@ model MaintenanceTicket {
   initiated_by_email         String?
   initiated_by_name          String?
   assigned_coordinator_email String?
+  participants_json          String?   // JSON array of { email, name, role } participants in this chat
   garage_id                  String?
   rdv_datetime               String?
   chat_messages              TicketChatMessage[]

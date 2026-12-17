@@ -256,6 +256,58 @@ export async function PATCH(
     const userName = authResult.user.name || authResult.user.email || "Agent GoCab";
     const userRole = authResult.user.role || "FLEET_PERF_MANAGER";
 
+    if (action === "ADD_PARTICIPANT") {
+      const colleagueEmail = String(body.email || "").trim().toLowerCase();
+      const colleagueName = String(body.name || "").trim() || colleagueEmail;
+      const colleagueRole = String(body.role || "FLEET_PERF_MANAGER").trim();
+
+      if (!colleagueEmail) {
+        return NextResponse.json({ error: "Veuillez sélectionner un collègue." }, { status: 400 });
+      }
+
+      let currentList: { email: string; name: string; role: string }[] = [];
+      if (ticket.participants_json) {
+        try {
+          const parsed = JSON.parse(ticket.participants_json);
+          if (Array.isArray(parsed)) currentList = parsed;
+        } catch {}
+      }
+
+      if (!currentList.some((p) => p.email.toLowerCase() === colleagueEmail)) {
+        currentList.push({
+          email: colleagueEmail,
+          name: colleagueName,
+          role: colleagueRole,
+        });
+
+        await Promise.all([
+          prisma.maintenanceTicket.update({
+            where: { id },
+            data: { participants_json: JSON.stringify(currentList) },
+            select: { id: true },
+          }),
+          prisma.ticketChatMessage.create({
+            data: {
+              ticket_id: id,
+              sender_email: "system@gocab.io",
+              sender_name: "Système GoCab",
+              sender_role: "SYSTEM",
+              message_type: "SYSTEM",
+              body: `👤 ${colleagueName} a été ajouté(e) à la discussion par ${userName}.`,
+            },
+          }),
+        ]);
+
+        touchSyncState("tickets").catch(() => {});
+        flushDatabaseSync().catch(() => {});
+      }
+
+      return NextResponse.json({
+        success: true,
+        participants: currentList,
+      });
+    }
+
     if (action === "SET_PENDING") {
       await prisma.maintenanceTicket.update({
         where: { id },

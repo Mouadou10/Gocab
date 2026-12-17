@@ -3,13 +3,37 @@ import { Prisma } from "@prisma/client";
 import { prisma, flushDatabaseSync } from "@/lib/prisma";
 import { touchSyncState } from "@/lib/sync";
 import { requireAuth } from "@/lib/api-auth";
+import { isMehdiPlate } from "@/lib/fleet-managers";
 
 export const dynamic = "force-dynamic";
 
 const DEFAULT_COORDINATOR_EMAIL = "salma.abouri@gocab.io";
 
+interface ChatParticipant {
+  email: string;
+  name: string;
+  role: string;
+}
+
+function parseParticipants(raw?: string | null): ChatParticipant[] {
+  if (!raw) return [];
+  try {
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
 function normalizeTicketType(raw: string): string {
   const s = (raw || "").trim().toLowerCase();
+  if (s === "garage_recovery" || (s.includes("garage") && (s.includes("recup") || s.includes("récup") || s.includes("recover")))) {
+    return "GARAGE_RECOVERY";
+  }
+  if (s === "vehicle_recovery" || s.includes("recup") || s.includes("récup") || s.includes("recovery")) {
+    return "VEHICLE_RECOVERY";
+  }
+  if (s.includes("accident")) return "Accident";
   if (s.includes("vidange")) return "Vidange";
   if (s.includes("adblue") || s.includes("adbleu")) return "AdBleu";
   if (s.includes("repar") || s.includes("répar") || s.includes("repair")) return "Repair";
@@ -19,8 +43,79 @@ function normalizeTicketType(raw: string): string {
 function serviceDisplayLabel(ticketType: string): string {
   if (ticketType === "AdBleu") return "AdBlue";
   if (ticketType === "Repair") return "Petite Réparation";
+  if (ticketType === "Accident") return "Accident";
+  if (ticketType === "VEHICLE_RECOVERY") return "Récupération Chauffeur";
+  if (ticketType === "GARAGE_RECOVERY") return "Récupération Garage";
   if (ticketType === "TEAM_CHAT") return "Chat Équipe";
   return ticketType;
+}
+
+async function resolveAutoParticipants(params: {
+  plateNumber: string;
+  ticketType: string;
+  initiator: ChatParticipant;
+}): Promise<ChatParticipant[]> {
+  const activeUsers = await prisma.user.findMany({
+    where: { isActive: true },
+    select: { email: true, name: true, fullName: true, role: true },
+  });
+
+  const byEmail = new Map(
+    activeUsers.map((u) => [
+      u.email.toLowerCase(),
+      { email: u.email.toLowerCase(), name: u.fullName || u.name || u.email, role: u.role },
+    ])
+  );
+
+  const fleetMgrEmail = isMehdiPlate(params.plateNumber)
+    ? "mehdi.elyattouti@gocab.io"
+    : "mohamed.aziz@gocab.io";
+  const fleetMgr: ChatParticipant = byEmail.get(fleetMgrEmail) || {
+    email: fleetMgrEmail,
+    name: isMehdiPlate(params.plateNumber) ? "Mehdi Elyattouti" : "Mohamed Aziz",
+    role: "FLEET_PERF_MANAGER",
+  };
+
+  const salma: ChatParticipant = byEmail.get(DEFAULT_COORDINATOR_EMAIL) || {
+    email: DEFAULT_COORDINATOR_EMAIL,
+    name: "Salma Abouri",
+    role: "FLEET_PERF_MANAGER",
+  };
+
+  const fieldSupervisors: ChatParticipant[] = activeUsers
+    .filter((u) => u.role.toUpperCase() === "FIELD_SUPERVISOR")
+    .map((u) => ({
+      email: u.email.toLowerCase(),
+      name: u.fullName || u.name || u.email,
+      role: u.role,
+    }));
+
+  const selected: ChatParticipant[] = [];
+  const addUnique = (p: ChatParticipant) => {
+    const e = (p.email || "").toLowerCase();
+    if (!e || selected.some((x) => x.email.toLowerCase() === e)) return;
+    selected.push({ email: e, name: p.name, role: p.role });
+  };
+
+  // Always include the person who initiated the ticket chat
+  addUnique(params.initiator);
+
+  if (params.ticketType === "VEHICLE_RECOVERY") {
+    // Car recovery from driver -> Fleet Manager + Field Supervisor(s)
+    addUnique(fleetMgr);
+    fieldSupervisors.forEach(addUnique);
+  } else if (params.ticketType === "GARAGE_RECOVERY") {
+    // Car recovery from garage -> Salma + Field Supervisor(s) + Fleet Manager
+    addUnique(salma);
+    fieldSupervisors.forEach(addUnique);
+    addUnique(fleetMgr);
+  } else {
+    // Vidange, AdBlue, Repair, Accident -> Fleet Manager + Salma
+    addUnique(fleetMgr);
+    addUnique(salma);
+  }
+
+  return selected;
 }
 
 /**
@@ -83,9 +178,12 @@ export async function GET(request: Request) {
     ].includes(viewerRole);
 
     // Privacy filter:
-    // - TEAM_CHAT threads are private between Admin and the selected team member.
-    // - Non-fleet roles only see their own direct TEAM_CHAT threads.
+    // - TEAM_CHAT threads are private between Admin/Mouad, the selected team member, and any explicitly added colleague.
+    // - Fleet ticket chats are visible to fleet/field/ops roles OR anyone explicitly listed in participants_json.
     const tickets = ticketsRaw.filter((t) => {
+      const participants = parseParticipants(t.participants_json);
+      const isParticipant = participants.some((p) => p.email.toLowerCase() === viewerEmail);
+      if (isParticipant) return true;
       if (t.ticket_type === "TEAM_CHAT") {
         if (viewerRole === "ADMIN" || viewerEmail === "mouad.koudia@gocab.io") return true;
         return (
@@ -172,6 +270,7 @@ export async function GET(request: Request) {
         initiated_by_email: t.initiated_by_email || "",
         initiated_by_name: t.initiated_by_name || "Fleet Manager",
         assigned_coordinator_email: t.assigned_coordinator_email || DEFAULT_COORDINATOR_EMAIL,
+        participants: parseParticipants(t.participants_json),
         garage_id: t.garage_id || null,
         garage_name: t.garage_name || null,
         rdv_datetime: t.rdv_datetime || null,
@@ -403,6 +502,14 @@ export async function POST(request: Request) {
     const label = serviceDisplayLabel(ticketType);
     const slaDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
+    const autoParticipants = await resolveAutoParticipants({
+      plateNumber: resolvedPlate,
+      ticketType,
+      initiator: { email: initiatorEmail, name: initiatorName, role: initiatorRole },
+    });
+
+    const participantNames = autoParticipants.map((p) => p.name).join(", ");
+
     const createdTicket = await prisma.maintenanceTicket.create({
       data: {
         vehicle_id: resolvedVehicleId,
@@ -412,14 +519,21 @@ export async function POST(request: Request) {
         ticket_type: ticketType,
         description:
           customNote ||
-          `Demande ${label} initiée depuis Encaissement par ${initiatorName} pour ${resolvedDriverName} (${resolvedPlate}).`,
+          `Demande ${label} initiée par ${initiatorName} pour ${resolvedDriverName} (${resolvedPlate}).`,
         status: "OPEN",
-        priority: ticketType === "Repair" ? "Urgent" : "Normal",
+        priority:
+          ticketType === "Accident" ||
+          ticketType === "VEHICLE_RECOVERY" ||
+          ticketType === "GARAGE_RECOVERY" ||
+          ticketType === "Repair"
+            ? "Urgent"
+            : "Normal",
         sla_deadline: slaDeadline,
         chat_status: "START",
         initiated_by_email: initiatorEmail,
         initiated_by_name: initiatorName,
         assigned_coordinator_email: DEFAULT_COORDINATOR_EMAIL,
+        participants_json: JSON.stringify(autoParticipants),
         is_archived: false,
       },
     });
@@ -436,7 +550,7 @@ export async function POST(request: Request) {
           sender_name: "Système GoCab",
           sender_role: "SYSTEM",
           message_type: "SYSTEM",
-          body: `Ticket créé automatiquement (${resolvedPlate} · ${label}) — Statut: START.`,
+          body: `Ticket créé (${resolvedPlate} · ${label}) — 👥 Participants : ${participantNames}.`,
         },
         {
           ticket_id: createdTicket.id,
@@ -446,7 +560,7 @@ export async function POST(request: Request) {
           message_type: "TEXT",
           body:
             customNote ||
-            `Salam Salma, le chauffeur ${resolvedDriverName} (${resolvedPlate}${kmInfo}) demande : ${label}. Merci de fixer le RDV et le Bon de Commande.`,
+            `Salam l'équipe, demande ${label} pour ${resolvedDriverName} (${resolvedPlate}${kmInfo}).`,
         },
       ],
     });

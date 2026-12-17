@@ -19,8 +19,11 @@ import {
   Bell,
   Volume2,
   VolumeX,
+  Plus,
+  UserPlus,
 } from "lucide-react";
 import { useLiveSync } from "@/context/LiveSyncContext";
+import NewTicketChatModal from "./NewTicketChatModal";
 import {
   initChatAudioUnlock,
   isChatSoundMuted,
@@ -66,6 +69,7 @@ export interface TicketChatThread {
   initiated_by_email: string;
   initiated_by_name: string;
   assigned_coordinator_email: string;
+  participants?: { email: string; name: string; role: string }[];
   garage_id: string | null;
   garage_name: string | null;
   rdv_datetime: string | null;
@@ -157,10 +161,13 @@ export default function TicketChatMessenger({
   const [waSendingId, setWaSendingId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Admin-only Direct Team Chat picker
+  // Admin-only Direct Team Chat picker + Universal New Ticket Chat + Add Colleague
   const [teamMembers, setTeamMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
   const [showNewTeamChat, setShowNewTeamChat] = useState(false);
   const [creatingTeamChat, setCreatingTeamChat] = useState(false);
+  const [showNewTicketModal, setShowNewTicketModal] = useState(false);
+  const [showAddColleague, setShowAddColleague] = useState(false);
+  const [addingColleague, setAddingColleague] = useState(false);
 
   // Sound & desktop notification controls
   const [soundMuted, setSoundMuted] = useState(false);
@@ -336,14 +343,41 @@ export default function TicketChatMessenger({
     (userEmailLower === (activeThread.initiated_by_email || "").toLowerCase() || isAdmin);
 
   useEffect(() => {
-    if (!isStrictAdmin || !showNewTeamChat || teamMembers.length > 0) return;
-    fetch("/api/ticket-chats/team", { cache: "no-store" })
+    if ((!showNewTeamChat && !showAddColleague) || teamMembers.length > 0) return;
+    fetch("/api/ticket-chats/team?includeSelf=1", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.members) setTeamMembers(d.members);
       })
       .catch(() => {});
-  }, [isStrictAdmin, showNewTeamChat, teamMembers.length]);
+  }, [showNewTeamChat, showAddColleague, teamMembers.length]);
+
+  const handleAddColleague = async (member: { name: string; email: string; role: string }) => {
+    if (!activeThread || addingColleague) return;
+    setAddingColleague(true);
+    try {
+      const res = await fetch(`/api/ticket-chats/${activeThread.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "ADD_PARTICIPANT",
+          email: member.email,
+          name: member.name,
+          role: member.role,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erreur ajout collègue");
+      setShowAddColleague(false);
+      await fetchThreads(true);
+      notifyMutation("tickets");
+      showToast(`${member.name} ajouté(e) à la discussion !`);
+    } catch (err: any) {
+      showToast(err?.message || "Impossible d'ajouter ce collègue.");
+    } finally {
+      setAddingColleague(false);
+    }
+  };
 
   const handleStartDirectTeamChat = async (member: { name: string; email: string }) => {
     if (creatingTeamChat) return;
@@ -649,6 +683,14 @@ export default function TicketChatMessenger({
               Activer Notifs PC
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setShowNewTicketModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Nouveau Ticket
+          </button>
           {isStrictAdmin && (
             <div className="relative">
               <button
@@ -861,8 +903,60 @@ export default function TicketChatMessenger({
                     )}
                   </div>
 
-                  {/* Initiator-only Complete action */}
-                  <div className="flex items-center gap-2">
+                  {/* Add Colleague + Initiator-only Complete action */}
+                  <div className="flex items-center gap-2 relative">
+                    {activeThread.chat_status !== "COMPLETE" && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddColleague((prev) => !prev)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-slate-700 text-xs font-bold"
+                          title="Ajouter un collègue à cette discussion"
+                        >
+                          <UserPlus className="w-3.5 h-3.5 text-indigo-600" />
+                          + Collègue
+                        </button>
+                        {showAddColleague && (
+                          <div className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-2xl shadow-2xl z-40 overflow-hidden">
+                            <div className="px-3 py-2 bg-slate-900 text-white text-[11px] font-bold flex items-center justify-between">
+                              <span>Ajouter un collègue</span>
+                              <button
+                                type="button"
+                                onClick={() => setShowAddColleague(false)}
+                                className="p-0.5 rounded hover:bg-white/20"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                              {teamMembers
+                                .filter(
+                                  (m) =>
+                                    !(activeThread.participants || []).some(
+                                      (p) => p.email.toLowerCase() === m.email.toLowerCase()
+                                    )
+                                )
+                                .map((m) => (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    disabled={addingColleague}
+                                    onClick={() => handleAddColleague(m)}
+                                    className="w-full text-left px-3 py-2 hover:bg-indigo-50 flex items-center justify-between gap-2 text-xs disabled:opacity-50"
+                                  >
+                                    <span className="font-semibold text-slate-900 truncate">
+                                      {m.name}
+                                    </span>
+                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 shrink-0">
+                                      {m.role}
+                                    </span>
+                                  </button>
+                                ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {activeThread.chat_status === "VALIDATE" && isInitiator && (
                       <div className="flex items-center gap-1.5">
                         {activeThread.ticket_type === "Vidange" && (
@@ -890,6 +984,21 @@ export default function TicketChatMessenger({
                     )}
                   </div>
                 </div>
+
+                {/* Participants Chips Strip */}
+                {activeThread.participants && activeThread.participants.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span className="text-slate-500 font-semibold">👥 Participants :</span>
+                    {activeThread.participants.map((p) => (
+                      <span
+                        key={p.email}
+                        className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 font-semibold"
+                      >
+                        {p.name}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 {/* 4-Stage Status Stepper + Anti-Abuse Strip (Fleet Tickets only) */}
                 {activeThread.ticket_type !== "TEAM_CHAT" && (
@@ -1230,6 +1339,20 @@ export default function TicketChatMessenger({
           )}
         </div>
       </div>
+      <NewTicketChatModal
+        isOpen={showNewTicketModal}
+        onClose={() => setShowNewTicketModal(false)}
+        onCreated={async (ticketId, duplicateReused) => {
+          await fetchThreads(true);
+          setActiveId(ticketId);
+          notifyMutation("tickets");
+          showToast(
+            duplicateReused
+              ? "Ticket déjà actif — discussion ouverte !"
+              : "Nouveau Ticket Chat créé avec les collègues concernés !"
+          );
+        }}
+      />
     </div>
   );
 }
