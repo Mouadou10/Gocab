@@ -226,7 +226,8 @@ export default function TicketChatMessenger({
   const [garages, setGarages] = useState<ServiceGarageItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeId, setActiveId] = useState<string | null>(initialThreadId);
-  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [statusFilter, setStatusFilter] = useState<string>("ACTIVE");
+  const [closingThreadId, setClosingThreadId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [messageInput, setMessageInput] = useState("");
   const [pendingAttachment, setPendingAttachment] = useState<{
@@ -316,7 +317,8 @@ export default function TicketChatMessenger({
       setThreads(list);
       setActiveId((prev) => {
         if (prev && list.some((t) => t.id === prev)) return prev;
-        return list[0]?.id || null;
+        const firstActive = list.find((t) => t.chat_status !== "COMPLETE");
+        return firstActive?.id || list[0]?.id || null;
       });
     } catch (e) {
       console.error("Failed to fetch ticket chats:", e);
@@ -755,29 +757,56 @@ export default function TicketChatMessenger({
   };
 
   const handleCompleteThread = async () => {
-    if (!activeThread) return;
+    if (!activeThread || closingThreadId === activeThread.id) return;
+    const targetId = activeThread.id;
+    const targetPlate = activeThread.plate_number;
+    const kmVal = closingKm ? Number(closingKm) : undefined;
+
+    setClosingThreadId(targetId);
+
+    // 0ms instant optimistic archive: mark COMPLETE, jump to next active chat
+    setThreads((prev) => {
+      const next = prev.map((t) =>
+        t.id === targetId
+          ? { ...t, chat_status: "COMPLETE", status: "RESOLVED", resolved_at: new Date().toISOString() }
+          : t
+      );
+      if (statusFilter !== "COMPLETE") {
+        const nextOpen = next.find((t) => t.id !== targetId && t.chat_status !== "COMPLETE");
+        setActiveId(nextOpen?.id || null);
+      }
+      return next;
+    });
+    setClosingKm("");
+    showToast(`Discussion ${targetPlate} clôturée et archivée`);
+
     try {
-      const res = await fetch(`/api/ticket-chats/${activeThread.id}`, {
+      const res = await fetch(`/api/ticket-chats/${targetId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "COMPLETE",
-          new_mileage: closingKm ? Number(closingKm) : undefined,
+          new_mileage: kmVal,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Impossible de clôturer");
-      setClosingKm("");
-      await fetchThreads(true);
       notifyMutation("tickets");
-      showToast(`Ticket ${activeThread.plate_number} clôturé`);
     } catch (err: any) {
-      showToast(err?.message || "Erreur clôture");
+      // Rollback on failure
+      await fetchThreads(true);
+      showToast(err?.message || "Erreur lors de la clôture");
+    } finally {
+      setClosingThreadId(null);
     }
   };
 
   const filteredThreads = threads.filter((t) => {
-    if (statusFilter !== "ALL" && t.chat_status !== statusFilter) return false;
+    if (statusFilter === "ACTIVE") {
+      if (t.chat_status === "COMPLETE") return false;
+    } else if (statusFilter !== "ALL" && t.chat_status !== statusFilter) {
+      return false;
+    }
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       return (
@@ -1035,18 +1064,24 @@ export default function TicketChatMessenger({
               />
             </div>
             <div className="flex gap-1 overflow-x-auto text-[10px]">
-              {["ALL", ...STATUS_STEPS].map((st) => (
+              {[
+                { key: "ACTIVE", label: "Actifs" },
+                { key: "START", label: "Start" },
+                { key: "PENDING", label: "Pending" },
+                { key: "VALIDATE", label: "Validate" },
+                { key: "COMPLETE", label: "Archivés" },
+              ].map((st) => (
                 <button
-                  key={st}
+                  key={st.key}
                   type="button"
-                  onClick={() => setStatusFilter(st)}
+                  onClick={() => setStatusFilter(st.key)}
                   className={`px-2 py-1 rounded-lg font-semibold whitespace-nowrap transition ${
-                    statusFilter === st
+                    statusFilter === st.key
                       ? "bg-[#1C2536] text-white"
                       : "bg-[#F4F6F9] text-slate-600 hover:bg-slate-200/70"
                   }`}
                 >
-                  {st === "ALL" ? "Tous" : st}
+                  {st.label}
                 </button>
               ))}
             </div>
@@ -1175,22 +1210,13 @@ export default function TicketChatMessenger({
                         )}
                       <button
                         type="button"
-                        onClick={() => {
-                          if (
-                            !isTeamChatActive &&
-                            activeThread.chat_status !== "VALIDATE" &&
-                            !confirm(
-                              `Terminer et clôturer la discussion "${activeThread.plate_number} · ${activeThread.service_label}" maintenant ?`
-                            )
-                          ) {
-                            return;
-                          }
-                          handleCompleteThread();
-                        }}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
-                        title="Terminer la discussion et clôturer le ticket"
+                        disabled={closingThreadId === activeThread.id}
+                        onClick={handleCompleteThread}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs"
+                        title="Terminer la discussion et archiver le ticket"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Terminer
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {closingThreadId === activeThread.id ? "Archivage..." : "Terminer"}
                       </button>
                     </div>
                   )}
@@ -1994,22 +2020,12 @@ export default function TicketChatMessenger({
                 {activeThread.chat_status !== "COMPLETE" && isInitiator && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (
-                        !isTeamChatActive &&
-                        activeThread.chat_status !== "VALIDATE" &&
-                        !confirm(
-                          `Terminer et clôturer la discussion "${activeThread.plate_number} · ${activeThread.service_label}" ?`
-                        )
-                      ) {
-                        return;
-                      }
-                      handleCompleteThread();
-                    }}
-                    className="w-full py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+                    disabled={closingThreadId === activeThread.id}
+                    onClick={handleCompleteThread}
+                    className="w-full py-2 rounded-xl bg-rose-50 hover:bg-rose-100 disabled:opacity-50 border border-rose-200 text-rose-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Terminer la discussion
+                    {closingThreadId === activeThread.id ? "Archivage..." : "Terminer & Archiver"}
                   </button>
                 )}
               </div>

@@ -572,6 +572,15 @@ export async function PATCH(
     }
 
     if (action === "COMPLETE") {
+      if (ticket.chat_status === "COMPLETE") {
+        return NextResponse.json({
+          success: true,
+          chat_status: "COMPLETE",
+          status: "RESOLVED",
+          alreadyCompleted: true,
+        });
+      }
+
       const isInitiator =
         ticket.initiated_by_email &&
         userEmail === ticket.initiated_by_email.toLowerCase();
@@ -588,48 +597,47 @@ export async function PATCH(
 
       const newMileage = body.new_mileage ? Number(body.new_mileage) : null;
 
-      await prisma.maintenanceTicket.update({
-        where: { id },
-        data: {
-          chat_status: "COMPLETE",
-          status: "RESOLVED",
-          resolved_at: new Date(),
-        },
-      });
-
-      // If Vidange and odometer KM provided, update Vehicle.lastVidangeOdoKM & current_mileage
-      if (
+      await Promise.all([
+        prisma.maintenanceTicket.update({
+          where: { id },
+          data: {
+            chat_status: "COMPLETE",
+            status: "RESOLVED",
+            resolved_at: new Date(),
+          },
+          select: { id: true },
+        }),
+        prisma.ticketChatMessage.create({
+          data: {
+            ticket_id: id,
+            sender_email: "system@gocab.io",
+            sender_name: "Système GoCab",
+            sender_role: "SYSTEM",
+            message_type: "SYSTEM",
+            body: `✅ Discussion clôturée par ${userName}. Ticket passé en RESOLVED${newMileage ? ` (KM mis à jour : ${Math.round(newMileage).toLocaleString("fr-FR")} km)` : ""}.`,
+          },
+        }),
         ticket.ticket_type === "Vidange" &&
         newMileage &&
         Number.isFinite(newMileage) &&
         newMileage > 0 &&
         ticket.vehicle_id &&
         ticket.vehicle_id !== "UNASSIGNED"
-      ) {
-        await prisma.vehicle
-          .update({
-            where: { id: ticket.vehicle_id },
-            data: {
-              lastVidangeOdoKM: Math.round(newMileage),
-              current_mileage: Math.round(newMileage),
-            },
-          })
-          .catch(() => {});
-      }
+          ? prisma.vehicle
+              .update({
+                where: { id: ticket.vehicle_id },
+                data: {
+                  lastVidangeOdoKM: Math.round(newMileage),
+                  current_mileage: Math.round(newMileage),
+                },
+                select: { id: true },
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
 
-      await prisma.ticketChatMessage.create({
-        data: {
-          ticket_id: id,
-          sender_email: "system@gocab.io",
-          sender_name: "Système GoCab",
-          sender_role: "SYSTEM",
-          message_type: "SYSTEM",
-          body: `✅ Discussion clôturée par ${userName}. Ticket passé en RESOLVED${newMileage ? ` (KM mis à jour : ${Math.round(newMileage).toLocaleString("fr-FR")} km)` : ""}.`,
-        },
-      });
-
-      await touchSyncState("tickets");
-      await flushDatabaseSync();
+      touchSyncState("tickets").catch(() => {});
+      flushDatabaseSync().catch(() => {});
 
       return NextResponse.json({ success: true, chat_status: "COMPLETE", status: "RESOLVED" });
     }

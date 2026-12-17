@@ -544,18 +544,27 @@ export default function FloatingTicketChatDock({
   };
 
   const handleComplete = async (thread: TicketChatThread) => {
+    const targetId = thread.id;
+    // 0ms instant optimistic archive: remove from floating tabs & mark COMPLETE
+    setOpenTabs((prev) => prev.filter((t) => t.id !== targetId));
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === targetId ? { ...t, chat_status: "COMPLETE", status: "RESOLVED" } : t
+      )
+    );
+    showToast(`Discussion archivée`);
+
     try {
-      const res = await fetch(`/api/ticket-chats/${thread.id}`, {
+      const res = await fetch(`/api/ticket-chats/${targetId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "COMPLETE" }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Impossible de clôturer");
-      await fetchThreads();
       notifyMutation("tickets");
-      showToast(`Ticket ${thread.plate_number} clôturé !`);
     } catch (err: any) {
+      await fetchThreads();
       showToast(err?.message || "Erreur clôture");
     }
   };
@@ -1257,12 +1266,12 @@ export default function FloatingTicketChatDock({
                 </div>
               ) : (
                 <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100">
-                  {threads.length === 0 ? (
+                  {activeThreads.length === 0 ? (
                     <div className="p-5 text-center text-xs text-slate-400">
                       Aucune discussion active.
                     </div>
                   ) : (
-                    threads.slice(0, 15).map((t) => (
+                    activeThreads.slice(0, 15).map((t) => (
                       <button
                         key={t.id}
                         type="button"
