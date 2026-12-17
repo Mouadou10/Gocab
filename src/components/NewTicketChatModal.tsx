@@ -162,8 +162,14 @@ export default function NewTicketChatModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[100] pointer-events-auto bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden"
+      >
         <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
           <div>
             <h3 className="text-sm font-bold">Nouveau Ticket Chat (par Immatriculation)</h3>
