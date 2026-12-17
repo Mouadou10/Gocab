@@ -205,11 +205,19 @@ export async function GET(request: Request) {
             id: true,
             plate_number: true,
             make_model: true,
+            year: true,
+            vin: true,
+            status: true,
+            hub_city: true,
             current_mileage: true,
             lastVidangeOdoKM: true,
             adBlueLevelPct: true,
             assigned_driver_name: true,
             assigned_driver_phone: true,
+            insurance_expiry_date: true,
+            vignette_expiry_date: true,
+            technical_inspection_expiry: true,
+            documents: true,
           },
         })
       : [];
@@ -253,6 +261,24 @@ export async function GET(request: Request) {
         } catch {}
       }
 
+      let vehicleDocs: { id?: string; name: string; fileUrl?: string; fileType?: string; category?: string }[] = [];
+      if (veh?.documents) {
+        try {
+          const parsedDocs = JSON.parse(veh.documents);
+          if (Array.isArray(parsedDocs)) {
+            vehicleDocs = parsedDocs
+              .filter((d: any) => d && (d.name || d.fileUrl || d.url))
+              .map((d: any, idx: number) => ({
+                id: d.id || `vdoc-${idx}`,
+                name: d.name || d.label || d.category || `Document ${idx + 1}`,
+                fileUrl: d.fileUrl || d.url || d.dataUrl || "",
+                fileType: d.fileType || d.type || "",
+                category: d.category || "Véhicule",
+              }));
+          }
+        } catch {}
+      }
+
       const lastMsg = t.chat_messages[t.chat_messages.length - 1] || null;
 
       return {
@@ -260,6 +286,21 @@ export async function GET(request: Request) {
         vehicle_id: t.vehicle_id,
         plate_number: t.plate_number,
         make_model: veh?.make_model || "Dacia Logan",
+        vehicle_info: veh
+          ? {
+              year: veh.year,
+              vin: veh.vin || "",
+              status: veh.status,
+              hub_city: veh.hub_city || "Casablanca",
+              fleet_manager_name: isMehdiPlate(veh.plate_number)
+                ? "Mehdi Elyattouti"
+                : "Mohamed Aziz",
+              insurance_expiry_date: veh.insurance_expiry_date || null,
+              vignette_expiry_date: veh.vignette_expiry_date || null,
+              technical_inspection_expiry: veh.technical_inspection_expiry || null,
+              documents: vehicleDocs,
+            }
+          : null,
         driver_name: t.driver_name || veh?.assigned_driver_name || "Chauffeur GoCab",
         driver_phone: t.driver_phone || veh?.assigned_driver_phone || "",
         ticket_type: t.ticket_type,

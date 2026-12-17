@@ -128,11 +128,28 @@ export async function POST(
 
     const { id } = await context.params;
     const body = await request.json();
-    const text = String(body.body || body.text || "").trim();
+    const rawText = String(body.body || body.text || "").trim();
+    const attachment =
+      body.attachment && typeof body.attachment === "object" && body.attachment.dataUrl
+        ? {
+            name: String(body.attachment.name || "Fichier").slice(0, 120),
+            type: String(body.attachment.type || "application/octet-stream"),
+            size: Number(body.attachment.size || 0),
+            dataUrl: String(body.attachment.dataUrl),
+          }
+        : null;
 
-    if (!text) {
+    if (!rawText && !attachment) {
       return NextResponse.json({ error: "Message vide." }, { status: 400 });
     }
+    if (attachment && attachment.dataUrl.length > 3_600_000) {
+      return NextResponse.json(
+        { error: "Fichier trop volumineux (max 2.5 Mo)." },
+        { status: 400 }
+      );
+    }
+
+    const text = rawText || (attachment ? `📎 ${attachment.name}` : "");
 
     const ticket = await prisma.maintenanceTicket.findUnique({
       where: { id },
@@ -171,8 +188,9 @@ export async function POST(
           sender_email: senderEmail,
           sender_name: senderName,
           sender_role: senderRole,
-          message_type: "TEXT",
+          message_type: attachment ? "ATTACHMENT" : "TEXT",
           body: text,
+          metadata_json: attachment ? JSON.stringify({ attachment }) : null,
         },
       }),
       prisma.maintenanceTicket.update({
@@ -209,7 +227,7 @@ export async function POST(
       chat_status: nextChatStatus,
       message: {
         ...msg,
-        metadata: null,
+        metadata: attachment ? { attachment } : null,
       },
       systemMessage: systemMsg
         ? {
