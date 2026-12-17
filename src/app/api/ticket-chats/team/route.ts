@@ -20,7 +20,7 @@ export async function GET(request: Request) {
     const includeSelf = searchParams.get("includeSelf") === "1";
     const myEmail = (authResult.user.email || "").toLowerCase();
 
-    const [users, vehicles] = await Promise.all([
+    const [users, vehicles, activeClaims] = await Promise.all([
       prisma.user.findMany({
         where: { isActive: true },
         select: {
@@ -46,7 +46,25 @@ export async function GET(request: Request) {
             orderBy: { plate_number: "asc" },
           })
         : Promise.resolve([]),
+      withVehicles
+        ? prisma.accidentClaim.findMany({
+            where: {
+              timeline_step: { not: "VEHICLE_BACK" },
+            },
+            select: {
+              vehicle_id: true,
+              timeline_step: true,
+            },
+          })
+        : Promise.resolve([]),
     ]);
+
+    const activeInsuranceByVehicleId = new Map<string, string>();
+    for (const c of activeClaims) {
+      if (c.vehicle_id && !activeInsuranceByVehicleId.has(c.vehicle_id)) {
+        activeInsuranceByVehicleId.set(c.vehicle_id, c.timeline_step);
+      }
+    }
 
     const members = users
       .filter((u) => includeSelf || u.email.toLowerCase() !== myEmail)
@@ -57,19 +75,33 @@ export async function GET(request: Request) {
         role: u.role,
       }));
 
-    const enrichedVehicles = vehicles.map((v) => {
-      const mehdi = isMehdiPlate(v.plate_number);
-      return {
-        id: v.id,
-        plate_number: v.plate_number,
-        make_model: v.make_model,
-        status: v.status,
-        driver_name: v.assigned_driver_name || "",
-        driver_phone: v.assigned_driver_phone || "",
-        fleet_manager_name: mehdi ? "Mehdi Elyattouti" : "Mohamed Aziz",
-        fleet_manager_email: mehdi ? "mehdi.elyattouti@gocab.io" : "mohamed.aziz@gocab.io",
-      };
-    });
+    // Enforce Fleet Manager portfolio scoping: Mehdi sees only Mehdi's cars; Aziz sees only Aziz's cars.
+    // Salma, Field Supervisors, OPS_MANAGER & ADMIN see all vehicles.
+    const isMehdiUser = myEmail === "mehdi.elyattouti@gocab.io";
+    const isAzizUser = myEmail === "mohamed.aziz@gocab.io";
+
+    const enrichedVehicles = vehicles
+      .map((v) => {
+        const mehdi = isMehdiPlate(v.plate_number);
+        const insuranceStep = activeInsuranceByVehicleId.get(v.id) || null;
+        return {
+          id: v.id,
+          plate_number: v.plate_number,
+          make_model: v.make_model,
+          status: v.status,
+          driver_name: v.assigned_driver_name || "",
+          driver_phone: v.assigned_driver_phone || "",
+          fleet_manager_name: mehdi ? "Mehdi Elyattouti" : "Mohamed Aziz",
+          fleet_manager_email: mehdi ? "mehdi.elyattouti@gocab.io" : "mohamed.aziz@gocab.io",
+          in_insurance_en_cours: Boolean(insuranceStep),
+          insurance_step: insuranceStep,
+        };
+      })
+      .filter((v) => {
+        if (isMehdiUser) return v.fleet_manager_email === "mehdi.elyattouti@gocab.io";
+        if (isAzizUser) return v.fleet_manager_email === "mohamed.aziz@gocab.io";
+        return true;
+      });
 
     return NextResponse.json({
       success: true,

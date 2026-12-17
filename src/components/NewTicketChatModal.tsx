@@ -12,6 +12,8 @@ interface VehicleOption {
   driver_phone: string;
   fleet_manager_name: string;
   fleet_manager_email: string;
+  in_insurance_en_cours?: boolean;
+  insurance_step?: string | null;
 }
 
 interface NewTicketChatModalProps {
@@ -81,18 +83,32 @@ export default function NewTicketChatModal({
       .finally(() => setLoading(false));
   }, [isOpen, vehicles.length]);
 
+  const scopedVehicles = useMemo(() => {
+    if (ticketType === "GARAGE_RECOVERY") {
+      return vehicles.filter((v) => v.in_insurance_en_cours);
+    }
+    return vehicles;
+  }, [vehicles, ticketType]);
+
+  // Clear selected vehicle if switching to Récupération Garage and it is not in Assurance En Cours
+  useEffect(() => {
+    if (selectedVehicleId && !scopedVehicles.some((v) => v.id === selectedVehicleId)) {
+      setSelectedVehicleId("");
+    }
+  }, [scopedVehicles, selectedVehicleId]);
+
   const filteredVehicles = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return vehicles.slice(0, 40);
-    return vehicles
+    if (!q) return scopedVehicles.slice(0, 50);
+    return scopedVehicles
       .filter(
         (v) =>
           v.plate_number.toLowerCase().includes(q) ||
           v.driver_name.toLowerCase().includes(q) ||
           v.fleet_manager_name.toLowerCase().includes(q)
       )
-      .slice(0, 40);
-  }, [vehicles, search]);
+      .slice(0, 50);
+  }, [scopedVehicles, search]);
 
   const selectedVehicle = vehicles.find((v) => v.id === selectedVehicleId) || null;
   const activeTypeObj = TICKET_TYPES.find((t) => t.key === ticketType) || TICKET_TYPES[0];
@@ -204,7 +220,14 @@ export default function NewTicketChatModal({
 
           {/* 2. Vehicle Search & Picker */}
           <div className="space-y-1.5">
-            <label className="block font-bold text-slate-700">2. Véhicule (Immatriculation) *</label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="block font-bold text-slate-700">2. Véhicule (Immatriculation) *</label>
+              <span className="text-[10px] font-semibold text-slate-500">
+                {ticketType === "GARAGE_RECOVERY"
+                  ? `${scopedVehicles.length} véhicule(s) Assurance En Cours`
+                  : `${scopedVehicles.length} véhicule(s) disponible(s)`}
+              </span>
+            </div>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
