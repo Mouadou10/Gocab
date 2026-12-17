@@ -269,28 +269,96 @@ export default function FloatingTicketChatDock({
     fetchGarages();
   }, [fetchThreads, fetchGarages]);
 
-  // Ultra-fast 1.5s lightweight heartbeat (~20ms, <80B) -> triggers full fetch the instant any new message lands
+  // Real-time Server-Sent Events (SSE) push stream -> sub-1-second delivery even in background tabs!
   useEffect(() => {
-    let inFlight = false;
-    const checkLatest = async () => {
-      if (inFlight) return;
-      inFlight = true;
+    if (typeof window === "undefined" || typeof EventSource === "undefined") return;
+
+    const es = new EventSource("/api/ticket-chats/stream");
+
+    es.addEventListener("message", (evt: MessageEvent) => {
       try {
-        const res = await fetch("/api/ticket-chats?summary=latest", { cache: "no-store" });
-        if (res.ok) {
-          const d = await res.json();
-          if (d.latestId && d.latestId !== lastSeenLatestMsgIdRef.current) {
-            lastSeenLatestMsgIdRef.current = d.latestId;
-            await fetchThreads();
-          }
+        const payload = JSON.parse(evt.data);
+        const ticketId: string = payload.ticketId;
+        const msg: TicketChatMessageItem = payload.message;
+        if (!ticketId || !msg?.id) return;
+
+        lastSeenLatestMsgIdRef.current = msg.id;
+
+        const myEmail = (currentUserEmail || "").toLowerCase();
+        const isFromMe = myEmail && (msg.sender_email || "").toLowerCase() === myEmail;
+
+        let threadExisted = false;
+        setThreads((prev) => {
+          const found = prev.find((t) => t.id === ticketId);
+          if (!found) return prev;
+          threadExisted = true;
+          if (found.messages.some((m) => m.id === msg.id)) return prev;
+
+          // Replace matching optimistic message if sent by me, otherwise append instantly
+          const cleaned = isFromMe
+            ? found.messages.filter(
+                (m) => !(m.id.startsWith("opt-") && m.body === msg.body)
+              )
+            : found.messages;
+
+          const updatedThread: TicketChatThread = {
+            ...found,
+            chat_status: payload.chatStatus || found.chat_status,
+            messages: [...cleaned, msg],
+            message_count: cleaned.length + 1,
+            last_message: {
+              id: msg.id,
+              message_type: msg.message_type,
+              sender_name: msg.sender_name,
+              body: msg.body,
+              created_at: msg.created_at,
+            },
+            updated_at: msg.created_at,
+          };
+
+          // Move active thread to top
+          return [updatedThread, ...prev.filter((t) => t.id !== ticketId)];
+        });
+
+        // If brand-new conversation not yet in local list, fetch full thread list immediately
+        if (!threadExisted) {
+          fetchThreads();
         }
-      } catch {
-      } finally {
-        inFlight = false;
-      }
+
+        if (!isFromMe && msg.message_type !== "SYSTEM") {
+          const title =
+            payload.ticketType === "TEAM_CHAT"
+              ? `💬 ${msg.sender_name}`
+              : `💬 ${payload.plateNumber || "Flotte"} — ${msg.sender_name}`;
+          notifyIncomingChatMessage({
+            messageId: msg.id,
+            title,
+            body: msg.body,
+            tag: `gocab-chat-${ticketId}`,
+            onClick: () => openChatTab(ticketId),
+          });
+          setOpenTabs((prev) => {
+            if (prev.some((tab) => tab.id === ticketId)) return prev;
+            return [{ id: ticketId, minimized: true }, ...prev].slice(0, 3);
+          });
+        } else {
+          markMessageAlreadySeen(msg.id);
+        }
+      } catch {}
+    });
+
+    return () => {
+      es.close();
     };
-    const interval = setInterval(checkLatest, 1500);
-    return () => clearInterval(interval);
+  }, [currentUserEmail, fetchThreads]);
+
+  // Safety fallback sync on window focus / visibility return
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") fetchThreads();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [fetchThreads]);
 
   // External open request (e.g. from Encaissement quick-trigger buttons)

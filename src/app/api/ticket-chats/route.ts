@@ -42,12 +42,15 @@ export async function GET(request: Request) {
         orderBy: { created_at: "desc" },
         select: { id: true, ticket_id: true, created_at: true },
       });
-      return NextResponse.json({
-        success: true,
-        latestId: latestMsg?.id || null,
-        latestTicketId: latestMsg?.ticket_id || null,
-        latestAt: latestMsg?.created_at || null,
-      });
+      return NextResponse.json(
+        {
+          success: true,
+          latestId: latestMsg?.id || null,
+          latestTicketId: latestMsg?.ticket_id || null,
+          latestAt: latestMsg?.created_at || null,
+        },
+        { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
+      );
     }
 
     const statusFilter = (searchParams.get("status") || "").trim().toUpperCase();

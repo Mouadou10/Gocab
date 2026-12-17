@@ -242,28 +242,62 @@ export default function TicketChatMessenger({
     if (initialThreadId) setActiveId(initialThreadId);
   }, [initialThreadId]);
 
-  // Ultra-fast 1.5s lightweight heartbeat -> fetches immediately when a new message lands
+  // Real-time Server-Sent Events (SSE) push stream -> sub-1-second live delivery
   useEffect(() => {
-    let inFlight = false;
-    const timer = setInterval(async () => {
-      if (inFlight) return;
-      inFlight = true;
+    if (typeof window === "undefined" || typeof EventSource === "undefined") return;
+    const es = new EventSource("/api/ticket-chats/stream");
+
+    es.addEventListener("message", (evt: MessageEvent) => {
       try {
-        const res = await fetch("/api/ticket-chats?summary=latest", { cache: "no-store" });
-        if (res.ok) {
-          const d = await res.json();
-          if (d.latestId && d.latestId !== lastSeenLatestMsgIdRef.current) {
-            lastSeenLatestMsgIdRef.current = d.latestId;
-            await fetchThreads(true);
-          }
+        const payload = JSON.parse(evt.data);
+        const ticketId: string = payload.ticketId;
+        const msg: TicketChatMessageItem = payload.message;
+        if (!ticketId || !msg?.id) return;
+
+        lastSeenLatestMsgIdRef.current = msg.id;
+        const myEmail = (currentUserEmail || "").toLowerCase();
+        const isFromMe = myEmail && (msg.sender_email || "").toLowerCase() === myEmail;
+
+        let existed = false;
+        setThreads((prev) => {
+          const found = prev.find((t) => t.id === ticketId);
+          if (!found) return prev;
+          existed = true;
+          if (found.messages.some((m) => m.id === msg.id)) return prev;
+
+          const cleaned = isFromMe
+            ? found.messages.filter(
+                (m) => !(m.id.startsWith("opt-") && m.body === msg.body)
+              )
+            : found.messages;
+
+          const updated: TicketChatThread = {
+            ...found,
+            chat_status: payload.chatStatus || found.chat_status,
+            messages: [...cleaned, msg],
+            message_count: cleaned.length + 1,
+            last_message: {
+              id: msg.id,
+              message_type: msg.message_type,
+              sender_name: msg.sender_name,
+              body: msg.body,
+              created_at: msg.created_at,
+            },
+            updated_at: msg.created_at,
+          };
+          return [updated, ...prev.filter((t) => t.id !== ticketId)];
+        });
+
+        if (!existed) {
+          fetchThreads(true);
         }
-      } catch {
-      } finally {
-        inFlight = false;
-      }
-    }, 1500);
-    return () => clearInterval(timer);
-  }, [fetchThreads]);
+      } catch {}
+    });
+
+    return () => {
+      es.close();
+    };
+  }, [currentUserEmail, fetchThreads]);
 
   const activeThread = threads.find((t) => t.id === activeId) || null;
 
