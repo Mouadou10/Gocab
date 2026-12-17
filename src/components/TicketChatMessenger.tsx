@@ -318,7 +318,7 @@ export default function TicketChatMessenger({
       setActiveId((prev) => {
         if (prev && list.some((t) => t.id === prev)) return prev;
         const firstActive = list.find((t) => t.chat_status !== "COMPLETE");
-        return firstActive?.id || list[0]?.id || null;
+        return firstActive?.id || null;
       });
     } catch (e) {
       console.error("Failed to fetch ticket chats:", e);
@@ -405,7 +405,25 @@ export default function TicketChatMessenger({
     return () => es.close();
   }, [currentUserEmail, fetchThreads]);
 
-  const activeThread = threads.find((t) => t.id === activeId) || null;
+  const filteredThreads = threads.filter((t) => {
+    if (statusFilter === "ACTIVE") {
+      if (t.chat_status === "COMPLETE") return false;
+    } else if (statusFilter !== "ALL" && t.chat_status !== statusFilter) {
+      return false;
+    }
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      return (
+        t.plate_number.toLowerCase().includes(q) ||
+        t.driver_name.toLowerCase().includes(q) ||
+        t.service_label.toLowerCase().includes(q) ||
+        (t.garage_name || "").toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const activeThread = filteredThreads.find((t) => t.id === activeId) || null;
 
   useEffect(() => {
     if (!activeThread || garages.length === 0) return;
@@ -800,24 +818,6 @@ export default function TicketChatMessenger({
       setClosingThreadId(null);
     }
   };
-
-  const filteredThreads = threads.filter((t) => {
-    if (statusFilter === "ACTIVE") {
-      if (t.chat_status === "COMPLETE") return false;
-    } else if (statusFilter !== "ALL" && t.chat_status !== statusFilter) {
-      return false;
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      return (
-        t.plate_number.toLowerCase().includes(q) ||
-        t.driver_name.toLowerCase().includes(q) ||
-        t.service_label.toLowerCase().includes(q) ||
-        (t.garage_name || "").toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
 
   const fleetThreads = filteredThreads.filter((t) => t.ticket_type !== "TEAM_CHAT");
   const directThreads = filteredThreads.filter((t) => t.ticket_type === "TEAM_CHAT");
