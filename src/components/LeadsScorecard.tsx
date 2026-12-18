@@ -93,6 +93,29 @@ function LeadsScorecardComponent({
     dateFilter === todayLocalStr;
   const isYesterday = dateFilter === yesterdayStr;
   const isAllTime = !dateFilter || dateFilter === "ALL";
+  const isRangeFilter = Boolean(
+    dateFilter &&
+      dateFilter.includes("..") &&
+      /^\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2}$/.test(dateFilter)
+  );
+  const [rawRangeStart, rawRangeEnd] = isRangeFilter
+    ? dateFilter.split("..")
+    : [
+        /^\d{4}-\d{2}-\d{2}$/.test(dateFilter) ? dateFilter : "",
+        /^\d{4}-\d{2}-\d{2}$/.test(dateFilter) ? dateFilter : "",
+      ];
+  const rangeStart = rawRangeStart && rawRangeEnd && rawRangeStart > rawRangeEnd ? rawRangeEnd : rawRangeStart;
+  const rangeEnd = rawRangeStart && rawRangeEnd && rawRangeStart > rawRangeEnd ? rawRangeStart : rawRangeEnd;
+
+  const daysAgoStr = (days: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    return d.toISOString().split("T")[0];
+  };
+  const last7Range = `${daysAgoStr(6)}..${todayStr}`;
+  const last30Range = `${daysAgoStr(29)}..${todayStr}`;
+  const isLast7 = dateFilter === last7Range;
+  const isLast30 = dateFilter === last30Range;
 
   const [historicalStats, setHistoricalStats] = useState<{
     date: string;
@@ -106,13 +129,20 @@ function LeadsScorecardComponent({
   const [trainingModalSearch, setTrainingModalSearch] = useState("");
 
   useEffect(() => {
-    if (isAllTime || isToday || !/^\d{4}-\d{2}-\d{2}$/.test(dateFilter)) {
+    const isSingleHistorical = !isAllTime && !isToday && /^\d{4}-\d{2}-\d{2}$/.test(dateFilter);
+    if (!isSingleHistorical && !isRangeFilter) {
       setHistoricalStats(null);
       return;
     }
 
     let cancelled = false;
-    const params = new URLSearchParams({ date: dateFilter });
+    const params = new URLSearchParams();
+    if (isRangeFilter) {
+      params.set('startDate', rangeStart);
+      params.set('endDate', rangeEnd);
+    } else {
+      params.set('date', dateFilter);
+    }
     if (cityFilter) params.set('city', cityFilter);
 
     fetch(`/api/leads/scorecard-history?${params.toString()}`)
@@ -134,7 +164,7 @@ function LeadsScorecardComponent({
     return () => {
       cancelled = true;
     };
-  }, [dateFilter, cityFilter, isAllTime, isToday]);
+  }, [dateFilter, cityFilter, isAllTime, isToday, isRangeFilter, rangeStart, rangeEnd]);
 
   // Filter called leads by the date they were actually called (status_changed_at)
   // Unified counter strictly aligned with KanbanBoard metrics
@@ -148,6 +178,9 @@ function LeadsScorecardComponent({
       if (isNaN(d.getTime())) return false;
       const dIso = d.toISOString().slice(0, 10);
       const localDStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      if (isRangeFilter && rangeStart && rangeEnd) {
+        return (dIso >= rangeStart && dIso <= rangeEnd) || (localDStr >= rangeStart && localDStr <= rangeEnd);
+      }
       const dFr = d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
       return (
         dIso === dateFilter ||
@@ -225,6 +258,15 @@ function LeadsScorecardComponent({
     ? "Hier"
     : isAllTime
     ? "Tout l'historique"
+    : isRangeFilter && rangeStart && rangeEnd
+    ? `Du ${new Date(rangeStart + 'T12:00:00').toLocaleDateString('fr-FR', {
+        day: 'numeric',
+        month: 'short',
+      })} au ${new Date(rangeEnd + 'T12:00:00').toLocaleDateString('fr-FR', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      })}`
     : new Date(dateFilter + 'T12:00:00').toLocaleDateString('fr-FR', {
         weekday: 'short',
         day: 'numeric',
@@ -261,6 +303,16 @@ function LeadsScorecardComponent({
       targetLabel = `/ ${scaledCallsTarget} cible (${workingDays}j)`;
       rhythmLabel = `Rythme global (${workingDays}j ouvrés)`;
     }
+  } else if (isRangeFilter && rangeStart && rangeEnd) {
+    const startObj = new Date(`${rangeStart}T00:00:00.000Z`);
+    const endObj = new Date(`${rangeEnd}T23:59:59.999Z`);
+    const rangeTargets = getTargetsForRange(startObj, endObj, targetHistory, currentTargets);
+    workingDays = rangeTargets.workingDays;
+    scaledCallsTarget = rangeTargets.scaledCallsTarget;
+    activeTrainingTarget = rangeTargets.scaledTrainingTarget;
+    activeConversionRateTarget = rangeTargets.targetLeadConversionRate;
+    targetLabel = `/ ${scaledCallsTarget} cible (${workingDays}j)`;
+    rhythmLabel = `Période (${workingDays}j ouvrés)`;
   } else if (dateFilter) {
     // Exact operational target fixed for this specific date (e.g. Yesterday = 80 calls & 24 fixed; Today = 133 calls & 40 fixed)
     const dayTarget = getTargetForDate(dateFilter, targetHistory, currentTargets);
@@ -417,25 +469,25 @@ function LeadsScorecardComponent({
             </button>
             <button
               type="button"
-              onClick={() => setDateFilter("2026-10-30")}
+              onClick={() => setDateFilter(last7Range)}
               className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-                dateFilter === "2026-10-30"
+                isLast7
                   ? "bg-white text-navy font-bold shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              30 Oct.
+              7j
             </button>
             <button
               type="button"
-              onClick={() => setDateFilter("2026-10-02")}
+              onClick={() => setDateFilter(last30Range)}
               className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-                dateFilter === "2026-10-02"
+                isLast30
                   ? "bg-white text-navy font-bold shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              2 Oct. (65)
+              30j
             </button>
             <button
               type="button"
@@ -450,20 +502,55 @@ function LeadsScorecardComponent({
             </button>
           </div>
 
-          {/* Date Picker Input */}
-          <div className="relative flex items-center">
+          {/* Date Range Picker Inputs (From → To) */}
+          <div className="relative flex items-center gap-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl px-2 py-1 shadow-2xs transition-all">
+            <span className="text-[10px] font-bold text-slate-400 uppercase pl-0.5">Du</span>
             <input
               type="date"
-              value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value)}
-              className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs outline-none focus:ring-2 focus:ring-navy/20 focus:border-navy cursor-pointer transition-all"
-              title="Filtrer par date spécifique"
+              value={rangeStart}
+              onChange={(e) => {
+                const nextStart = e.target.value;
+                if (!nextStart) {
+                  setDateFilter('');
+                  return;
+                }
+                if (rangeEnd && rangeEnd !== nextStart) {
+                  const s = nextStart <= rangeEnd ? nextStart : rangeEnd;
+                  const en = nextStart <= rangeEnd ? rangeEnd : nextStart;
+                  setDateFilter(`${s}..${en}`);
+                } else {
+                  setDateFilter(nextStart);
+                }
+              }}
+              className="bg-transparent text-xs font-semibold text-slate-700 outline-none cursor-pointer"
+              title="Date de début"
+            />
+            <span className="text-[10px] font-bold text-slate-400 uppercase">Au</span>
+            <input
+              type="date"
+              value={rangeEnd}
+              onChange={(e) => {
+                const nextEnd = e.target.value;
+                if (!nextEnd) {
+                  setDateFilter(rangeStart || '');
+                  return;
+                }
+                if (rangeStart && rangeStart !== nextEnd) {
+                  const s = rangeStart <= nextEnd ? rangeStart : nextEnd;
+                  const en = rangeStart <= nextEnd ? nextEnd : rangeStart;
+                  setDateFilter(`${s}..${en}`);
+                } else {
+                  setDateFilter(nextEnd);
+                }
+              }}
+              className="bg-transparent text-xs font-semibold text-slate-700 outline-none cursor-pointer"
+              title="Date de fin"
             />
             {dateFilter && (
               <button
                 type="button"
                 onClick={() => setDateFilter('')}
-                className="ml-1.5 p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors text-xs font-bold"
+                className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors text-xs font-bold cursor-pointer"
                 title="Effacer filtre de date"
               >
                 ✕

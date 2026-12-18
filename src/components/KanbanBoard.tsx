@@ -1202,9 +1202,28 @@ export default function KanbanBoard() {
       return false;
     };
 
-    // Helper: Match leads page columns to the current leadsDateFilter
+    // Helper: Match leads page columns to the current leadsDateFilter (single date or "YYYY-MM-DD..YYYY-MM-DD" range)
     const isLeadMatchingLeadsDateFilter = (l: Lead, filter: string): boolean => {
       if (!filter || filter === "ALL" || filter === "") return true;
+
+      if (filter.includes("..")) {
+        const [rawStart, rawEnd] = filter.split("..");
+        const rStart = rawStart <= rawEnd ? rawStart : rawEnd;
+        const rEnd = rawStart <= rawEnd ? rawEnd : rawStart;
+        const inRange = (val: any) => {
+          if (!val) return false;
+          try {
+            const d = new Date(val);
+            if (isNaN(d.getTime())) return false;
+            const utc = d.toISOString().split("T")[0];
+            const loc = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+            return (utc >= rStart && utc <= rEnd) || (loc >= rStart && loc <= rEnd);
+          } catch {
+            return false;
+          }
+        };
+        return inRange(l.status_changed_at) || inRange(l.reminder_date) || inRange((l as any).updated_at);
+      }
 
       const today = new Date();
       const todayIso = today.toISOString().split("T")[0];

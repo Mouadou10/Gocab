@@ -26,17 +26,27 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const date = (searchParams.get('date') || '').trim();
+    const startDateParam = (searchParams.get('startDate') || '').trim();
+    const endDateParam = (searchParams.get('endDate') || '').trim();
     const city = (searchParams.get('city') || '').trim();
 
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    let rangeStartStr = '';
+    let rangeEndStr = '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(startDateParam) && /^\d{4}-\d{2}-\d{2}$/.test(endDateParam)) {
+      rangeStartStr = startDateParam <= endDateParam ? startDateParam : endDateParam;
+      rangeEndStr = startDateParam <= endDateParam ? endDateParam : startDateParam;
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      rangeStartStr = date;
+      rangeEndStr = date;
+    } else {
       return NextResponse.json(
-        { error: 'Invalid or missing date parameter (expected YYYY-MM-DD)' },
+        { error: 'Invalid or missing date / startDate-endDate parameter (expected YYYY-MM-DD)' },
         { status: 400 }
       );
     }
 
-    const start = new Date(`${date}T00:00:00.000Z`);
-    const end = new Date(`${date}T23:59:59.999Z`);
+    const start = new Date(`${rangeStartStr}T00:00:00.000Z`);
+    const end = new Date(`${rangeEndStr}T23:59:59.999Z`);
 
     const logs = await prisma.leadActivityLog.findMany({
       where: {
@@ -185,7 +195,9 @@ export async function GET(request: NextRequest) {
     );
 
     return NextResponse.json({
-      date,
+      date: rangeStartStr === rangeEndStr ? rangeStartStr : `${rangeStartStr}..${rangeEndStr}`,
+      startDate: rangeStartStr,
+      endDate: rangeEndStr,
       totalCalled,
       trainingFixed,
       statusCounts,
