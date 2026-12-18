@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { useLiveSync } from "@/context/LiveSyncContext";
 import NewTicketChatModal from "./NewTicketChatModal";
+import BonDeCommandeModal from "./BonDeCommandeModal";
 import {
   initChatAudioUnlock,
   isChatSoundMuted,
@@ -246,10 +247,10 @@ export default function TicketChatMessenger({
   const [rightMediaTab, setRightMediaTab] = useState<"MEDIA" | "DOCS">("MEDIA");
   const [lightboxImage, setLightboxImage] = useState<{ url: string; name: string } | null>(null);
 
-  // Salma Garage + BC Controls
+  // Salma Garage + Full BC Modal Controls
   const [selectedGarageId, setSelectedGarageId] = useState<string>("");
   const [rdvInput, setRdvInput] = useState("Demain à 10h00");
-  const [priceInput, setPriceInput] = useState("450");
+  const [showBcModal, setShowBcModal] = useState(false);
   const [submittingBc, setSubmittingBc] = useState(false);
 
   // Complete & feedback state
@@ -431,8 +432,6 @@ export default function TicketChatMessenger({
       garages.find((g) => g.service_types.includes(activeThread.ticket_type)) || garages[0];
     if (match) {
       setSelectedGarageId(match.id);
-      const defPrice = match.default_prices?.[activeThread.ticket_type];
-      setPriceInput(defPrice !== undefined ? String(defPrice) : "450");
     }
   }, [activeThread?.id, garages]);
 
@@ -452,7 +451,8 @@ export default function TicketChatMessenger({
     currentUserRole.toUpperCase() === "ADMIN";
   const isAdmin =
     isStrictAdmin || currentUserRole.toUpperCase() === "OPS_MANAGER";
-  const isSalma = userEmailLower.includes("salma") || isAdmin;
+  // BC creation in Ticket Chat is strictly restricted to Salma only
+  const isSalma = userEmailLower === "salma.abouri@gocab.io";
   const isInitiator =
     !!activeThread &&
     (userEmailLower === (activeThread.initiated_by_email || "").toLowerCase() || isAdmin);
@@ -706,7 +706,7 @@ export default function TicketChatMessenger({
     }
   };
 
-  const handleConfirmBcAndValidate = async () => {
+  const handleConfirmBcAndValidate = async (savedBc: BonDeCommandeData) => {
     if (!activeThread || !selectedGarageId || submittingBc) return;
     setSubmittingBc(true);
     try {
@@ -716,12 +716,14 @@ export default function TicketChatMessenger({
         body: JSON.stringify({
           action: "CONFIRM_BC_VALIDATE",
           garage_id: selectedGarageId,
-          rdv_datetime: rdvInput.trim() || "Aujourd'hui",
-          price_ttc: Number(priceInput) || 0,
+          rdv_datetime: rdvInput.trim() || savedBc.execution_delay || "Aujourd'hui",
+          price_ttc: Number(savedBc.total_ttc) || 0,
+          bon_de_commande: savedBc,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Erreur confirmation BC");
+      setShowBcModal(false);
       await fetchThreads(true);
       notifyMutation("all");
       showToast(`BC ${data.bc_number} confirmé et sauvegardé`);
@@ -1535,18 +1537,10 @@ export default function TicketChatMessenger({
                         </button>
                       )}
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                       <select
                         value={selectedGarageId}
-                        onChange={(e) => {
-                          const gId = e.target.value;
-                          setSelectedGarageId(gId);
-                          const g = garages.find((x) => x.id === gId);
-                          if (g) {
-                            const p = g.default_prices?.[activeThread.ticket_type];
-                            if (p !== undefined) setPriceInput(String(p));
-                          }
-                        }}
+                        onChange={(e) => setSelectedGarageId(e.target.value)}
                         className="sm:col-span-2 rounded-xl border border-slate-200 bg-[#F8F9FB] px-2.5 py-1.5 text-xs"
                       >
                         {garages.map((g) => (
@@ -1561,15 +1555,6 @@ export default function TicketChatMessenger({
                         placeholder="Demain 10h"
                         className="rounded-xl border border-slate-200 bg-[#F8F9FB] px-2.5 py-1.5 text-xs"
                       />
-                      <input
-                        type="number"
-                        min={0}
-                        step={10}
-                        value={priceInput}
-                        onChange={(e) => setPriceInput(e.target.value)}
-                        placeholder="MAD TTC"
-                        className="rounded-xl border border-slate-200 bg-[#F8F9FB] px-2.5 py-1.5 text-xs font-mono"
-                      />
                     </div>
                     {selectedGarage && (
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
@@ -1579,10 +1564,11 @@ export default function TicketChatMessenger({
                         <button
                           type="button"
                           disabled={submittingBc}
-                          onClick={handleConfirmBcAndValidate}
-                          className="px-3.5 py-1.5 rounded-xl bg-[#1C2536] hover:bg-slate-800 text-white font-bold text-xs shrink-0"
+                          onClick={() => setShowBcModal(true)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1C2536] hover:bg-slate-800 text-white font-bold text-xs shrink-0"
                         >
-                          {submittingBc ? "Création BC..." : "Confirmer RDV & BC"}
+                          <FileText className="w-3.5 h-3.5" />
+                          {submittingBc ? "Enregistrement..." : "Créer Bon de Commande (BC)"}
                         </button>
                       </div>
                     )}
@@ -2033,6 +2019,28 @@ export default function TicketChatMessenger({
           </aside>
         )}
       </div>
+
+      {isSalma && activeThread && (
+        <BonDeCommandeModal
+          isOpen={showBcModal}
+          onClose={() => setShowBcModal(false)}
+          initialData={{
+            supplier_name: selectedGarage?.name || "Hard Auto Services",
+            vehicle_make_model: activeThread.make_model || "Dacia Logan",
+            vehicle_plate: activeThread.plate_number,
+            vehicle_mileage:
+              activeThread.current_mileage > 0
+                ? `${activeThread.current_mileage.toLocaleString("fr-FR")} Km`
+                : "",
+            vehicle_vin: activeThread.vehicle_info?.vin || "",
+            execution_delay: rdvInput || "Aujourd'hui",
+            observations: selectedGarage
+              ? `RDV: ${rdvInput} · Contact: ${selectedGarage.contact_name} (${selectedGarage.contact_phone})`
+              : "",
+          }}
+          onSave={(savedBc) => handleConfirmBcAndValidate(savedBc)}
+        />
+      )}
 
       <NewTicketChatModal
         isOpen={showNewTicketModal}

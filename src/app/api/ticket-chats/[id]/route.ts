@@ -351,9 +351,23 @@ export async function PATCH(
     }
 
     if (action === "CONFIRM_BC_VALIDATE") {
+      // Strictly restricted to Salma only
+      if (userEmail !== "salma.abouri@gocab.io") {
+        return NextResponse.json(
+          { error: "Seule Salma peut créer et valider un Bon de Commande (BC)." },
+          { status: 403 }
+        );
+      }
+
       const garageId = String(body.garage_id || "").trim();
       const rdvDatetime = String(body.rdv_datetime || "").trim() || "Aujourd'hui";
-      const priceTtc = Number(body.price_ttc ?? 0);
+      const providedBc =
+        body.bon_de_commande && typeof body.bon_de_commande === "object"
+          ? (body.bon_de_commande as BonDeCommandeData)
+          : null;
+      const priceTtc = providedBc
+        ? Number(providedBc.total_ttc ?? 0)
+        : Number(body.price_ttc ?? 0);
       const customDesignation = String(body.designation || "").trim();
 
       if (!garageId) {
@@ -369,7 +383,10 @@ export async function PATCH(
       }
 
       const serviceLabel = serviceDisplayLabel(ticket.ticket_type);
-      const { nextRef: bcNumber } = await getNextBcRef();
+      const bcNumber =
+        providedBc?.bc_number && String(providedBc.bc_number).trim()
+          ? String(providedBc.bc_number).trim()
+          : (await getNextBcRef()).nextRef;
       const todayIso = new Date().toISOString().split("T")[0];
 
       const linkedVehicle = await prisma.vehicle.findFirst({
@@ -378,46 +395,65 @@ export async function PATCH(
         },
       });
 
-      const items = [
-        {
-          id: `item-${Date.now()}`,
-          designation: customDesignation || `${serviceLabel} — ${ticket.plate_number}`,
-          quantity: 1,
-          unit_price_ttc: priceTtc,
-          total_ttc: priceTtc,
-        },
-      ];
+      const items =
+        providedBc?.items && Array.isArray(providedBc.items) && providedBc.items.length > 0
+          ? providedBc.items
+          : [
+              {
+                id: `item-${Date.now()}`,
+                designation: customDesignation || `${serviceLabel} — ${ticket.plate_number}`,
+                quantity: 1,
+                unit_price_ttc: priceTtc,
+                total_ttc: priceTtc,
+              },
+            ];
       const totals = calculateBonDeCommandeTotals(items);
 
       const mileageNum = body.mileage
         ? Number(body.mileage)
         : linkedVehicle?.current_mileage || 0;
 
-      const bcData: BonDeCommandeData = {
-        bc_number: bcNumber,
-        date: todayIso,
-        issuer_name: "GoCab Rent",
-        issuer_address: "84 Rue Ibnou Mounir, Centre Andalucia",
-        issuer_city: "Maarif – Casablanca",
-        issuer_legal: "RC : 707687 / Patente : 35707832 / IF : 70997186",
-        issuer_phone: "0662 70 91 79",
-        supplier_name: garage.name,
-        vehicle_make_model: linkedVehicle?.make_model || "Dacia Logan",
-        vehicle_plate: ticket.plate_number,
-        vehicle_mileage: mileageNum > 0 ? `${mileageNum.toLocaleString("fr-FR")} Km` : "N/A",
-        vehicle_vin: linkedVehicle?.vin || "N/A",
-        items,
-        total_ht: totals.total_ht,
-        tva_rate: 20,
-        tva_amount: totals.tva_amount,
-        total_ttc: totals.total_ttc,
-        execution_delay: rdvDatetime,
-        observations: `RDV: ${rdvDatetime} · Contact: ${garage.contact_name} (${garage.contact_phone}) · Créé depuis Ticket Chat par ${userName}`,
-        validator_name: "Mouad Koudia",
-        validator_role: "Gérant",
-        validated: true,
-        validated_at: new Date().toISOString(),
-      };
+      const bcData: BonDeCommandeData = providedBc
+        ? {
+            ...providedBc,
+            bc_number: bcNumber,
+            supplier_name: providedBc.supplier_name || garage.name,
+            vehicle_plate: providedBc.vehicle_plate || ticket.plate_number,
+            vehicle_make_model:
+              providedBc.vehicle_make_model || linkedVehicle?.make_model || "Dacia Logan",
+            items,
+            total_ht: totals.total_ht,
+            tva_amount: totals.tva_amount,
+            total_ttc: totals.total_ttc,
+            validated: true,
+            validated_at: new Date().toISOString(),
+          }
+        : {
+            bc_number: bcNumber,
+            date: todayIso,
+            issuer_name: "GoCab Rent",
+            issuer_address: "84 Rue Ibnou Mounir, Centre Andalucia",
+            issuer_city: "Maarif – Casablanca",
+            issuer_legal: "RC : 707687 / Patente : 35707832 / IF : 70997186",
+            issuer_phone: "0662 70 91 79",
+            supplier_name: garage.name,
+            vehicle_make_model: linkedVehicle?.make_model || "Dacia Logan",
+            vehicle_plate: ticket.plate_number,
+            vehicle_mileage:
+              mileageNum > 0 ? `${mileageNum.toLocaleString("fr-FR")} Km` : "N/A",
+            vehicle_vin: linkedVehicle?.vin || "N/A",
+            items,
+            total_ht: totals.total_ht,
+            tva_rate: 20,
+            tva_amount: totals.tva_amount,
+            total_ttc: totals.total_ttc,
+            execution_delay: rdvDatetime,
+            observations: `RDV: ${rdvDatetime} · Contact: ${garage.contact_name} (${garage.contact_phone}) · Créé depuis Ticket Chat par ${userName}`,
+            validator_name: "Mouad Koudia",
+            validator_role: "Gérant",
+            validated: true,
+            validated_at: new Date().toISOString(),
+          };
 
       // Preserve any existing resolution_notes JSON keys while storing bon_de_commande
       let existingNotesObj: Record<string, any> = {};

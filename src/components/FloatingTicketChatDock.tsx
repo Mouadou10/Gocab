@@ -618,7 +618,8 @@ export default function FloatingTicketChatDock({
     currentUserRole.toUpperCase() === "ADMIN";
   const isAdmin =
     isStrictAdmin || currentUserRole.toUpperCase() === "OPS_MANAGER";
-  const isSalma = userEmailLower.includes("salma") || isAdmin;
+  // Strictly restricted to Salma only
+  const isSalma = userEmailLower === "salma.abouri@gocab.io";
   const isFleetRole = [
     "ADMIN",
     "OPS_MANAGER",
