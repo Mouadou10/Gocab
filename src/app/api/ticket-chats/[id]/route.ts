@@ -30,14 +30,16 @@ function buildDriverRdvTemplates(params: {
   contactName: string;
   contactPhone: string;
   rdvDatetime: string;
-  bcNumber: string;
+  bcNumber?: string;
 }) {
   const mapsLineFr = params.mapsUrl ? `\n🗺️ Localisation : ${params.mapsUrl}` : "";
   const mapsLineAr = params.mapsUrl ? `\n🗺️ الموقع : ${params.mapsUrl}` : "";
+  const bcLineFr = params.bcNumber ? `\n📄 Bon de Commande : ${params.bcNumber}` : "";
+  const bcLineAr = params.bcNumber ? `\n📄 رقم سند الطلب (BC) : ${params.bcNumber}` : "";
 
-  const fr = `Bonjour ${params.driverName},\nVotre rendez-vous ${params.serviceLabel} pour le véhicule ${params.plate} est confirmé.\n📍 Garage : ${params.garageName} — ${params.address}${mapsLineFr}\n👤 Demander sur place : ${params.contactName} (${params.contactPhone})\n🕒 Horaire : ${params.rdvDatetime}\n📄 Bon de Commande : ${params.bcNumber}\nÉquipe GoCab`;
+  const fr = `Bonjour ${params.driverName},\nVotre rendez-vous ${params.serviceLabel} pour le véhicule ${params.plate} est confirmé.\n📍 Garage : ${params.garageName} — ${params.address}${mapsLineFr}\n👤 Demander sur place : ${params.contactName} (${params.contactPhone})\n🕒 Horaire : ${params.rdvDatetime}${bcLineFr}\nÉquipe GoCab`;
 
-  const ar = `السلام عليكم ${params.driverName}،\nتم تحديد موعد خدمة (${params.serviceLabel}) لسيارتك ${params.plate}.\n📍 المكان : ${params.garageName} — ${params.address}${mapsLineAr}\n👤 اطلب عند الوصول : ${params.contactName} (${params.contactPhone})\n🕒 الموعد : ${params.rdvDatetime}\n📄 رقم سند الطلب (BC) : ${params.bcNumber}\nفريق GoCab`;
+  const ar = `السلام عليكم ${params.driverName}،\nتم تحديد موعد خدمة (${params.serviceLabel}) لسيارتك ${params.plate}.\n📍 المكان : ${params.garageName} — ${params.address}${mapsLineAr}\n👤 اطلب عند الوصول : ${params.contactName} (${params.contactPhone})\n🕒 الموعد : ${params.rdvDatetime}${bcLineAr}\nفريق GoCab`;
 
   return { fr, ar };
 }
@@ -350,6 +352,95 @@ export async function PATCH(
       return NextResponse.json({ success: true, chat_status: "PENDING" });
     }
 
+    if (action === "CONFIRM_GARAGE_LOCATION") {
+      if (userEmail !== "salma.abouri@gocab.io") {
+        return NextResponse.json(
+          { error: "Seule Salma peut confirmer le garage et la localisation RDV." },
+          { status: 403 }
+        );
+      }
+
+      const garageId = String(body.garage_id || "").trim();
+      const rdvDatetime = String(body.rdv_datetime || "").trim() || "Aujourd'hui";
+
+      if (!garageId) {
+        return NextResponse.json({ error: "Veuillez sélectionner un garage." }, { status: 400 });
+      }
+
+      const garage = await prisma.serviceGarage.findUnique({ where: { id: garageId } });
+      if (!garage) {
+        return NextResponse.json({ error: "Garage introuvable dans l'annuaire." }, { status: 404 });
+      }
+
+      const serviceLabel = serviceDisplayLabel(ticket.ticket_type);
+      const templates = buildDriverRdvTemplates({
+        driverName: ticket.driver_name || "Chauffeur",
+        plate: ticket.plate_number,
+        serviceLabel,
+        garageName: garage.name,
+        address: garage.address,
+        mapsUrl: garage.maps_url || "",
+        contactName: garage.contact_name,
+        contactPhone: garage.contact_phone,
+        rdvDatetime,
+      });
+
+      await Promise.all([
+        prisma.maintenanceTicket.update({
+          where: { id },
+          data: {
+            chat_status: "VALIDATE",
+            status: "IN_PROGRESS",
+            started_at: ticket.started_at || new Date(),
+            garage_id: garage.id,
+            garage_name: garage.name,
+            rdv_datetime: rdvDatetime,
+          },
+          select: { id: true },
+        }),
+        prisma.ticketChatMessage.createMany({
+          data: [
+            {
+              ticket_id: id,
+              sender_email: "system@gocab.io",
+              sender_name: "Système GoCab",
+              sender_role: "SYSTEM",
+              message_type: "SYSTEM",
+              body: `📍 RDV confirmé chez ${garage.name} (${rdvDatetime}) par ${userName} — Statut passé à VALIDATE.`,
+            },
+            {
+              ticket_id: id,
+              sender_email: "system@gocab.io",
+              sender_name: "Système GoCab",
+              sender_role: "SYSTEM",
+              message_type: "DRIVER_TEMPLATE",
+              body: templates.fr,
+              metadata_json: JSON.stringify({
+                fr: templates.fr,
+                ar: templates.ar,
+                driver_name: ticket.driver_name,
+                driver_phone: ticket.driver_phone,
+                plate_number: ticket.plate_number,
+                garage_name: garage.name,
+                rdv_datetime: rdvDatetime,
+              }),
+            },
+          ],
+        }),
+      ]);
+
+      touchSyncState("tickets").catch(() => {});
+      flushDatabaseSync().catch(() => {});
+
+      return NextResponse.json({
+        success: true,
+        chat_status: "VALIDATE",
+        garage_name: garage.name,
+        rdv_datetime: rdvDatetime,
+        templates,
+      });
+    }
+
     if (action === "CONFIRM_BC_VALIDATE") {
       // Strictly restricted to Salma only
       if (userEmail !== "salma.abouri@gocab.io") {
@@ -359,8 +450,8 @@ export async function PATCH(
         );
       }
 
-      const garageId = String(body.garage_id || "").trim();
-      const rdvDatetime = String(body.rdv_datetime || "").trim() || "Aujourd'hui";
+      const garageId = String(body.garage_id || ticket.garage_id || "").trim();
+      const rdvDatetime = String(body.rdv_datetime || ticket.rdv_datetime || "").trim() || "Aujourd'hui";
       const providedBc =
         body.bon_de_commande && typeof body.bon_de_commande === "object"
           ? (body.bon_de_commande as BonDeCommandeData)
@@ -370,17 +461,15 @@ export async function PATCH(
         : Number(body.price_ttc ?? 0);
       const customDesignation = String(body.designation || "").trim();
 
-      if (!garageId) {
-        return NextResponse.json({ error: "Veuillez sélectionner un garage." }, { status: 400 });
-      }
       if (!Number.isFinite(priceTtc) || priceTtc < 0) {
         return NextResponse.json({ error: "Montant TTC invalide." }, { status: 400 });
       }
 
-      const garage = await prisma.serviceGarage.findUnique({ where: { id: garageId } });
-      if (!garage) {
-        return NextResponse.json({ error: "Garage introuvable dans l'annuaire." }, { status: 404 });
-      }
+      const garage = garageId
+        ? await prisma.serviceGarage.findUnique({ where: { id: garageId } }).catch(() => null)
+        : null;
+      const resolvedSupplierName =
+        providedBc?.supplier_name || garage?.name || ticket.garage_name || "Hard Auto Services";
 
       const serviceLabel = serviceDisplayLabel(ticket.ticket_type);
       const bcNumber =
@@ -417,7 +506,7 @@ export async function PATCH(
         ? {
             ...providedBc,
             bc_number: bcNumber,
-            supplier_name: providedBc.supplier_name || garage.name,
+            supplier_name: resolvedSupplierName,
             vehicle_plate: providedBc.vehicle_plate || ticket.plate_number,
             vehicle_make_model:
               providedBc.vehicle_make_model || linkedVehicle?.make_model || "Dacia Logan",
@@ -436,7 +525,7 @@ export async function PATCH(
             issuer_city: "Maarif – Casablanca",
             issuer_legal: "RC : 707687 / Patente : 35707832 / IF : 70997186",
             issuer_phone: "0662 70 91 79",
-            supplier_name: garage.name,
+            supplier_name: resolvedSupplierName,
             vehicle_make_model: linkedVehicle?.make_model || "Dacia Logan",
             vehicle_plate: ticket.plate_number,
             vehicle_mileage:
@@ -448,7 +537,7 @@ export async function PATCH(
             tva_amount: totals.tva_amount,
             total_ttc: totals.total_ttc,
             execution_delay: rdvDatetime,
-            observations: `RDV: ${rdvDatetime} · Contact: ${garage.contact_name} (${garage.contact_phone}) · Créé depuis Ticket Chat par ${userName}`,
+            observations: `RDV: ${rdvDatetime} · Créé depuis Ticket Chat par ${userName}`,
             validator_name: "Mouad Koudia",
             validator_role: "Gérant",
             validated: true,
@@ -468,18 +557,18 @@ export async function PATCH(
       await prisma.maintenanceTicket.update({
         where: { id },
         data: {
-          chat_status: "VALIDATE",
-          status: "IN_PROGRESS",
+          chat_status: ticket.chat_status === "COMPLETE" ? "COMPLETE" : "VALIDATE",
+          status: ticket.status === "RESOLVED" ? "RESOLVED" : "IN_PROGRESS",
           started_at: ticket.started_at || new Date(),
-          garage_id: garage.id,
-          garage_name: garage.name,
+          garage_id: garage?.id || ticket.garage_id || null,
+          garage_name: resolvedSupplierName,
           rdv_datetime: rdvDatetime,
           repair_cost: priceTtc,
           resolution_notes: JSON.stringify(existingNotesObj),
         },
       });
 
-      // Advance sequential BC counter & mirror to VehicleExpense + Invoice (exact same pipeline as /api/tickets)
+      // Advance sequential BC counter & mirror to VehicleExpense + Invoice
       await advanceBcCounter(bcNumber).catch(() => {});
 
       if (priceTtc > 0 && linkedVehicle) {
@@ -494,7 +583,7 @@ export async function PATCH(
             plate_number: linkedVehicle.plate_number,
             category: expenseCategory,
             amount_mad: priceTtc,
-            description: `[Bon de Commande ${bcNumber}] ${items[0].designation} · Fournisseur: ${garage.name}`,
+            description: `[Bon de Commande ${bcNumber}] ${items[0].designation} · Fournisseur: ${resolvedSupplierName}`,
             invoice_number: bcNumber,
             paid_by: "COMPANY",
             status: "PAID",
@@ -509,7 +598,7 @@ export async function PATCH(
           plateNumber: linkedVehicle.plate_number,
           driverName: linkedVehicle.assigned_driver_name || ticket.driver_name || null,
           category: expenseCategory,
-          supplierName: garage.name,
+          supplierName: resolvedSupplierName,
           description: createdExp.description,
           invoiceNumber: bcNumber,
           amountMad: priceTtc,
@@ -525,68 +614,36 @@ export async function PATCH(
         }).catch(() => {});
       }
 
-      const templates = buildDriverRdvTemplates({
-        driverName: ticket.driver_name || "Chauffeur",
-        plate: ticket.plate_number,
-        serviceLabel,
-        garageName: garage.name,
-        address: garage.address,
-        mapsUrl: garage.maps_url || "",
-        contactName: garage.contact_name,
-        contactPhone: garage.contact_phone,
-        rdvDatetime,
-        bcNumber,
+      await prisma.ticketChatMessage.create({
+        data: {
+          ticket_id: id,
+          sender_email: userEmail,
+          sender_name: userName,
+          sender_role: userRole,
+          message_type: "BC_CARD",
+          body: `Bon de Commande ${bcNumber} créé (${priceTtc} MAD TTC) chez ${resolvedSupplierName} · RDV : ${rdvDatetime}.`,
+          metadata_json: JSON.stringify({
+            bc_number: bcNumber,
+            price_ttc: priceTtc,
+            garage_id: garage?.id || ticket.garage_id || null,
+            garage_name: resolvedSupplierName,
+            address: garage?.address || "",
+            contact_name: garage?.contact_name || "",
+            contact_phone: garage?.contact_phone || "",
+            rdv_datetime: rdvDatetime,
+            bon_de_commande: bcData,
+          }),
+        },
       });
 
-      await prisma.ticketChatMessage.createMany({
-        data: [
-          {
-            ticket_id: id,
-            sender_email: userEmail,
-            sender_name: userName,
-            sender_role: userRole,
-            message_type: "BC_CARD",
-            body: `Bon de Commande ${bcNumber} confirmé (${priceTtc} MAD TTC) chez ${garage.name} · RDV : ${rdvDatetime}.`,
-            metadata_json: JSON.stringify({
-              bc_number: bcNumber,
-              price_ttc: priceTtc,
-              garage_id: garage.id,
-              garage_name: garage.name,
-              address: garage.address,
-              contact_name: garage.contact_name,
-              contact_phone: garage.contact_phone,
-              rdv_datetime: rdvDatetime,
-              bon_de_commande: bcData,
-            }),
-          },
-          {
-            ticket_id: id,
-            sender_email: "system@gocab.io",
-            sender_name: "Système GoCab",
-            sender_role: "SYSTEM",
-            message_type: "DRIVER_TEMPLATE",
-            body: templates.fr,
-            metadata_json: JSON.stringify({
-              fr: templates.fr,
-              ar: templates.ar,
-              driver_name: ticket.driver_name,
-              driver_phone: ticket.driver_phone,
-              plate_number: ticket.plate_number,
-              bc_number: bcNumber,
-            }),
-          },
-        ],
-      });
-
-      await touchSyncState("all");
-      await flushDatabaseSync();
+      touchSyncState("all").catch(() => {});
+      flushDatabaseSync().catch(() => {});
 
       return NextResponse.json({
         success: true,
-        chat_status: "VALIDATE",
+        chat_status: ticket.chat_status === "COMPLETE" ? "COMPLETE" : "VALIDATE",
         bc_number: bcNumber,
         bon_de_commande: bcData,
-        templates,
       });
     }
 

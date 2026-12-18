@@ -247,9 +247,10 @@ export default function TicketChatMessenger({
   const [rightMediaTab, setRightMediaTab] = useState<"MEDIA" | "DOCS">("MEDIA");
   const [lightboxImage, setLightboxImage] = useState<{ url: string; name: string } | null>(null);
 
-  // Salma Garage + Full BC Modal Controls
+  // Salma Garage Location + Separate Full BC Modal Controls
   const [selectedGarageId, setSelectedGarageId] = useState<string>("");
   const [rdvInput, setRdvInput] = useState("Demain à 10h00");
+  const [confirmingLocation, setConfirmingLocation] = useState(false);
   const [showBcModal, setShowBcModal] = useState(false);
   const [submittingBc, setSubmittingBc] = useState(false);
 
@@ -706,8 +707,33 @@ export default function TicketChatMessenger({
     }
   };
 
+  const handleConfirmGarageLocation = async () => {
+    if (!activeThread || !selectedGarageId || confirmingLocation) return;
+    setConfirmingLocation(true);
+    try {
+      const res = await fetch(`/api/ticket-chats/${activeThread.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CONFIRM_GARAGE_LOCATION",
+          garage_id: selectedGarageId,
+          rdv_datetime: rdvInput.trim() || "Aujourd'hui",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erreur confirmation localisation");
+      await fetchThreads(true);
+      notifyMutation("tickets");
+      showToast(`Localisation RDV envoyée (${data.garage_name})`);
+    } catch (err: any) {
+      showToast(err?.message || "Erreur confirmation garage");
+    } finally {
+      setConfirmingLocation(false);
+    }
+  };
+
   const handleConfirmBcAndValidate = async (savedBc: BonDeCommandeData) => {
-    if (!activeThread || !selectedGarageId || submittingBc) return;
+    if (!activeThread || submittingBc) return;
     setSubmittingBc(true);
     try {
       const res = await fetch(`/api/ticket-chats/${activeThread.id}`, {
@@ -715,7 +741,7 @@ export default function TicketChatMessenger({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "CONFIRM_BC_VALIDATE",
-          garage_id: selectedGarageId,
+          garage_id: selectedGarageId || activeThread.garage_id || "",
           rdv_datetime: rdvInput.trim() || savedBc.execution_delay || "Aujourd'hui",
           price_ttc: Number(savedBc.total_ttc) || 0,
           bon_de_commande: savedBc,
@@ -726,7 +752,7 @@ export default function TicketChatMessenger({
       setShowBcModal(false);
       await fetchThreads(true);
       notifyMutation("all");
-      showToast(`BC ${data.bc_number} confirmé et sauvegardé`);
+      showToast(`BC ${data.bc_number} créé et sauvegardé`);
     } catch (err: any) {
       showToast(err?.message || "Erreur création BC");
     } finally {
@@ -1517,25 +1543,37 @@ export default function TicketChatMessenger({
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Salma Garage + Auto-BC Bar (Fleet Tickets only) */}
+              {/* Salma Coordination Bar: Step 1 (Confirm Garage & Send Location) & Step 2 (Create BC) separated */}
               {isSalma &&
                 !isTeamChatActive &&
-                (activeThread.chat_status === "START" ||
-                  activeThread.chat_status === "PENDING") && (
+                activeThread.chat_status !== "COMPLETE" && (
                   <div className="border-t border-[#ECEFF4] bg-white px-4 py-3 space-y-2 shrink-0">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-900">
-                        Coordination Salma — Fixer RDV &amp; Créer BC
+                        Coordination Salma — 1. Localisation Garage · 2. Bon de Commande
                       </span>
-                      {activeThread.chat_status === "START" && (
+                      <div className="flex items-center gap-1.5">
+                        {activeThread.chat_status === "START" && (
+                          <button
+                            type="button"
+                            onClick={handleMarkPending}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold"
+                          >
+                            <Clock className="w-3 h-3" /> Pending
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={handleMarkPending}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold"
+                          disabled={submittingBc}
+                          onClick={() => setShowBcModal(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#1C2536] hover:bg-slate-800 text-white font-bold text-[11px]"
                         >
-                          <Clock className="w-3 h-3" /> Passer en Pending
+                          <FileText className="w-3.5 h-3.5" />
+                          {activeThread.bon_de_commande
+                            ? `Nouveau BC (existant: ${activeThread.bon_de_commande.bc_number})`
+                            : "Créer BC"}
                         </button>
-                      )}
+                      </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                       <select
@@ -1559,16 +1597,17 @@ export default function TicketChatMessenger({
                     {selectedGarage && (
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
                         <span className="truncate">
-                          {selectedGarage.address} · <strong>{selectedGarage.contact_name}</strong> ({selectedGarage.contact_phone})
+                          📍 {selectedGarage.address} · <strong>{selectedGarage.contact_name}</strong> ({selectedGarage.contact_phone})
                         </span>
                         <button
                           type="button"
-                          disabled={submittingBc}
-                          onClick={() => setShowBcModal(true)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1C2536] hover:bg-slate-800 text-white font-bold text-xs shrink-0"
+                          disabled={confirmingLocation}
+                          onClick={handleConfirmGarageLocation}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EA6A2B] hover:bg-[#D95B1E] disabled:opacity-50 text-white font-bold text-xs shrink-0"
                         >
-                          <FileText className="w-3.5 h-3.5" />
-                          {submittingBc ? "Enregistrement..." : "Créer Bon de Commande (BC)"}
+                          {confirmingLocation
+                            ? "Envoi..."
+                            : "📍 Confirmer Garage & Envoyer Localisation"}
                         </button>
                       </div>
                     )}
