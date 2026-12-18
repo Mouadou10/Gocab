@@ -2061,8 +2061,9 @@ export default function TicketChatMessenger({
         )}
       </div>
 
-      {isSalma && activeThread && (
+      {isSalma && showBcModal && activeThread && (
         <BonDeCommandeModal
+          key={activeThread.id}
           isOpen={showBcModal}
           onClose={() => setShowBcModal(false)}
           initialData={{

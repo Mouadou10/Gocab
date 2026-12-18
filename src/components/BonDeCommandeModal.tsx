@@ -82,6 +82,7 @@ export default function BonDeCommandeModal({
   const [showCatalogTray, setShowCatalogTray] = useState<boolean>(!readOnly);
   const [customDesignation, setCustomDesignation] = useState<string>("");
   const [customPriceTTC, setCustomPriceTTC] = useState<string>("");
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   // Solved vidange stats for the current vehicle
   const [internalVidangeStats, setInternalVidangeStats] = useState<VidangeStats | null>(vidangeStats || null);
@@ -456,8 +457,6 @@ export default function BonDeCommandeModal({
 
     printBonDeCommande(data);
   };
-
-  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   const handleDownloadPdf = async () => {
     if (isDownloadingPdf) return;
