@@ -88,10 +88,16 @@ export async function GET(request: NextRequest) {
           where: { id: { in: allLeadIds } },
           select: {
             id: true,
+            raw_name: true,
+            sanitized_phone: true,
             city: true,
+            handled_by: true,
+            reminder_date: true,
             brand_status: true,
             board_column: true,
             training_status: true,
+            status_changed_at: true,
+            campaign_source: true,
           },
         })
       : [];
@@ -100,6 +106,7 @@ export async function GET(request: NextRequest) {
     const statusCounts: Record<string, number> = {};
     let totalCalled = 0;
     let trainingFixed = 0;
+    const trainingFixedLeads: any[] = [];
 
     for (const leadId of allLeadIds) {
       const lead = leadMap.get(leadId);
@@ -153,15 +160,36 @@ export async function GET(request: NextRequest) {
       totalCalled += 1;
       if (isTraining) {
         trainingFixed += 1;
+        const lastLog = leadLogs[leadLogs.length - 1];
+        trainingFixedLeads.push({
+          id: lead.id,
+          raw_name: lead.raw_name,
+          sanitized_phone: lead.sanitized_phone,
+          city: lead.city,
+          handled_by: lead.handled_by,
+          reminder_date: lead.reminder_date,
+          brand_status: lead.brand_status,
+          training_status: lead.training_status,
+          board_column: lead.board_column,
+          campaign_source: lead.campaign_source,
+          status_changed_at: lastLog?.created_at || lead.status_changed_at,
+        });
       }
       statusCounts[resolvedStatus] = (statusCounts[resolvedStatus] || 0) + 1;
     }
+
+    trainingFixedLeads.sort(
+      (a, b) =>
+        new Date(b.status_changed_at || 0).getTime() -
+        new Date(a.status_changed_at || 0).getTime()
+    );
 
     return NextResponse.json({
       date,
       totalCalled,
       trainingFixed,
       statusCounts,
+      trainingFixedLeads,
     });
   } catch (error) {
     console.error('Failed to compute historical scorecard:', error);
