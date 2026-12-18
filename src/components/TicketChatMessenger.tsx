@@ -32,6 +32,7 @@ import {
 import { useLiveSync } from "@/context/LiveSyncContext";
 import NewTicketChatModal from "./NewTicketChatModal";
 import BonDeCommandeModal from "./BonDeCommandeModal";
+import GarageIcon from "./icons/GarageIcon";
 import {
   initChatAudioUnlock,
   isChatSoundMuted,
@@ -1000,7 +1001,7 @@ export default function TicketChatMessenger({
               onClick={onOpenGaragesTab}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
             >
-              <Wrench className="w-3.5 h-3.5 text-slate-500" />
+              <GarageIcon className="w-3.5 h-3.5 text-slate-500" />
               Garages
             </button>
           )}

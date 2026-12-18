@@ -30,6 +30,7 @@ import {
   Receipt,
 } from "lucide-react";
 import GoCabLogo from "./GoCabLogo";
+import GarageIcon from "./icons/GarageIcon";
 
 export type SidebarTabType =
   | "my-space"
@@ -378,7 +379,7 @@ export default function GlassySidebar({
       {
         id: "garages",
         label: "Garages (Salma)",
-        icon: Wrench,
+        icon: GarageIcon,
       },
       {
         id: "insurance",

@@ -10,10 +10,10 @@ import {
   Trash2,
   Check,
   X,
-  Wrench,
   ExternalLink,
   RefreshCw,
 } from "lucide-react";
+import GarageIcon from "./icons/GarageIcon";
 import { useLiveSync } from "@/context/LiveSyncContext";
 
 export interface ServiceGarageItem {
@@ -188,7 +188,7 @@ export default function GarageDirectoryView() {
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Wrench className="w-5 h-5 text-indigo-600" />
+            <GarageIcon className="w-5 h-5 text-indigo-600" />
             Annuaire Garages &amp; Prestataires (Coordination Salma)
           </h1>
           <p className="text-xs text-slate-500 mt-1">
