@@ -55,11 +55,6 @@ export default function GarageDirectoryView() {
   const [contactPhone, setContactPhone] = useState("");
   const [notes, setNotes] = useState("");
   const [selectedServices, setSelectedServices] = useState<string[]>(["Vidange"]);
-  const [prices, setPrices] = useState<Record<string, string>>({
-    Vidange: "450",
-    AdBleu: "180",
-    Repair: "350",
-  });
 
   const fetchGarages = useCallback(async () => {
     try {
@@ -91,7 +86,6 @@ export default function GarageDirectoryView() {
     setContactPhone("");
     setNotes("");
     setSelectedServices(["Vidange"]);
-    setPrices({ Vidange: "450", AdBleu: "180", Repair: "350" });
   };
 
   const startEdit = (g: ServiceGarageItem) => {
@@ -104,11 +98,6 @@ export default function GarageDirectoryView() {
     setContactPhone(g.contact_phone);
     setNotes(g.notes || "");
     setSelectedServices(g.service_types?.length ? g.service_types : ["Vidange"]);
-    const pMap: Record<string, string> = {};
-    for (const [k, v] of Object.entries(g.default_prices || {})) {
-      pMap[k] = String(v);
-    }
-    setPrices(pMap);
     setErrorMsg(null);
     setSuccessMsg(null);
   };
@@ -128,12 +117,6 @@ export default function GarageDirectoryView() {
       return;
     }
 
-    const numericPrices: Record<string, number> = {};
-    for (const svc of selectedServices) {
-      const val = Number(prices[svc]);
-      if (Number.isFinite(val) && val >= 0) numericPrices[svc] = val;
-    }
-
     const payload = {
       name: name.trim(),
       city: city.trim() || "Casablanca",
@@ -143,7 +126,7 @@ export default function GarageDirectoryView() {
       contact_phone: contactPhone.trim(),
       notes: notes.trim(),
       service_types: selectedServices.length ? selectedServices : ["Vidange"],
-      default_prices: numericPrices,
+      default_prices: {},
     };
 
     try {
@@ -209,7 +192,7 @@ export default function GarageDirectoryView() {
             Annuaire Garages &amp; Prestataires (Coordination Salma)
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Enregistrez ici chaque garage partenaire avec son adresse, lien Google Maps, personne à demander sur place, téléphone et tarifs négociés — sélectionnable en 1 clic dans le Ticket Messenger.
+            Enregistrez ici chaque garage partenaire avec son adresse, lien Google Maps, personne à demander sur place et téléphone — sélectionnable en 1 clic dans le Ticket Messenger.
           </p>
         </div>
         <button
@@ -284,32 +267,6 @@ export default function GarageDirectoryView() {
                 })}
               </div>
             </div>
-
-            {selectedServices.length > 0 && (
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                <div className="font-semibold text-slate-700">Tarifs négociés par défaut (MAD TTC)</div>
-                <div className="grid grid-cols-2 gap-2">
-                  {selectedServices.map((svc) => (
-                    <div key={svc}>
-                      <label className="block text-[11px] text-slate-500 mb-0.5">
-                        {svc === "AdBleu" ? "AdBlue" : svc === "Repair" ? "Réparation" : svc}
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step={10}
-                        value={prices[svc] ?? ""}
-                        onChange={(e) =>
-                          setPrices((prev) => ({ ...prev, [svc]: e.target.value }))
-                        }
-                        placeholder="0"
-                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-slate-900"
-                      />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
 
             <div className="grid grid-cols-2 gap-2">
               <div>
@@ -464,7 +421,6 @@ export default function GarageDirectoryView() {
                         className="text-[11px] px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 font-medium"
                       >
                         {st === "AdBleu" ? "AdBlue" : st === "Repair" ? "Réparation" : st}
-                        {g.default_prices?.[st] !== undefined ? ` · ${g.default_prices[st]} MAD` : ""}
                       </span>
                     ))}
                   </div>
