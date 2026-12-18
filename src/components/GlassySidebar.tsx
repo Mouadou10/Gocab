@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import GoCabLogo from "./GoCabLogo";
 import GarageIcon from "./icons/GarageIcon";
+import WhatsAppIcon from "./icons/WhatsAppIcon";
 
 export type SidebarTabType =
   | "my-space"
@@ -434,7 +435,7 @@ export default function GlassySidebar({
       {
         id: "whatsapp",
         label: "WhatsApp CRM",
-        icon: MessageCircle,
+        icon: WhatsAppIcon,
         badge: unreadWhatsAppCount > 0 ? unreadWhatsAppCount : undefined,
         badgeTone: "accent",
       },
