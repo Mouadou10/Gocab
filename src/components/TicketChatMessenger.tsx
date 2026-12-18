@@ -452,8 +452,10 @@ export default function TicketChatMessenger({
     currentUserRole.toUpperCase() === "ADMIN";
   const isAdmin =
     isStrictAdmin || currentUserRole.toUpperCase() === "OPS_MANAGER";
-  // BC creation in Ticket Chat is strictly restricted to Salma only
-  const isSalma = userEmailLower === "salma.abouri@gocab.io";
+  // Garage location confirmation & BC creation in Ticket Chat enabled for Salma and Mouad
+  const isSalma =
+    userEmailLower === "salma.abouri@gocab.io" ||
+    userEmailLower === "mouad.koudia@gocab.io";
   const isInitiator =
     !!activeThread &&
     (userEmailLower === (activeThread.initiated_by_email || "").toLowerCase() || isAdmin);

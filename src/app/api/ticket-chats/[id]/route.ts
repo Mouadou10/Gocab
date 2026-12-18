@@ -353,9 +353,9 @@ export async function PATCH(
     }
 
     if (action === "CONFIRM_GARAGE_LOCATION") {
-      if (userEmail !== "salma.abouri@gocab.io") {
+      if (userEmail !== "salma.abouri@gocab.io" && userEmail !== "mouad.koudia@gocab.io") {
         return NextResponse.json(
-          { error: "Seule Salma peut confirmer le garage et la localisation RDV." },
+          { error: "Seuls Salma et Mouad peuvent confirmer le garage et la localisation RDV." },
           { status: 403 }
         );
       }
@@ -442,10 +442,10 @@ export async function PATCH(
     }
 
     if (action === "CONFIRM_BC_VALIDATE") {
-      // Strictly restricted to Salma only
-      if (userEmail !== "salma.abouri@gocab.io") {
+      // Strictly restricted to Salma and Mouad
+      if (userEmail !== "salma.abouri@gocab.io" && userEmail !== "mouad.koudia@gocab.io") {
         return NextResponse.json(
-          { error: "Seule Salma peut créer et valider un Bon de Commande (BC)." },
+          { error: "Seuls Salma et Mouad peuvent créer et valider un Bon de Commande (BC)." },
           { status: 403 }
         );
       }
