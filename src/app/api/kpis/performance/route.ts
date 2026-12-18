@@ -931,8 +931,43 @@ export async function GET(request: NextRequest) {
       plateCollectorMap.set(v.plate_number, col);
     });
 
-    const targetMinCollectionRate = targets.target_min_collection_rate || 50; // 50%-60% daily target
-    const targetMaxCollectionRate = targets.target_collection_rate || 60;
+    const dailyMinCollectionRate = targets.target_min_collection_rate || 50; // 50%-60% daily target
+    const dailyMaxCollectionRate = Math.max(
+      dailyMinCollectionRate + 10,
+      targets.target_collection_rate || 60
+    );
+    const weeklyCollectionTarget = 85; // 85% weekly target
+    const monthlyCollectionTarget = 95; // 95% monthly target
+
+    const calendarDays = moroccanDaysInfo.totalCalendarDays || 1;
+    const collectionPeriodType: "daily" | "weekly" | "monthly" =
+      calendarDays <= 1 ? "daily" : calendarDays <= 14 ? "weekly" : "monthly";
+
+    const targetMinCollectionRate =
+      collectionPeriodType === "daily"
+        ? dailyMinCollectionRate
+        : collectionPeriodType === "weekly"
+        ? weeklyCollectionTarget
+        : monthlyCollectionTarget;
+    const targetMaxCollectionRate =
+      collectionPeriodType === "daily"
+        ? dailyMaxCollectionRate
+        : collectionPeriodType === "weekly"
+        ? weeklyCollectionTarget
+        : monthlyCollectionTarget;
+    const collectionKpiLabel =
+      collectionPeriodType === "daily"
+        ? `Cash Collect Jour (${dailyMinCollectionRate}%–${dailyMaxCollectionRate}%)`
+        : collectionPeriodType === "weekly"
+        ? `Cash Collect Hebdo (${weeklyCollectionTarget}%)`
+        : `Cash Collect Mensuel (${monthlyCollectionTarget}%)`;
+    const collectionTargetDisplay =
+      collectionPeriodType === "daily"
+        ? `${dailyMinCollectionRate}% min / ${dailyMaxCollectionRate}% cible`
+        : collectionPeriodType === "weekly"
+        ? `${weeklyCollectionTarget}% cible hebdo`
+        : `${monthlyCollectionTarget}% cible mensuelle`;
+
     const maxMonthlyChurnRate = targets.target_monthly_churn_rate || 20; // <= 20% monthly
     const maxDaysInMaintenance = targets.target_max_downtime_days || 10; // <= 10 days AVG
     const maxHoursVidangeAdBlue = targets.target_max_vidange_hours || 1.0; // <= 1H AVG
@@ -1080,19 +1115,24 @@ export async function GET(request: NextRequest) {
 
       // ── Attainments ──
       const collectionAttainmentPct =
-        collectionRecoveryRate >= targetMinCollectionRate
-          ? Math.min(
-              150,
-              Number(
-                (
-                  100 +
-                  ((collectionRecoveryRate - targetMinCollectionRate) /
-                    Math.max(1, targetMaxCollectionRate - targetMinCollectionRate)) *
-                    10
-                ).toFixed(1)
+        collectionPeriodType === "daily"
+          ? collectionRecoveryRate >= dailyMinCollectionRate
+            ? Math.min(
+                150,
+                Number(
+                  (
+                    100 +
+                    ((collectionRecoveryRate - dailyMinCollectionRate) /
+                      Math.max(1, dailyMaxCollectionRate - dailyMinCollectionRate)) *
+                      10
+                  ).toFixed(1)
+                )
               )
-            )
-          : Number(((collectionRecoveryRate / targetMinCollectionRate) * 100).toFixed(1));
+            : Number(((collectionRecoveryRate / dailyMinCollectionRate) * 100).toFixed(1))
+          : Math.min(
+              150,
+              Number(((collectionRecoveryRate / targetMaxCollectionRate) * 100).toFixed(1))
+            );
 
       const churnAttainmentPct =
         monthlyChurnRate <= maxMonthlyChurnRate
@@ -1129,9 +1169,9 @@ export async function GET(request: NextRequest) {
 
       const calculationDetails = [
         {
-          kpi: "Cash Collect (50%-60%)",
+          kpi: collectionKpiLabel,
           actual: `${collectionRecoveryRate}%`,
-          target: `${targetMinCollectionRate}% min / ${targetMaxCollectionRate}% cible`,
+          target: collectionTargetDisplay,
           rawAttainmentPct: Number(collectionAttainmentPct.toFixed(1)),
           cappedAttainmentPct: Number(Math.min(150, collectionAttainmentPct).toFixed(1)),
           weightPct: targets.weight_fleet_cash,
@@ -1182,6 +1222,8 @@ export async function GET(request: NextRequest) {
         totalMorningTargetMAD: mgrMorningTarget,
         totalEveningCollectedMAD: mgrEveningCollected,
         collectionRecoveryRate,
+        collectionPeriodType,
+        collectionTargetDisplay,
         targetMinCollectionRate,
         targetMaxCollectionRate,
         collectionAttainmentPct,
@@ -2706,6 +2748,8 @@ export async function GET(request: NextRequest) {
         totalMorningTargetMAD,
         totalEveningCollectedMAD,
         collectionRecoveryRate,
+        collectionPeriodType,
+        collectionTargetDisplay,
         targetMinCollectionRate,
         targetMaxCollectionRate,
         collectionAttainmentPct,

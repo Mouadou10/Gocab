@@ -2271,10 +2271,10 @@ export default function PowerBiDashboardView() {
 
                 {/* 5 Core Fleet Performance KPIs */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-                  {/* KPI 1: Daily Cash Collection (50% - 60%) */}
+                  {/* KPI 1: Cash Collection (Daily 50%-60% · Weekly 85% · Monthly 95%) */}
                   <div
                     className={`rounded-2xl p-4 space-y-2 border transition-all ${
-                      (activeFleet?.collectionRecoveryRate ?? 0) >= 50
+                      activeFleet?.isCollectionCompliant
                         ? "bg-emerald-50/60 border-emerald-300"
                         : "bg-slate-50/70 border-slate-200"
                     }`}
@@ -2285,34 +2285,47 @@ export default function PowerBiDashboardView() {
                       </p>
                       <span
                         className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
-                          (activeFleet?.collectionRecoveryRate ?? 0) >= 95
-                            ? "bg-purple-200 text-purple-950 font-extrabold"
-                            : (activeFleet?.collectionRecoveryRate ?? 0) >= 85
-                            ? "bg-indigo-200 text-indigo-900 font-extrabold"
-                            : (activeFleet?.collectionRecoveryRate ?? 0) >= 50
-                            ? "bg-emerald-200 text-emerald-900"
+                          activeFleet?.isCollectionCompliant
+                            ? activeFleet?.collectionPeriodType === "monthly"
+                              ? "bg-purple-200 text-purple-950 font-extrabold"
+                              : activeFleet?.collectionPeriodType === "weekly"
+                              ? "bg-indigo-200 text-indigo-900 font-extrabold"
+                              : "bg-emerald-200 text-emerald-900"
                             : "bg-amber-200 text-amber-900"
                         }`}
                       >
-                        {(activeFleet?.collectionRecoveryRate ?? 0) >= 95
-                          ? "👑 95% Mois"
-                          : (activeFleet?.collectionRecoveryRate ?? 0) >= 85
-                          ? "🏆 85% Hebdo"
-                          : (activeFleet?.collectionRecoveryRate ?? 0) >= 50
-                          ? "✓ 50%–60%"
-                          : "⚠️ < 50%"}
+                        {activeFleet?.isCollectionCompliant
+                          ? activeFleet?.collectionPeriodType === "monthly"
+                            ? "👑 ≥ 95% Mois"
+                            : activeFleet?.collectionPeriodType === "weekly"
+                            ? "🏆 ≥ 85% Hebdo"
+                            : "✓ 50%–60% Jour"
+                          : `⚠️ < ${activeFleet?.targetMinCollectionRate ?? 50}%`}
                       </span>
                     </div>
-                    <div className="flex items-baseline justify-between">
+                    <div className="flex items-baseline justify-between gap-1">
                       <span className="text-2xl font-black text-gray-900 font-mono">
                         {activeFleet?.collectionRecoveryRate ?? 0}%
                       </span>
-                      <span className="text-3xs font-bold text-gray-600">Cible : 50%–60%/j · <strong className="text-indigo-700">85% Hebdo</strong> · <strong className="text-purple-700">95% Mois</strong></span>
+                      <span className="text-3xs font-bold text-gray-600 text-right">
+                        Cible :{" "}
+                        <strong
+                          className={
+                            activeFleet?.collectionPeriodType === "monthly"
+                              ? "text-purple-700"
+                              : activeFleet?.collectionPeriodType === "weekly"
+                              ? "text-indigo-700"
+                              : "text-emerald-700"
+                          }
+                        >
+                          {activeFleet?.collectionTargetDisplay || "50%–60%/j"}
+                        </strong>
+                      </span>
                     </div>
                     <div className="relative w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all ${
-                          (activeFleet?.collectionRecoveryRate ?? 0) >= 50
+                          activeFleet?.isCollectionCompliant
                             ? "bg-emerald-600"
                             : "bg-amber-500"
                         }`}
