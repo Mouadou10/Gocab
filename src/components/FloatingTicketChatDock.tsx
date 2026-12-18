@@ -1324,8 +1324,14 @@ export default function FloatingTicketChatDock({
       <NewTicketChatModal
         isOpen={showNewTicketModal}
         onClose={() => setShowNewTicketModal(false)}
-        onCreated={async (ticketId, duplicateReused) => {
-          await fetchThreads();
+        onCreated={async (ticketId, duplicateReused, createdThread) => {
+          if (createdThread) {
+            setThreads((prev) =>
+              prev.some((t) => t.id === ticketId) ? prev : [createdThread, ...prev]
+            );
+          } else {
+            await fetchThreads();
+          }
           openChatTab(ticketId);
           notifyMutation("tickets");
           showToast(

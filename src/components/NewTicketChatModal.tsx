@@ -19,7 +19,7 @@ interface VehicleOption {
 interface NewTicketChatModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreated: (ticketId: string, duplicateReused?: boolean) => void;
+  onCreated: (ticketId: string, duplicateReused?: boolean, createdThread?: any) => void;
 }
 
 const TICKET_TYPES = [
@@ -152,7 +152,7 @@ export default function NewTicketChatModal({
       setNote("");
       setSelectedVehicleId("");
       setSearch("");
-      onCreated(data.ticketId, data.duplicateReused);
+      onCreated(data.ticketId, data.duplicateReused, data.thread);
       onClose();
     } catch (err: any) {
       setErrorMsg(err?.message || "Impossible de créer la discussion ticket.");

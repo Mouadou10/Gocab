@@ -2037,9 +2037,17 @@ export default function TicketChatMessenger({
       <NewTicketChatModal
         isOpen={showNewTicketModal}
         onClose={() => setShowNewTicketModal(false)}
-        onCreated={async (ticketId, duplicateReused) => {
-          await fetchThreads(true);
-          setActiveId(ticketId);
+        onCreated={async (ticketId, duplicateReused, createdThread) => {
+          if (createdThread) {
+            setThreads((prev) =>
+              prev.some((t) => t.id === ticketId) ? prev : [createdThread, ...prev]
+            );
+            setStatusFilter("ACTIVE");
+            setActiveId(ticketId);
+          } else {
+            await fetchThreads(true);
+            setActiveId(ticketId);
+          }
           notifyMutation("tickets");
           showToast(
             duplicateReused
