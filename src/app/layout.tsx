@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "react-hot-toast";
+import { Analytics } from "@vercel/analytics/next";
 import SessionProviderWrapper from "@/components/SessionProviderWrapper";
 import { LanguageProvider } from "@/context/LanguageContext";
 import { ThemeProvider } from "@/components/ThemeProvider";
@@ -110,6 +111,7 @@ export default function RootLayout({
             </LiveSyncProvider>
           </ThemeProvider>
         </SessionProviderWrapper>
+        <Analytics />
       </body>
     </html>
   );
