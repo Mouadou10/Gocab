@@ -7,33 +7,63 @@ export type AvatarTrait =
   | "STRATEGIST"
   | "PROTECTOR";
 
-export type AvatarFaceShape = "oval" | "round" | "sharp";
-export type AvatarExpression = "smile" | "confident" | "focused";
-export type AvatarEyebrowStyle = "natural" | "arched" | "bold";
+export type AvatarFaceShape = "oval" | "round" | "square" | "sharp";
+export type AvatarNoseStyle = "classic" | "button" | "strong" | "slim";
+export type AvatarExpression = "smile" | "confident" | "grin" | "focused";
+export type AvatarEyeShape = "almond" | "round" | "sharp" | "hooded";
+export type AvatarEyebrowStyle = "natural" | "arched" | "bold" | "sharp";
+export type AvatarEyelinerStyle = "none" | "natural" | "winged" | "smoky";
+
 export type AvatarHairStyle =
   | "bob_streak"
   | "waves"
   | "ponytail"
+  | "bun"
+  | "straight_lob"
   | "curly"
+  | "hijab"
+  | "hijab_satin"
   | "fade"
+  | "slick_back"
   | "side_part"
-  | "buzz"
-  | "hijab";
+  | "pompadour"
+  | "medium_wavy"
+  | "buzz";
+
+export type AvatarBeardStyle =
+  | "none"
+  | "stubble"
+  | "goatee"
+  | "short_boxed"
+  | "full_beard"
+  | "mustache_goatee";
 
 export type AvatarOutfitStyle =
-  | "patterned"
+  | "suit_tie"
   | "blazer"
   | "gocab_polo"
+  | "open_shirt"
+  | "turtleneck"
   | "hoodie"
-  | "shirt";
+  | "patterned"
+  | "bomber";
+
+export type AvatarEyewear =
+  | "none"
+  | "round_glasses"
+  | "square_glasses"
+  | "aviators"
+  | "sunglasses";
 
 export type AvatarAccessory =
   | "none"
   | "hoops"
+  | "pearls"
   | "choker"
-  | "glasses"
-  | "sunglasses"
-  | "headset";
+  | "chain"
+  | "headset"
+  | "earbuds"
+  | "cap";
 
 export interface AgentAvatarConfig {
   gender: AvatarGender;
@@ -42,16 +72,28 @@ export interface AgentAvatarConfig {
   desiredLife: string;
   skinTone: string;
   skinGlow: number;
+  blushIntensity: number;
   faceShape: AvatarFaceShape;
+  jawWidth: number; // 0..100
+  noseStyle: AvatarNoseStyle;
   expression: AvatarExpression;
+  lipColor: string;
   freckles: boolean;
+  beautyMark: boolean;
+  eyeShape: AvatarEyeShape;
+  eyeSize: number; // 0..100
   eyeColor: string;
   eyebrowStyle: AvatarEyebrowStyle;
+  eyeliner: AvatarEyelinerStyle;
   hairStyle: AvatarHairStyle;
   hairColor: string;
   hairHighlightColor: string;
+  beardStyle: AvatarBeardStyle;
+  beardColor: string;
   outfitStyle: AvatarOutfitStyle;
   outfitColor: string;
+  outfitAccentColor: string;
+  eyewear: AvatarEyewear;
   accessory: AvatarAccessory;
   signatureColor: string;
   updatedAt?: string;
@@ -81,18 +123,15 @@ export function getDefaultSignatureColorForAgent(
   name?: string | null
 ): string {
   const key = `${email || ""} ${name || ""}`.toLowerCase();
-  // Distinct degrees of pink for Kaoutar, Nour, Salma (high perceptual deltaE > 32)
-  if (key.includes("kaoutar")) return "#F472B6"; // Soft Rose Pink
-  if (key.includes("nour")) return "#A21CAF"; // Deep Magenta / Plum Pink
-  if (key.includes("salma")) return "#E11D48"; // Vibrant Crimson / Berry Pink
-  // Distinct signature colors for other core team members
+  if (key.includes("kaoutar")) return "#F472B6";
+  if (key.includes("nour")) return "#A21CAF";
+  if (key.includes("salma")) return "#E11D48";
   if (key.includes("mouad")) return "#1E3A5F";
   if (key.includes("aziz")) return "#2563EB";
   if (key.includes("mehdi")) return "#D97706";
   if (key.includes("hamza")) return "#059669";
   if (key.includes("ayoub")) return "#0D9488";
 
-  // Deterministic fallback from non-pink palette
   const nonPinkPool = AGENT_COLOR_PALETTE.slice(3).map((c) => c.hex);
   let hash = 0;
   for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) | 0;
@@ -127,7 +166,6 @@ function rgbToLab(r: number, g: number, b: number): [number, number, number] {
   return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
 }
 
-/** Perceptual color distance (CIE76 Delta-E). Values < 22 are visually too close. */
 export function colorDeltaE(hexA: string, hexB: string): number {
   const a = hexToRgb(hexA);
   const b = hexToRgb(hexB);
@@ -166,91 +204,234 @@ export const DEFAULT_AVATAR_CONFIG: AgentAvatarConfig = {
   desiredLife: "Top Performer GoCab",
   skinTone: "#F1C9AE",
   skinGlow: 35,
+  blushIntensity: 35,
   faceShape: "oval",
+  jawWidth: 50,
+  noseStyle: "classic",
   expression: "confident",
-  freckles: true,
+  lipColor: "#C96A63",
+  freckles: false,
+  beautyMark: false,
+  eyeShape: "almond",
+  eyeSize: 55,
   eyeColor: "#6B8FA3",
   eyebrowStyle: "natural",
+  eyeliner: "natural",
   hairStyle: "bob_streak",
   hairColor: "#1C1E26",
   hairHighlightColor: "#E8A4AE",
-  outfitStyle: "patterned",
-  outfitColor: "#E8B4BC",
+  beardStyle: "none",
+  beardColor: "#1C1E26",
+  outfitStyle: "blazer",
+  outfitColor: "#1E3A5F",
+  outfitAccentColor: "#F59E0B",
+  eyewear: "none",
   accessory: "hoops",
-  signatureColor: "#2563EB",
+  signatureColor: "#F472B6",
 };
+
+export function getDefaultAvatarForUser(
+  email?: string | null,
+  name?: string | null
+): AgentAvatarConfig {
+  const key = `${email || ""} ${name || ""}`.toLowerCase();
+  const isFemale =
+    key.includes("kaoutar") ||
+    key.includes("nour") ||
+    key.includes("salma") ||
+    key.includes("fatima") ||
+    key.includes("sara");
+  const sigColor = getDefaultSignatureColorForAgent(email, name);
+
+  if (!isFemale) {
+    return {
+      ...DEFAULT_AVATAR_CONFIG,
+      gender: "male",
+      trait: key.includes("mouad") ? "STRATEGIST" : key.includes("hamza") || key.includes("ayoub") ? "PROTECTOR" : "CLOSER",
+      desiredLife: key.includes("mouad") ? "Excellence Opérationnelle" : "Top Performer GoCab",
+      skinTone: "#D8A17A",
+      faceShape: "square",
+      jawWidth: 62,
+      noseStyle: "strong",
+      lipColor: "#A96B5E",
+      eyeShape: "almond",
+      eyeSize: 48,
+      eyeColor: "#3D2B1F",
+      eyebrowStyle: "bold",
+      eyeliner: "none",
+      hairStyle: "fade",
+      hairColor: "#1C1E26",
+      hairHighlightColor: "#38BDF8",
+      beardStyle: "short_boxed",
+      beardColor: "#1C1E26",
+      outfitStyle: key.includes("mouad") ? "suit_tie" : "gocab_polo",
+      outfitColor: "#1E3A5F",
+      outfitAccentColor: "#F59E0B",
+      eyewear: "none",
+      accessory: "none",
+      signatureColor: sigColor,
+    };
+  }
+
+  return {
+    ...DEFAULT_AVATAR_CONFIG,
+    gender: "female",
+    hairStyle: key.includes("salma") ? "waves" : "bob_streak",
+    hairHighlightColor: sigColor,
+    signatureColor: sigColor,
+  };
+}
 
 export const AVATAR_PRESETS: {
   id: string;
   label: string;
+  gender: AvatarGender;
   config: Partial<AgentAvatarConfig>;
 }[] = [
   {
+    id: "exec_director",
+    label: "Executive Director",
+    gender: "male",
+    config: {
+      gender: "male",
+      faceShape: "square",
+      jawWidth: 64,
+      hairStyle: "side_part",
+      hairColor: "#1C1E26",
+      hairHighlightColor: "#94A3B8",
+      beardStyle: "short_boxed",
+      beardColor: "#1C1E26",
+      skinTone: "#D8A17A",
+      eyeColor: "#3D2B1F",
+      eyebrowStyle: "bold",
+      eyeliner: "none",
+      outfitStyle: "suit_tie",
+      outfitColor: "#1E3A5F",
+      outfitAccentColor: "#F59E0B",
+      eyewear: "square_glasses",
+      accessory: "none",
+      trait: "STRATEGIST",
+    },
+  },
+  {
+    id: "casablanca_closer",
+    label: "Casa Closer",
+    gender: "male",
+    config: {
+      gender: "male",
+      faceShape: "sharp",
+      jawWidth: 58,
+      hairStyle: "fade",
+      hairColor: "#1B1B1F",
+      hairHighlightColor: "#38BDF8",
+      beardStyle: "stubble",
+      beardColor: "#1B1B1F",
+      skinTone: "#E2B290",
+      eyeColor: "#2E4033",
+      eyebrowStyle: "sharp",
+      eyeliner: "none",
+      outfitStyle: "open_shirt",
+      outfitColor: "#0F172A",
+      outfitAccentColor: "#38BDF8",
+      eyewear: "aviators",
+      accessory: "chain",
+      trait: "CLOSER",
+    },
+  },
+  {
+    id: "fleet_commander",
+    label: "Fleet Commander",
+    gender: "male",
+    config: {
+      gender: "male",
+      faceShape: "square",
+      jawWidth: 68,
+      hairStyle: "pompadour",
+      hairColor: "#2B211B",
+      hairHighlightColor: "#FBBF24",
+      beardStyle: "full_beard",
+      beardColor: "#2B211B",
+      skinTone: "#C88C64",
+      eyeColor: "#3D2B1F",
+      eyebrowStyle: "bold",
+      eyeliner: "none",
+      outfitStyle: "gocab_polo",
+      outfitColor: "#059669",
+      outfitAccentColor: "#FFFFFF",
+      eyewear: "none",
+      accessory: "headset",
+      trait: "PROTECTOR",
+    },
+  },
+  {
     id: "zoi_rose",
     label: "Zoi Rose Streak",
+    gender: "female",
     config: {
       gender: "female",
+      faceShape: "oval",
+      jawWidth: 46,
       hairStyle: "bob_streak",
       hairColor: "#1C1E26",
       hairHighlightColor: "#E8A4AE",
+      beardStyle: "none",
       skinTone: "#F1C9AE",
       eyeColor: "#6B8FA3",
+      eyebrowStyle: "arched",
+      eyeliner: "winged",
       outfitStyle: "patterned",
       outfitColor: "#E8B4BC",
+      eyewear: "none",
       accessory: "hoops",
       freckles: true,
       trait: "PERFECTIONIST",
     },
   },
   {
-    id: "casablanca_closer",
-    label: "Casa Closer",
-    config: {
-      gender: "male",
-      hairStyle: "fade",
-      hairColor: "#1B1B1F",
-      hairHighlightColor: "#38BDF8",
-      skinTone: "#D8A17A",
-      eyeColor: "#3D2B1F",
-      outfitStyle: "blazer",
-      outfitColor: "#1E3A5F",
-      accessory: "glasses",
-      freckles: false,
-      trait: "CLOSER",
-    },
-  },
-  {
-    id: "atlas_strategist",
-    label: "Atlas Strategist",
+    id: "atlas_hijab",
+    label: "Atlas Chic (Hijab)",
+    gender: "female",
     config: {
       gender: "female",
-      hairStyle: "hijab",
-      hairColor: "#1E3A5F",
+      faceShape: "oval",
+      jawWidth: 45,
+      hairStyle: "hijab_satin",
+      hairColor: "#A21CAF",
       hairHighlightColor: "#F59E0B",
+      beardStyle: "none",
       skinTone: "#E6B898",
       eyeColor: "#4A3525",
+      eyebrowStyle: "arched",
+      eyeliner: "winged",
       outfitStyle: "blazer",
       outfitColor: "#0F172A",
-      accessory: "glasses",
-      freckles: false,
+      eyewear: "round_glasses",
+      accessory: "pearls",
       trait: "STRATEGIST",
     },
   },
   {
-    id: "fleet_commander",
-    label: "Fleet Commander",
+    id: "modern_waves",
+    label: "Glam Closer",
+    gender: "female",
     config: {
-      gender: "male",
-      hairStyle: "side_part",
-      hairColor: "#2C221E",
-      hairHighlightColor: "#FBBF24",
-      skinTone: "#C68B59",
-      eyeColor: "#2E4033",
-      outfitStyle: "gocab_polo",
-      outfitColor: "#059669",
-      accessory: "headset",
-      freckles: false,
-      trait: "PROTECTOR",
+      gender: "female",
+      faceShape: "oval",
+      jawWidth: 44,
+      hairStyle: "waves",
+      hairColor: "#4A3222",
+      hairHighlightColor: "#E2C07D",
+      beardStyle: "none",
+      skinTone: "#ECC1A3",
+      eyeColor: "#3B6E5C",
+      eyebrowStyle: "arched",
+      eyeliner: "smoky",
+      outfitStyle: "turtleneck",
+      outfitColor: "#E11D48",
+      eyewear: "none",
+      accessory: "hoops",
+      beautyMark: true,
+      trait: "CLOSER",
     },
   },
 ];
@@ -264,20 +445,25 @@ export const SKIN_TONE_GRID: string[] = [
 
 export const HAIR_COLORS: string[] = [
   "#1C1E26", "#2B211B", "#4A3222", "#7C4D2B", "#B8844A", "#E2C07D",
-  "#8C2D38", "#3B4B6B", "#4F6D5A", "#CBD5E1",
+  "#8C2D38", "#A21CAF", "#1E3A5F", "#4F6D5A", "#CBD5E1",
 ];
 
 export const HIGHLIGHT_COLORS: string[] = [
-  "#E8A4AE", "#F59E0B", "#38BDF8", "#A78BFA", "#34D399", "#FB7185",
-  "#FDE047", "#FFFFFF", "#1C1E26",
+  "#E8A4AE", "#F472B6", "#F59E0B", "#38BDF8", "#A78BFA", "#34D399",
+  "#FB7185", "#FDE047", "#94A3B8", "#FFFFFF", "#1C1E26",
 ];
 
 export const EYE_COLORS: string[] = [
-  "#3D2B1F", "#5C4033", "#6B8FA3", "#3B6E5C", "#4B5563", "#7C5295", "#2563EB",
+  "#3D2B1F", "#5C4033", "#6B8FA3", "#3B6E5C", "#4B5563", "#7C5295", "#2563EB", "#0F766E",
+];
+
+export const LIP_COLORS: string[] = [
+  "#A96B5E", "#C96A63", "#D97777", "#B83B5E", "#8B2635", "#D48C70", "#9A5B4C",
 ];
 
 export const OUTFIT_COLORS: string[] = [
-  "#E8B4BC", "#1E3A5F", "#0F172A", "#059669", "#4F46E5", "#D97706", "#DC2626", "#F8FAFC",
+  "#1E3A5F", "#0F172A", "#059669", "#2563EB", "#E11D48", "#E8B4BC",
+  "#4F46E5", "#D97706", "#DC2626", "#475569", "#F8FAFC",
 ];
 
 export const TRAIT_METADATA: Record<

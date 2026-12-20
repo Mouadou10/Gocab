@@ -14,6 +14,7 @@ import {
   Scissors,
   Shirt,
   Glasses,
+  Smile,
   X,
 } from "lucide-react";
 import toast from "react-hot-toast";
@@ -22,25 +23,41 @@ import {
   AgentAvatarConfig,
   AvatarAccessory,
   AvatarAgeGroup,
+  AvatarBeardStyle,
   AvatarEyebrowStyle,
+  AvatarEyelinerStyle,
+  AvatarEyeShape,
+  AvatarEyewear,
   AvatarExpression,
   AvatarFaceShape,
   AvatarHairStyle,
+  AvatarNoseStyle,
   AvatarOutfitStyle,
   AvatarTrait,
+  AGENT_COLOR_PALETTE,
   AVATAR_PRESETS,
   DEFAULT_AVATAR_CONFIG,
-  AGENT_COLOR_PALETTE,
   EYE_COLORS,
   HAIR_COLORS,
   HIGHLIGHT_COLORS,
+  LIP_COLORS,
   OUTFIT_COLORS,
   SKIN_TONE_GRID,
   TRAIT_METADATA,
+  getDefaultAvatarForUser,
+  pickDarijaMotivation,
   validateUniqueAgentColor,
 } from "@/lib/agent-avatar";
 
-type StudioTab = "PRESETS" | "SKIN" | "HAIR" | "FACE" | "EYES" | "OUTFIT" | "ACCESSORIES";
+type StudioTab =
+  | "PRESETS"
+  | "SKIN"
+  | "HAIR"
+  | "BEARD"
+  | "FACE"
+  | "EYES"
+  | "OUTFIT"
+  | "ACCESSORIES";
 
 export interface TakenAgentColor {
   id: string;
@@ -51,11 +68,12 @@ export interface TakenAgentColor {
 
 interface AgentAvatarStudioModalProps {
   isOpen: boolean;
-  forced?: boolean; // True on first login until agent saves an avatar
+  forced?: boolean;
   initialConfig?: AgentAvatarConfig | null;
   defaultSignatureColor?: string;
   takenColors?: TakenAgentColor[];
   agentName?: string;
+  agentEmail?: string;
   agentRole?: string;
   onClose?: () => void;
   onSaved: (config: AgentAvatarConfig) => void;
@@ -68,31 +86,37 @@ export default function AgentAvatarStudioModal({
   defaultSignatureColor,
   takenColors = [],
   agentName = "Agent GoCab",
+  agentEmail = "",
   agentRole = "CRM",
   onClose,
   onSaved,
 }: AgentAvatarStudioModalProps) {
   const [config, setConfig] = useState<AgentAvatarConfig>(() => ({
-    ...DEFAULT_AVATAR_CONFIG,
+    ...getDefaultAvatarForUser(agentEmail, agentName),
     ...(defaultSignatureColor ? { signatureColor: defaultSignatureColor } : {}),
     ...(initialConfig || {}),
   }));
-  const [activeTab, setActiveTab] = useState<StudioTab>("SKIN");
+  const [activeTab, setActiveTab] = useState<StudioTab>("PRESETS");
   const [isSaving, setIsSaving] = useState(false);
   const [look, setLook] = useState({ x: 0, y: 0 });
+  const [previewDarija, setPreviewDarija] = useState<string | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    const base = getDefaultAvatarForUser(agentEmail, agentName);
     if (initialConfig) {
       setConfig({
-        ...DEFAULT_AVATAR_CONFIG,
+        ...base,
         ...(defaultSignatureColor ? { signatureColor: defaultSignatureColor } : {}),
         ...initialConfig,
       });
-    } else if (defaultSignatureColor) {
-      setConfig((prev) => ({ ...prev, signatureColor: defaultSignatureColor }));
+    } else {
+      setConfig({
+        ...base,
+        ...(defaultSignatureColor ? { signatureColor: defaultSignatureColor } : {}),
+      });
     }
-  }, [initialConfig, defaultSignatureColor]);
+  }, [initialConfig, defaultSignatureColor, agentEmail, agentName]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -118,34 +142,50 @@ export default function AgentAvatarStudioModal({
     takenColors.map((t) => ({ name: t.name, color: t.color }))
   );
 
+  const toggleGender = () => {
+    setConfig((c) => {
+      const nextGender = c.gender === "female" ? "male" : "female";
+      return {
+        ...c,
+        gender: nextGender,
+        hairStyle: nextGender === "male" ? "fade" : "bob_streak",
+        beardStyle: nextGender === "male" ? "short_boxed" : "none",
+        eyeliner: nextGender === "male" ? "none" : "natural",
+        outfitStyle: nextGender === "male" ? "suit_tie" : "blazer",
+        accessory: nextGender === "male" ? "none" : "hoops",
+      };
+    });
+  };
+
   const handleRandomize = () => {
     const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
-    const hairStyles: AvatarHairStyle[] = [
-      "bob_streak",
-      "waves",
-      "ponytail",
-      "curly",
-      "fade",
-      "side_part",
-      "buzz",
-      "hijab",
-    ];
-    const outfits: AvatarOutfitStyle[] = ["patterned", "blazer", "gocab_polo", "hoodie", "shirt"];
-    const accessories: AvatarAccessory[] = ["none", "hoops", "choker", "glasses", "sunglasses", "headset"];
-    const expressions: AvatarExpression[] = ["smile", "confident", "focused"];
+    const maleHairs: AvatarHairStyle[] = ["fade", "slick_back", "side_part", "pompadour", "medium_wavy", "buzz", "curly"];
+    const femaleHairs: AvatarHairStyle[] = ["bob_streak", "waves", "ponytail", "bun", "straight_lob", "curly", "hijab", "hijab_satin"];
+    const beards: AvatarBeardStyle[] = ["none", "stubble", "goatee", "short_boxed", "full_beard", "mustache_goatee"];
+    const outfits: AvatarOutfitStyle[] = ["suit_tie", "blazer", "gocab_polo", "open_shirt", "turtleneck", "hoodie", "bomber", "patterned"];
+    const eyewearList: AvatarEyewear[] = ["none", "none", "round_glasses", "square_glasses", "aviators", "sunglasses"];
+    const maleAcc: AvatarAccessory[] = ["none", "none", "chain", "headset", "earbuds", "cap"];
+    const femaleAcc: AvatarAccessory[] = ["none", "hoops", "pearls", "choker", "headset", "earbuds"];
+    const expressions: AvatarExpression[] = ["smile", "confident", "grin", "focused"];
+    const hairCol = pick(HAIR_COLORS);
+
     setConfig((prev) => ({
       ...prev,
       skinTone: pick(SKIN_TONE_GRID),
-      hairStyle: pick(hairStyles),
-      hairColor: pick(HAIR_COLORS),
+      hairStyle: prev.gender === "male" ? pick(maleHairs) : pick(femaleHairs),
+      hairColor: hairCol,
       hairHighlightColor: pick(HIGHLIGHT_COLORS),
+      beardStyle: prev.gender === "male" ? pick(beards) : "none",
+      beardColor: hairCol,
       eyeColor: pick(EYE_COLORS),
+      eyeliner: prev.gender === "female" ? pick(["none", "natural", "winged", "smoky"]) : "none",
       outfitStyle: pick(outfits),
       outfitColor: pick(OUTFIT_COLORS),
-      accessory: pick(accessories),
+      eyewear: pick(eyewearList),
+      accessory: prev.gender === "male" ? pick(maleAcc) : pick(femaleAcc),
       expression: pick(expressions),
       trait: pick(traitKeys),
-      freckles: Math.random() > 0.5,
+      freckles: Math.random() > 0.7,
     }));
   };
 
@@ -181,13 +221,13 @@ export default function AgentAvatarStudioModal({
   return (
     <div
       ref={stageRef}
-      className="fixed inset-0 z-[100] flex flex-col justify-between overflow-hidden bg-gradient-to-br from-[#646B78] via-[#8A919E] to-[#525864] text-white select-none"
+      className="fixed inset-0 z-[100] flex flex-col justify-between overflow-hidden bg-gradient-to-br from-[#5D6470] via-[#838A96] to-[#4A505C] text-white select-none"
     >
       {/* Studio Soft Spotlight */}
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_46%,rgba(255,255,255,0.38)_0%,rgba(255,255,255,0.08)_42%,rgba(15,23,42,0.42)_100%)]" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_46%,rgba(255,255,255,0.38)_0%,rgba(255,255,255,0.08)_42%,rgba(15,23,42,0.45)_100%)]" />
 
       {/* === TOP STUDIO BAR === */}
-      <header className="relative z-10 flex items-center justify-between px-4 sm:px-7 py-3.5">
+      <header className="relative z-10 flex items-center justify-between px-4 sm:px-7 py-3">
         <div className="flex items-center gap-3">
           {!forced && onClose ? (
             <button
@@ -209,18 +249,17 @@ export default function AgentAvatarStudioModal({
               GoCab Avatar Studio · {agentName}
             </h2>
             <p className="text-[11px] text-white/70">
-              Personnalisez votre compagnon CRM ({agentRole}) — il vous suivra partout !
+              Studio Complet Homme &amp; Femme ({agentRole}) — votre avatar vous suit partout !
             </p>
           </div>
         </div>
 
-        {/* Center Floating Tools (like inZOI top pill) */}
+        {/* Center Floating Tools */}
         <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/25 backdrop-blur-md border border-white/15">
           <button
             type="button"
             onClick={handleRandomize}
             className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hover:bg-white/15 text-xs font-semibold transition-colors cursor-pointer"
-            title="Style aléatoire"
           >
             <Shuffle className="w-3.5 h-3.5" />
             <span>Aléatoire</span>
@@ -228,9 +267,13 @@ export default function AgentAvatarStudioModal({
           <span className="w-px h-4 bg-white/20" />
           <button
             type="button"
-            onClick={() => setConfig(DEFAULT_AVATAR_CONFIG)}
+            onClick={() =>
+              setConfig({
+                ...getDefaultAvatarForUser(agentEmail, agentName),
+                ...(defaultSignatureColor ? { signatureColor: defaultSignatureColor } : {}),
+              })
+            }
             className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hover:bg-white/15 text-xs font-semibold transition-colors cursor-pointer"
-            title="Réinitialiser"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset</span>
@@ -249,13 +292,13 @@ export default function AgentAvatarStudioModal({
       </header>
 
       {/* === MAIN 3-COLUMN STUDIO BODY === */}
-      <div className="relative z-10 flex-1 grid grid-cols-1 lg:grid-cols-12 items-center gap-4 px-4 sm:px-7 overflow-y-auto py-2">
-        {/* LEFT PANEL: Profile, Traits Tarot Card, Desired Life */}
-        <aside className="lg:col-span-3 space-y-3 max-w-xs w-full mx-auto lg:mx-0">
+      <div className="relative z-10 flex-1 grid grid-cols-1 lg:grid-cols-12 items-center gap-4 px-4 sm:px-7 overflow-y-auto py-1">
+        {/* LEFT PANEL */}
+        <aside className="lg:col-span-3 space-y-2.5 max-w-xs w-full mx-auto lg:mx-0">
           {/* Profile Card */}
-          <div className="rounded-2xl bg-black/25 backdrop-blur-xl border border-white/15 p-4 space-y-3">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-white/85">
+          <div className="rounded-2xl bg-black/25 backdrop-blur-xl border border-white/15 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-white/85">
                 Profile
               </span>
               <span className="text-[11px] font-mono text-sky-200">{agentName}</span>
@@ -263,7 +306,7 @@ export default function AgentAvatarStudioModal({
 
             <div className="flex items-center justify-between text-xs">
               <span className="text-white/70">Age Group</span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 {(["young", "pro", "senior"] as AvatarAgeGroup[]).map((ag) => (
                   <button
                     key={ag}
@@ -284,61 +327,36 @@ export default function AgentAvatarStudioModal({
             <div className="flex items-center justify-between text-xs">
               <span className="text-white/70">Gender</span>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setConfig((c) => ({
-                      ...c,
-                      gender: c.gender === "female" ? "male" : "female",
-                      hairStyle: c.gender === "female" ? "fade" : "bob_streak",
-                    }))
-                  }
-                  className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
-                >
+                <button type="button" onClick={toggleGender} className="p-1 rounded-full hover:bg-white/15 cursor-pointer">
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
-                <span className="w-14 text-center font-bold capitalize">{config.gender}</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setConfig((c) => ({
-                      ...c,
-                      gender: c.gender === "female" ? "male" : "female",
-                      hairStyle: c.gender === "female" ? "fade" : "bob_streak",
-                    }))
-                  }
-                  className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
-                >
+                <span className="w-14 text-center font-bold capitalize">
+                  {config.gender === "male" ? "Male" : "Female"}
+                </span>
+                <button type="button" onClick={toggleGender} className="p-1 rounded-full hover:bg-white/15 cursor-pointer">
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
           </div>
 
-          {/* Traits Tarot-Style Card */}
-          <div className="rounded-2xl bg-black/25 backdrop-blur-xl border border-white/15 p-4 space-y-2.5">
+          {/* Traits Tarot Card */}
+          <div className="rounded-2xl bg-black/25 backdrop-blur-xl border border-white/15 p-3.5 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-white/85">
-                Traits
-              </span>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-white/85">Traits</span>
               <span className="text-[10px] text-amber-200/90">Darija Persona</span>
             </div>
 
-            <div className="flex items-center gap-3">
-              <div className="w-14 h-20 rounded-xl bg-gradient-to-b from-[#D7C4B0] to-[#A48B73] border border-amber-100/50 flex flex-col items-center justify-center shadow-inner shrink-0">
-                <span className="text-2xl">{currentTrait.emoji}</span>
+            <div className="flex items-center gap-2.5">
+              <div className="w-12 h-16 rounded-xl bg-gradient-to-b from-[#D7C4B0] to-[#A48B73] border border-amber-100/50 flex items-center justify-center shadow-inner shrink-0">
+                <span className="text-xl">{currentTrait.emoji}</span>
               </div>
-              <div className="space-y-1 min-w-0">
+              <div className="space-y-0.5 min-w-0">
                 <p className="text-[10px] text-white/75 leading-tight">{currentTrait.subtitle}</p>
-                <h4 className="text-base font-black text-white leading-tight">
-                  {currentTrait.title}
-                </h4>
+                <h4 className="text-sm font-black text-white leading-tight">{currentTrait.title}</h4>
                 <div className="flex flex-wrap gap-1 pt-0.5">
                   {currentTrait.tags.map((t) => (
-                    <span
-                      key={t}
-                      className="text-[9px] px-1.5 py-0.5 rounded bg-white/10 text-white/85 font-semibold"
-                    >
+                    <span key={t} className="text-[9px] px-1.5 py-0.5 rounded bg-white/10 text-white/85 font-semibold">
                       {t}
                     </span>
                   ))}
@@ -346,16 +364,14 @@ export default function AgentAvatarStudioModal({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1 pt-1">
+            <div className="flex flex-wrap gap-1">
               {traitKeys.map((tk) => (
                 <button
                   key={tk}
                   type="button"
                   onClick={() => setConfig((c) => ({ ...c, trait: tk }))}
-                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
-                    config.trait === tk
-                      ? "bg-amber-300 text-slate-950"
-                      : "bg-white/10 text-white/80 hover:bg-white/20"
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                    config.trait === tk ? "bg-amber-300 text-slate-950" : "bg-white/10 text-white/80 hover:bg-white/20"
                   }`}
                 >
                   {TRAIT_METADATA[tk].emoji} {TRAIT_METADATA[tk].title}
@@ -365,7 +381,7 @@ export default function AgentAvatarStudioModal({
           </div>
 
           {/* Desired Life / Motto */}
-          <div className="rounded-2xl bg-black/25 backdrop-blur-xl border border-white/15 p-3.5 space-y-1.5">
+          <div className="rounded-2xl bg-black/25 backdrop-blur-xl border border-white/15 p-3 space-y-1">
             <span className="text-[10px] font-bold uppercase tracking-wider text-white/75 block">
               Desired Goal / Motto
             </span>
@@ -379,15 +395,12 @@ export default function AgentAvatarStudioModal({
           </div>
 
           {/* Unique Chat Signature Color Picker */}
-          <div className="rounded-2xl bg-black/25 backdrop-blur-xl border border-white/15 p-3.5 space-y-2">
+          <div className="rounded-2xl bg-black/25 backdrop-blur-xl border border-white/15 p-3 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold uppercase tracking-wider text-white/75">
                 Couleur Unique Chat
               </span>
-              <span
-                className="w-4 h-4 rounded-full border border-white/60"
-                style={{ backgroundColor: config.signatureColor }}
-              />
+              <span className="w-4 h-4 rounded-full border border-white/60" style={{ backgroundColor: config.signatureColor }} />
             </div>
 
             <div className="flex flex-wrap gap-1.5">
@@ -396,15 +409,14 @@ export default function AgentAvatarStudioModal({
                   swatch.hex,
                   takenColors.map((t) => ({ name: t.name, color: t.color }))
                 );
-                const isSelected =
-                  config.signatureColor.toUpperCase() === swatch.hex.toUpperCase();
+                const isSelected = config.signatureColor.toUpperCase() === swatch.hex.toUpperCase();
                 return (
                   <button
                     key={swatch.hex}
                     type="button"
                     disabled={!check.ok}
                     onClick={() => setConfig((c) => ({ ...c, signatureColor: swatch.hex }))}
-                    className={`relative w-6 h-6 rounded-full border transition-all ${
+                    className={`relative w-5 h-5 rounded-full border transition-all ${
                       isSelected
                         ? "ring-2 ring-white scale-110 border-white cursor-pointer"
                         : check.ok
@@ -412,26 +424,20 @@ export default function AgentAvatarStudioModal({
                         : "border-white/15 opacity-30 cursor-not-allowed"
                     }`}
                     style={{ backgroundColor: swatch.hex }}
-                    title={
-                      check.ok
-                        ? swatch.label
-                        : `Indisponible — trop proche de ${check.conflictName}`
-                    }
+                    title={check.ok ? swatch.label : `Indisponible — trop proche de ${check.conflictName}`}
                   />
                 );
               })}
 
               <label
-                className="w-6 h-6 rounded-full border border-white/50 bg-white/15 hover:bg-white/25 flex items-center justify-center text-[10px] font-bold cursor-pointer"
+                className="w-5 h-5 rounded-full border border-white/50 bg-white/15 hover:bg-white/25 flex items-center justify-center text-[10px] font-bold cursor-pointer"
                 title="Couleur personnalisée"
               >
                 +
                 <input
                   type="color"
                   value={config.signatureColor}
-                  onChange={(e) =>
-                    setConfig((c) => ({ ...c, signatureColor: e.target.value.toUpperCase() }))
-                  }
+                  onChange={(e) => setConfig((c) => ({ ...c, signatureColor: e.target.value.toUpperCase() }))}
                   className="sr-only"
                 />
               </label>
@@ -443,46 +449,54 @@ export default function AgentAvatarStudioModal({
               </p>
             ) : (
               <p className="text-[10px] text-emerald-200/90 leading-tight">
-                ✓ Couleur unique vérifiée (aucun conflit avec l&apos;équipe)
+                ✓ Couleur unique vérifiée
               </p>
             )}
           </div>
         </aside>
 
-        {/* CENTER STAGE: Live Mouse-Tracking Character */}
-        <div className="lg:col-span-5 flex flex-col items-center justify-center py-2">
-          <div className="relative flex items-center justify-center">
-            <AgentAvatarRenderer
-              config={config}
-              lookX={look.x}
-              lookY={look.y}
-              size={300}
-              interactiveTilt={true}
-            />
+        {/* CENTER STAGE */}
+        <div className="lg:col-span-5 flex flex-col items-center justify-center py-1 relative">
+          {previewDarija && (
+            <div
+              dir="rtl"
+              className="mb-2 max-w-xs rounded-2xl bg-white/95 text-slate-900 px-4 py-2 text-xs font-bold shadow-xl border border-white"
+            >
+              {previewDarija}
+            </div>
+          )}
+
+          <AgentAvatarRenderer config={config} lookX={look.x} lookY={look.y} size={310} interactiveTilt={true} />
+
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-[11px] text-white/75 font-medium">
+              Bougez la souris — suivi du regard en direct 👀
+            </span>
+            <button
+              type="button"
+              onClick={() => setPreviewDarija(pickDarijaMotivation(config.trait, agentName))}
+              className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-[10px] font-bold cursor-pointer transition-all"
+            >
+              ✨ Tester Darija
+            </button>
           </div>
-          <p className="mt-2 text-[11px] text-white/75 font-medium">
-            Bougez la souris — votre avatar suit votre regard en temps réel 👀
-          </p>
         </div>
 
-        {/* RIGHT PANEL: Context-Sensitive Customization Card (inZOI Palette Style) */}
-        <aside className="lg:col-span-4 w-full max-w-sm mx-auto lg:ml-auto rounded-3xl bg-white/95 text-slate-900 shadow-2xl border border-white p-5 space-y-4">
+        {/* RIGHT PANEL: Full Customization Inspector */}
+        <aside className="lg:col-span-4 w-full max-w-sm mx-auto lg:ml-auto rounded-3xl bg-white/95 text-slate-900 shadow-2xl border border-white p-5 space-y-4 max-h-[68vh] overflow-y-auto">
           <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
             <h3 className="text-sm font-black text-slate-900">
-              {activeTab === "PRESETS" && "Presets Rapides"}
-              {activeTab === "SKIN" && "Skin & Teint"}
-              {activeTab === "HAIR" && "Coiffure & Mèches"}
-              {activeTab === "FACE" && "Visage & Expression"}
-              {activeTab === "EYES" && "Yeux & Sourcils"}
-              {activeTab === "OUTFIT" && "Tenue GoCab"}
-              {activeTab === "ACCESSORIES" && "Accessoires"}
+              {activeTab === "PRESETS" && "Presets Homme & Femme"}
+              {activeTab === "SKIN" && "Peau, Teint & Éclat"}
+              {activeTab === "HAIR" && "Coiffures & Mèches (14 Styles)"}
+              {activeTab === "BEARD" && "Barbe & Moustache"}
+              {activeTab === "FACE" && "Visage, Nez & Lèvres"}
+              {activeTab === "EYES" && "Yeux, Sourcils & Maquillage"}
+              {activeTab === "OUTFIT" && "Tenues Professionnelles (8 Styles)"}
+              {activeTab === "ACCESSORIES" && "Lunettes, Bijoux & Tech"}
             </h3>
             {!forced && onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
+              <button type="button" onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             )}
@@ -497,10 +511,10 @@ export default function AgentAvatarStudioModal({
                   onClick={() => setConfig((c) => ({ ...c, ...preset.config }))}
                   className="p-3 rounded-2xl border border-slate-200 hover:border-sky-500 hover:bg-sky-50/50 text-left transition-all cursor-pointer"
                 >
-                  <span className="text-xs font-extrabold text-slate-900 block">
-                    {preset.label}
+                  <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                    {preset.gender === "male" ? "Homme" : "Femme"}
                   </span>
-                  <span className="text-[10px] text-slate-500">Appliquer le style</span>
+                  <span className="text-xs font-extrabold text-slate-900 block mt-1">{preset.label}</span>
                 </button>
               ))}
             </div>
@@ -515,18 +529,15 @@ export default function AgentAvatarStudioModal({
                     type="button"
                     onClick={() => setConfig((c) => ({ ...c, skinTone: hex }))}
                     className={`h-8 rounded-lg border transition-transform cursor-pointer ${
-                      config.skinTone === hex
-                        ? "ring-2 ring-sky-500 scale-105 border-white"
-                        : "border-slate-200 hover:scale-105"
+                      config.skinTone === hex ? "ring-2 ring-sky-500 scale-105 border-white" : "border-slate-200 hover:scale-105"
                     }`}
                     style={{ backgroundColor: hex }}
-                    title={hex}
                   />
                 ))}
               </div>
-              <div className="space-y-1.5 pt-1">
+              <div className="space-y-1.5">
                 <div className="flex justify-between text-xs font-bold text-slate-600">
-                  <span>Skin Glow</span>
+                  <span>Skin Glow (Lumière)</span>
                   <span className="font-mono text-slate-900">{config.skinGlow}</span>
                 </div>
                 <input
@@ -538,33 +549,45 @@ export default function AgentAvatarStudioModal({
                   className="w-full accent-sky-500 cursor-pointer"
                 />
               </div>
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs font-bold text-slate-600">
+                  <span>Blush (Joues)</span>
+                  <span className="font-mono text-slate-900">{config.blushIntensity}</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={config.blushIntensity}
+                  onChange={(e) => setConfig((c) => ({ ...c, blushIntensity: Number(e.target.value) }))}
+                  className="w-full accent-rose-500 cursor-pointer"
+                />
+              </div>
             </div>
           )}
 
           {activeTab === "HAIR" && (
             <div className="space-y-4">
               <div>
-                <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1.5">
-                  Style de Coiffure
+                <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1.5">
+                  Styles Homme
                 </span>
                 <div className="grid grid-cols-2 gap-1.5">
                   {(
                     [
-                      { id: "bob_streak", label: "Bob + Mèche" },
-                      { id: "waves", label: "Ondulé Long" },
-                      { id: "ponytail", label: "Queue de Cheval" },
-                      { id: "curly", label: "Bouclé" },
                       { id: "fade", label: "Dégradé (Fade)" },
+                      { id: "slick_back", label: "Coiffé Arrière" },
                       { id: "side_part", label: "Raie Latérale" },
+                      { id: "pompadour", label: "Pompadour" },
+                      { id: "medium_wavy", label: "Mi-Long Ondulé" },
                       { id: "buzz", label: "Court (Buzz)" },
-                      { id: "hijab", label: "Hijab Chic" },
                     ] as { id: AvatarHairStyle; label: string }[]
                   ).map((h) => (
                     <button
                       key={h.id}
                       type="button"
                       onClick={() => setConfig((c) => ({ ...c, hairStyle: h.id }))}
-                      className={`px-2.5 py-2 rounded-xl text-xs font-bold border text-left transition-all cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border text-left cursor-pointer ${
                         config.hairStyle === h.id
                           ? "bg-slate-900 text-white border-slate-900"
                           : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
@@ -577,7 +600,40 @@ export default function AgentAvatarStudioModal({
               </div>
 
               <div>
-                <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1.5">
+                <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1.5">
+                  Styles Femme &amp; Hijab
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: "bob_streak", label: "Bob + Mèche" },
+                      { id: "waves", label: "Longues Ondulations" },
+                      { id: "straight_lob", label: "Carré Lisse" },
+                      { id: "ponytail", label: "Queue de Cheval" },
+                      { id: "bun", label: "Chignon Élégant" },
+                      { id: "curly", label: "Bouclé Volumineux" },
+                      { id: "hijab", label: "Hijab Classique" },
+                      { id: "hijab_satin", label: "Hijab Satiné" },
+                    ] as { id: AvatarHairStyle; label: string }[]
+                  ).map((h) => (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => setConfig((c) => ({ ...c, hairStyle: h.id }))}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border text-left cursor-pointer ${
+                        config.hairStyle === h.id
+                          ? "bg-slate-900 text-white border-slate-900"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {h.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1.5">
                   Couleur Principale
                 </span>
                 <div className="flex flex-wrap gap-1.5">
@@ -586,7 +642,7 @@ export default function AgentAvatarStudioModal({
                       key={hex}
                       type="button"
                       onClick={() => setConfig((c) => ({ ...c, hairColor: hex }))}
-                      className={`w-7 h-7 rounded-full border cursor-pointer ${
+                      className={`w-6 h-6 rounded-full border cursor-pointer ${
                         config.hairColor === hex ? "ring-2 ring-sky-500 scale-110" : "border-slate-300"
                       }`}
                       style={{ backgroundColor: hex }}
@@ -596,8 +652,8 @@ export default function AgentAvatarStudioModal({
               </div>
 
               <div>
-                <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1.5">
-                  Mèche / Reflet (Highlight)
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1.5">
+                  Mèche / Reflet
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {HIGHLIGHT_COLORS.map((hex) => (
@@ -605,10 +661,56 @@ export default function AgentAvatarStudioModal({
                       key={hex}
                       type="button"
                       onClick={() => setConfig((c) => ({ ...c, hairHighlightColor: hex }))}
+                      className={`w-6 h-6 rounded-full border cursor-pointer ${
+                        config.hairHighlightColor === hex ? "ring-2 ring-sky-500 scale-110" : "border-slate-300"
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "BEARD" && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: "none", label: "Rasé de près" },
+                    { id: "stubble", label: "Barbe 3 Jours" },
+                    { id: "goatee", label: "Bouc" },
+                    { id: "mustache_goatee", label: "Moustache + Bouc" },
+                    { id: "short_boxed", label: "Barbe Soignée" },
+                    { id: "full_beard", label: "Barbe Complète" },
+                  ] as { id: AvatarBeardStyle; label: string }[]
+                ).map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setConfig((c) => ({ ...c, beardStyle: b.id }))}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold border text-left cursor-pointer ${
+                      config.beardStyle === b.id
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1.5">
+                  Couleur de Barbe
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {HAIR_COLORS.slice(0, 7).map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setConfig((c) => ({ ...c, beardColor: hex }))}
                       className={`w-7 h-7 rounded-full border cursor-pointer ${
-                        config.hairHighlightColor === hex
-                          ? "ring-2 ring-sky-500 scale-110"
-                          : "border-slate-300"
+                        config.beardColor === hex ? "ring-2 ring-sky-500 scale-110" : "border-slate-300"
                       }`}
                       style={{ backgroundColor: hex }}
                     />
@@ -619,21 +721,17 @@ export default function AgentAvatarStudioModal({
           )}
 
           {activeTab === "FACE" && (
-            <div className="space-y-4">
+            <div className="space-y-3.5">
               <div>
-                <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1.5">
-                  Forme du Visage
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["oval", "round", "sharp"] as AvatarFaceShape[]).map((fs) => (
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Forme du Visage</span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(["oval", "round", "square", "sharp"] as AvatarFaceShape[]).map((fs) => (
                     <button
                       key={fs}
                       type="button"
                       onClick={() => setConfig((c) => ({ ...c, faceShape: fs }))}
-                      className={`py-2 rounded-xl text-xs font-bold capitalize border cursor-pointer ${
-                        config.faceShape === fs
-                          ? "bg-slate-900 text-white border-slate-900"
-                          : "bg-slate-50 text-slate-700 border-slate-200"
+                      className={`py-1.5 rounded-xl text-[11px] font-bold capitalize border cursor-pointer ${
+                        config.faceShape === fs ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
                       }`}
                     >
                       {fs}
@@ -642,20 +740,49 @@ export default function AgentAvatarStudioModal({
                 </div>
               </div>
 
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs font-bold text-slate-600">
+                  <span>Largeur Mâchoire</span>
+                  <span className="font-mono text-slate-900">{config.jawWidth}</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={config.jawWidth}
+                  onChange={(e) => setConfig((c) => ({ ...c, jawWidth: Number(e.target.value) }))}
+                  className="w-full accent-sky-500 cursor-pointer"
+                />
+              </div>
+
               <div>
-                <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1.5">
-                  Expression
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["smile", "confident", "focused"] as AvatarExpression[]).map((ex) => (
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Nez</span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(["classic", "button", "strong", "slim"] as AvatarNoseStyle[]).map((ns) => (
+                    <button
+                      key={ns}
+                      type="button"
+                      onClick={() => setConfig((c) => ({ ...c, noseStyle: ns }))}
+                      className={`py-1.5 rounded-xl text-[11px] font-bold capitalize border cursor-pointer ${
+                        config.noseStyle === ns ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
+                      }`}
+                    >
+                      {ns}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Expression</span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(["smile", "confident", "grin", "focused"] as AvatarExpression[]).map((ex) => (
                     <button
                       key={ex}
                       type="button"
                       onClick={() => setConfig((c) => ({ ...c, expression: ex }))}
-                      className={`py-2 rounded-xl text-xs font-bold capitalize border cursor-pointer ${
-                        config.expression === ex
-                          ? "bg-slate-900 text-white border-slate-900"
-                          : "bg-slate-50 text-slate-700 border-slate-200"
+                      className={`py-1.5 rounded-xl text-[11px] font-bold capitalize border cursor-pointer ${
+                        config.expression === ex ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
                       }`}
                     >
                       {ex}
@@ -664,31 +791,90 @@ export default function AgentAvatarStudioModal({
                 </div>
               </div>
 
-              <label className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer">
-                <span className="text-xs font-bold text-slate-700">Taches de rousseur (Freckles)</span>
-                <input
-                  type="checkbox"
-                  checked={config.freckles}
-                  onChange={(e) => setConfig((c) => ({ ...c, freckles: e.target.checked }))}
-                  className="w-4 h-4 accent-sky-500"
-                />
-              </label>
+              <div>
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Couleur des Lèvres</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {LIP_COLORS.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setConfig((c) => ({ ...c, lipColor: hex }))}
+                      className={`w-6 h-6 rounded-full border cursor-pointer ${
+                        config.lipColor === hex ? "ring-2 ring-sky-500 scale-110" : "border-slate-300"
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer text-[11px] font-bold text-slate-700">
+                  <span>Freckles</span>
+                  <input
+                    type="checkbox"
+                    checked={config.freckles}
+                    onChange={(e) => setConfig((c) => ({ ...c, freckles: e.target.checked }))}
+                    className="accent-sky-500"
+                  />
+                </label>
+                <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer text-[11px] font-bold text-slate-700">
+                  <span>Grain de Beauté</span>
+                  <input
+                    type="checkbox"
+                    checked={config.beautyMark}
+                    onChange={(e) => setConfig((c) => ({ ...c, beautyMark: e.target.checked }))}
+                    className="accent-sky-500"
+                  />
+                </label>
+              </div>
             </div>
           )}
 
           {activeTab === "EYES" && (
-            <div className="space-y-4">
+            <div className="space-y-3.5">
               <div>
-                <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1.5">
-                  Couleur des Yeux
-                </span>
-                <div className="flex flex-wrap gap-2">
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Forme des Yeux</span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(["almond", "round", "sharp", "hooded"] as AvatarEyeShape[]).map((es) => (
+                    <button
+                      key={es}
+                      type="button"
+                      onClick={() => setConfig((c) => ({ ...c, eyeShape: es }))}
+                      className={`py-1.5 rounded-xl text-[11px] font-bold capitalize border cursor-pointer ${
+                        config.eyeShape === es ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
+                      }`}
+                    >
+                      {es}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs font-bold text-slate-600">
+                  <span>Taille des Yeux</span>
+                  <span className="font-mono text-slate-900">{config.eyeSize}</span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={90}
+                  value={config.eyeSize}
+                  onChange={(e) => setConfig((c) => ({ ...c, eyeSize: Number(e.target.value) }))}
+                  className="w-full accent-sky-500 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Couleur Iris</span>
+                <div className="flex flex-wrap gap-1.5">
                   {EYE_COLORS.map((hex) => (
                     <button
                       key={hex}
                       type="button"
                       onClick={() => setConfig((c) => ({ ...c, eyeColor: hex }))}
-                      className={`w-8 h-8 rounded-full border cursor-pointer ${
+                      className={`w-7 h-7 rounded-full border cursor-pointer ${
                         config.eyeColor === hex ? "ring-2 ring-sky-500 scale-110" : "border-slate-300"
                       }`}
                       style={{ backgroundColor: hex }}
@@ -698,22 +884,36 @@ export default function AgentAvatarStudioModal({
               </div>
 
               <div>
-                <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1.5">
-                  Style de Sourcils
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["natural", "arched", "bold"] as AvatarEyebrowStyle[]).map((eb) => (
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Sourcils</span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(["natural", "arched", "bold", "sharp"] as AvatarEyebrowStyle[]).map((eb) => (
                     <button
                       key={eb}
                       type="button"
                       onClick={() => setConfig((c) => ({ ...c, eyebrowStyle: eb }))}
-                      className={`py-2 rounded-xl text-xs font-bold capitalize border cursor-pointer ${
-                        config.eyebrowStyle === eb
-                          ? "bg-slate-900 text-white border-slate-900"
-                          : "bg-slate-50 text-slate-700 border-slate-200"
+                      className={`py-1.5 rounded-xl text-[11px] font-bold capitalize border cursor-pointer ${
+                        config.eyebrowStyle === eb ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
                       }`}
                     >
                       {eb}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Eyeliner / Maquillage</span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(["none", "natural", "winged", "smoky"] as AvatarEyelinerStyle[]).map((el) => (
+                    <button
+                      key={el}
+                      type="button"
+                      onClick={() => setConfig((c) => ({ ...c, eyeliner: el }))}
+                      className={`py-1.5 rounded-xl text-[11px] font-bold capitalize border cursor-pointer ${
+                        config.eyeliner === el ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-700 border-slate-200"
+                      }`}
+                    >
+                      {el}
                     </button>
                   ))}
                 </div>
@@ -723,21 +923,24 @@ export default function AgentAvatarStudioModal({
 
           {activeTab === "OUTFIT" && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
-                    { id: "patterned", label: "Style Zoi / Motif" },
+                    { id: "suit_tie", label: "Costume & Cravate" },
                     { id: "blazer", label: "Blazer Pro" },
                     { id: "gocab_polo", label: "Polo GoCab" },
+                    { id: "open_shirt", label: "Chemise Ouverte" },
+                    { id: "turtleneck", label: "Col Roulé" },
                     { id: "hoodie", label: "Hoodie Casual" },
-                    { id: "shirt", label: "Chemise" },
+                    { id: "bomber", label: "Veste Bomber" },
+                    { id: "patterned", label: "Style Zoi Motif" },
                   ] as { id: AvatarOutfitStyle; label: string }[]
                 ).map((o) => (
                   <button
                     key={o.id}
                     type="button"
                     onClick={() => setConfig((c) => ({ ...c, outfitStyle: o.id }))}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold border text-left cursor-pointer ${
+                    className={`px-2.5 py-2 rounded-xl text-xs font-bold border text-left cursor-pointer ${
                       config.outfitStyle === o.id
                         ? "bg-slate-900 text-white border-slate-900"
                         : "bg-slate-50 text-slate-700 border-slate-200"
@@ -748,16 +951,14 @@ export default function AgentAvatarStudioModal({
                 ))}
               </div>
               <div>
-                <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1.5">
-                  Couleur de Tenue
-                </span>
-                <div className="flex flex-wrap gap-2">
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1.5">Couleur Principale</span>
+                <div className="flex flex-wrap gap-1.5">
                   {OUTFIT_COLORS.map((hex) => (
                     <button
                       key={hex}
                       type="button"
                       onClick={() => setConfig((c) => ({ ...c, outfitColor: hex }))}
-                      className={`w-7 h-7 rounded-full border cursor-pointer ${
+                      className={`w-6 h-6 rounded-full border cursor-pointer ${
                         config.outfitColor === hex ? "ring-2 ring-sky-500 scale-110" : "border-slate-300"
                       }`}
                       style={{ backgroundColor: hex }}
@@ -769,43 +970,81 @@ export default function AgentAvatarStudioModal({
           )}
 
           {activeTab === "ACCESSORIES" && (
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  { id: "none", label: "Aucun" },
-                  { id: "hoops", label: "Boucles d'oreilles" },
-                  { id: "choker", label: "Collier Choker" },
-                  { id: "glasses", label: "Lunettes Pro" },
-                  { id: "sunglasses", label: "Solaires" },
-                  { id: "headset", label: "Casque Call Center" },
-                ] as { id: AvatarAccessory; label: string }[]
-              ).map((acc) => (
-                <button
-                  key={acc.id}
-                  type="button"
-                  onClick={() => setConfig((c) => ({ ...c, accessory: acc.id }))}
-                  className={`px-3 py-2.5 rounded-xl text-xs font-bold border text-left cursor-pointer ${
-                    config.accessory === acc.id
-                      ? "bg-slate-900 text-white border-slate-900"
-                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                  }`}
-                >
-                  {acc.label}
-                </button>
-              ))}
+            <div className="space-y-4">
+              <div>
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1.5">Lunettes</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: "none", label: "Aucune" },
+                      { id: "round_glasses", label: "Lunettes Rondes" },
+                      { id: "square_glasses", label: "Lunettes Carrées" },
+                      { id: "aviators", label: "Aviators" },
+                      { id: "sunglasses", label: "Solaires Noires" },
+                    ] as { id: AvatarEyewear; label: string }[]
+                  ).map((ew) => (
+                    <button
+                      key={ew.id}
+                      type="button"
+                      onClick={() => setConfig((c) => ({ ...c, eyewear: ew.id }))}
+                      className={`px-2.5 py-2 rounded-xl text-xs font-bold border text-left cursor-pointer ${
+                        config.eyewear === ew.id
+                          ? "bg-slate-900 text-white border-slate-900"
+                          : "bg-slate-50 text-slate-700 border-slate-200"
+                      }`}
+                    >
+                      {ew.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1.5">
+                  Bijoux, Casque &amp; Casquette
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: "none", label: "Aucun" },
+                      { id: "hoops", label: "Boucles Créoles" },
+                      { id: "pearls", label: "Collier Perles" },
+                      { id: "choker", label: "Choker" },
+                      { id: "chain", label: "Chaîne Or" },
+                      { id: "headset", label: "Casque Call Center" },
+                      { id: "earbuds", label: "Écouteurs" },
+                      { id: "cap", label: "Casquette GoCab" },
+                    ] as { id: AvatarAccessory; label: string }[]
+                  ).map((acc) => (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      onClick={() => setConfig((c) => ({ ...c, accessory: acc.id }))}
+                      className={`px-2.5 py-2 rounded-xl text-xs font-bold border text-left cursor-pointer ${
+                        config.accessory === acc.id
+                          ? "bg-slate-900 text-white border-slate-900"
+                          : "bg-slate-50 text-slate-700 border-slate-200"
+                      }`}
+                    >
+                      {acc.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
         </aside>
       </div>
 
-      {/* === BOTTOM FLOATING CATEGORY DOCK (like inZOI bottom bar) === */}
-      <footer className="relative z-10 flex items-center justify-center gap-1.5 px-4 py-3.5 overflow-x-auto">
+      {/* === BOTTOM FLOATING CATEGORY DOCK === */}
+      <footer className="relative z-10 flex items-center justify-center gap-1.5 px-4 py-3 overflow-x-auto">
         <div className="inline-flex items-center gap-1 bg-black/30 backdrop-blur-xl border border-white/15 rounded-2xl p-1.5">
           {(
             [
               { id: "PRESETS", label: "Presets", icon: Sparkles },
               { id: "SKIN", label: "Skin", icon: Palette },
               { id: "HAIR", label: "Hair", icon: Scissors },
+              { id: "BEARD", label: "Beard", icon: Smile },
               { id: "FACE", label: "Face", icon: User },
               { id: "EYES", label: "Eyes", icon: Eye },
               { id: "OUTFIT", label: "Outfit", icon: Shirt },
@@ -819,10 +1058,8 @@ export default function AgentAvatarStudioModal({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  active
-                    ? "bg-white text-slate-900 shadow-sm"
-                    : "text-white/80 hover:text-white hover:bg-white/10"
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  active ? "bg-white text-slate-900 shadow-sm" : "text-white/80 hover:text-white hover:bg-white/10"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />

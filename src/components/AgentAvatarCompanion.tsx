@@ -9,6 +9,7 @@ import AgentAvatarStudioModal, { TakenAgentColor } from "@/components/AgentAvata
 import {
   AgentAvatarConfig,
   DEFAULT_AVATAR_CONFIG,
+  getDefaultAvatarForUser,
   pickDarijaMotivation,
 } from "@/lib/agent-avatar";
 
@@ -211,10 +212,13 @@ export default function AgentAvatarCompanion() {
       <AgentAvatarStudioModal
         isOpen={isStudioOpen}
         forced={isForcedSetup}
-        initialConfig={avatarConfig || DEFAULT_AVATAR_CONFIG}
+        initialConfig={
+          avatarConfig || getDefaultAvatarForUser(session?.user?.email, agentName)
+        }
         defaultSignatureColor={defaultSignatureColor}
         takenColors={takenColors}
         agentName={agentName}
+        agentEmail={session?.user?.email || ""}
         agentRole={agentRole}
         onClose={isForcedSetup ? undefined : () => setIsStudioOpen(false)}
         onSaved={(savedConfig) => {
