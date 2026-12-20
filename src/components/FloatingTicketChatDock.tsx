@@ -138,6 +138,71 @@ export default function FloatingTicketChatDock({
   const [readMap, setReadMap] = useState<Record<string, string>>({});
   const initialSeedDoneRef = useRef(false);
   const lastSeenLatestMsgIdRef = useRef<string | null>(null);
+  const threadsRef = useRef<TicketChatThread[]>([]);
+  useEffect(() => {
+    threadsRef.current = threads;
+  }, [threads]);
+
+  const buildProvisionalThread = useCallback((payload: any, msg: TicketChatMessageItem): TicketChatThread => ({
+    id: payload.ticketId,
+    vehicle_id: payload.vehicleId || "UNASSIGNED",
+    plate_number: payload.plateNumber || "Équipe",
+    make_model: "Dacia Logan",
+    vehicle_info: null,
+    driver_name: payload.driverName || "Équipe",
+    driver_phone: "",
+    ticket_type: payload.ticketType || "Repair",
+    service_label: payload.serviceLabel || payload.ticketType || "Ticket",
+    description: msg.body || "",
+    status: payload.chatStatus === "COMPLETE" ? "RESOLVED" : "OPEN",
+    chat_status: payload.chatStatus || "START",
+    initiated_by_email: payload.initiatedByEmail || msg.sender_email || "",
+    initiated_by_name: payload.initiatedByName || msg.sender_name || "Équipe",
+    assigned_coordinator_email: payload.assignedCoordinatorEmail || "",
+    participants: Array.isArray(payload.participants) ? payload.participants : [],
+    garage_id: null,
+    garage_name: null,
+    rdv_datetime: null,
+    repair_cost: null,
+    bon_de_commande: null,
+    current_mileage: 0,
+    last_vidange_km: 0,
+    recent_tickets_30d: [],
+    message_count: 1,
+    last_message: {
+      id: msg.id,
+      message_type: msg.message_type,
+      sender_name: msg.sender_name,
+      body: msg.body,
+      created_at: msg.created_at,
+    },
+    messages: [msg],
+    created_at: msg.created_at,
+    updated_at: msg.created_at,
+    resolved_at: null,
+  }), []);
+
+  const hydrateSingleThread = useCallback(async (ticketId: string) => {
+    try {
+      const res = await fetch(`/api/ticket-chats?ticketId=${encodeURIComponent(ticketId)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const hydrated: TicketChatThread | undefined = data.threads?.[0];
+      if (!hydrated) return;
+      setThreads((prev) => {
+        const exists = prev.some((t) => t.id === ticketId);
+        if (exists) {
+          return prev.map((t) => (t.id === ticketId ? hydrated : t));
+        }
+        return [hydrated, ...prev];
+      });
+      if (hydrated.chat_status === "COMPLETE") {
+        setOpenTabs((prev) => prev.filter((tab) => tab.id !== ticketId));
+      }
+    } catch {}
+  }, []);
 
   useEffect(() => {
     initChatAudioUnlock();
@@ -250,6 +315,14 @@ export default function FloatingTicketChatDock({
       if (newestId) lastSeenLatestMsgIdRef.current = newestId;
 
       setThreads(list);
+      // Keep only active (non-COMPLETE) threads in the floating chat bar
+      const activeIds = new Set(
+        list.filter((t) => t.chat_status !== "COMPLETE").map((t) => t.id)
+      );
+      setOpenTabs((prev) => {
+        const next = prev.filter((tab) => activeIds.has(tab.id));
+        return next.length === prev.length ? prev : next;
+      });
       if (onOpenCountChange) onOpenCountChange(data.openCount || 0);
     } catch {}
   }, [onOpenCountChange, currentUserEmail]);
@@ -292,13 +365,23 @@ export default function FloatingTicketChatDock({
 
         const myEmail = (currentUserEmail || "").toLowerCase();
         const isFromMe = myEmail && (msg.sender_email || "").toLowerCase() === myEmail;
+        const isClosed = payload.chatStatus === "COMPLETE";
+        const existedInRef = threadsRef.current.some((t) => t.id === ticketId);
 
-        let threadExisted = false;
         setThreads((prev) => {
           const found = prev.find((t) => t.id === ticketId);
-          if (!found) return prev;
-          threadExisted = true;
-          if (found.messages.some((m) => m.id === msg.id)) return prev;
+          if (!found) {
+            const provisional = buildProvisionalThread(payload, msg);
+            return [provisional, ...prev];
+          }
+          if (found.messages.some((m) => m.id === msg.id)) {
+            if (payload.chatStatus && found.chat_status !== payload.chatStatus) {
+              return prev.map((t) =>
+                t.id === ticketId ? { ...t, chat_status: payload.chatStatus } : t
+              );
+            }
+            return prev;
+          }
 
           // Replace matching optimistic message if sent by me, otherwise append instantly
           const cleaned = isFromMe
@@ -310,6 +393,7 @@ export default function FloatingTicketChatDock({
           const updatedThread: TicketChatThread = {
             ...found,
             chat_status: payload.chatStatus || found.chat_status,
+            status: isClosed ? "RESOLVED" : found.status,
             messages: [...cleaned, msg],
             message_count: cleaned.length + 1,
             last_message: {
@@ -326,16 +410,28 @@ export default function FloatingTicketChatDock({
           return [updatedThread, ...prev.filter((t) => t.id !== ticketId)];
         });
 
-        // If brand-new conversation not yet in local list, fetch full thread list immediately
-        if (!threadExisted) {
-          fetchThreads();
+        // If brand-new conversation, hydrate full vehicle/participant metadata immediately
+        if (!existedInRef) {
+          hydrateSingleThread(ticketId);
         }
 
-        if (!isFromMe && msg.message_type !== "SYSTEM") {
+        // Remove closed conversations from the floating chat bar immediately
+        if (isClosed) {
+          setOpenTabs((prev) => prev.filter((tab) => tab.id !== ticketId));
+          markMessageAlreadySeen(msg.id);
+          return;
+        }
+
+        const isNewInitiation =
+          !existedInRef &&
+          msg.message_type === "SYSTEM" &&
+          myEmail !== (payload.initiatedByEmail || "").toLowerCase();
+
+        if ((!isFromMe && msg.message_type !== "SYSTEM") || isNewInitiation) {
           const title =
             payload.ticketType === "TEAM_CHAT"
-              ? `💬 ${msg.sender_name}`
-              : `💬 ${payload.plateNumber || "Flotte"} — ${msg.sender_name}`;
+              ? `💬 ${payload.initiatedByName || msg.sender_name}`
+              : `💬 ${payload.plateNumber || "Flotte"} (${payload.serviceLabel || "Ticket"})`;
           notifyIncomingChatMessage({
             messageId: msg.id,
             title,
@@ -356,7 +452,7 @@ export default function FloatingTicketChatDock({
     return () => {
       es.close();
     };
-  }, [currentUserEmail, fetchThreads]);
+  }, [currentUserEmail, buildProvisionalThread, hydrateSingleThread]);
 
   // Safety fallback sync on window focus / visibility return
   useEffect(() => {
@@ -708,10 +804,10 @@ export default function FloatingTicketChatDock({
         </div>
       )}
 
-      {/* Open Floating Messenger Chat Tabs (up to 3 side-by-side) */}
+      {/* Open Floating Messenger Chat Tabs (up to 3 side-by-side, active only) */}
       {openTabs.map((tab) => {
         const thread = threads.find((t) => t.id === tab.id);
-        if (!thread) return null;
+        if (!thread || thread.chat_status === "COMPLETE") return null;
 
         const isInitiator =
           userEmailLower === (thread.initiated_by_email || "").toLowerCase() || isAdmin;

@@ -34,22 +34,23 @@ export async function GET(request: Request) {
 
   const stream = new ReadableStream({
     async start(controller) {
-      const sendEvent = (event: string, data: any) => {
+      const sendEvent = (event: string, data: any, eventId?: string) => {
         try {
+          const idPrefix = eventId ? `id: ${eventId}\n` : "";
           controller.enqueue(
-            encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+            encoder.encode(`${idPrefix}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
           );
         } catch {}
       };
 
-      // Tell browser to reconnect almost immediately (300ms) when the 50s Vercel stream rotates
+      // Tell browser to reconnect almost immediately (150ms) when the 48s Vercel stream rotates
       try {
-        controller.enqueue(encoder.encode(`retry: 300\n\n`));
+        controller.enqueue(encoder.encode(`retry: 150\n\n`));
       } catch {}
 
       const startedAt = Date.now();
       const MAX_STREAM_MS = 48_000;
-      const POLL_MS = 400;
+      const POLL_MS = 150;
 
       const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -63,11 +64,13 @@ export async function GET(request: Request) {
               ticket: {
                 select: {
                   id: true,
+                  vehicle_id: true,
                   ticket_type: true,
                   plate_number: true,
                   driver_name: true,
                   chat_status: true,
                   initiated_by_email: true,
+                  initiated_by_name: true,
                   assigned_coordinator_email: true,
                   participants_json: true,
                 },
@@ -117,23 +120,57 @@ export async function GET(request: Request) {
               } catch {}
             }
 
-            sendEvent("message", {
-              ticketId: m.ticket_id,
-              ticketType: t.ticket_type,
-              plateNumber: t.plate_number,
-              chatStatus: t.chat_status || "START",
-              message: {
-                id: m.id,
-                ticket_id: m.ticket_id,
-                sender_email: m.sender_email,
-                sender_name: m.sender_name,
-                sender_role: m.sender_role,
-                message_type: m.message_type,
-                body: m.body,
-                metadata,
-                created_at: m.created_at,
+            let parsedParticipants: any[] = [];
+            if (t.participants_json) {
+              try {
+                const parsed = JSON.parse(t.participants_json);
+                if (Array.isArray(parsed)) {
+                  parsedParticipants = parsed;
+                }
+              } catch {}
+            }
+
+            const serviceLabel =
+              t.ticket_type === "AdBleu"
+                ? "AdBlue"
+                : t.ticket_type === "Repair"
+                ? "Petite Réparation"
+                : t.ticket_type === "VEHICLE_RECOVERY"
+                ? "Récupération Chauffeur"
+                : t.ticket_type === "GARAGE_RECOVERY"
+                ? "Récupération Garage"
+                : t.ticket_type === "TEAM_CHAT"
+                ? "Chat Équipe"
+                : t.ticket_type;
+
+            sendEvent(
+              "message",
+              {
+                ticketId: m.ticket_id,
+                vehicleId: t.vehicle_id,
+                ticketType: t.ticket_type,
+                serviceLabel,
+                plateNumber: t.plate_number,
+                driverName: t.driver_name || "Équipe",
+                chatStatus: t.chat_status || "START",
+                initiatedByEmail: t.initiated_by_email || "",
+                initiatedByName: t.initiated_by_name || "",
+                assignedCoordinatorEmail: t.assigned_coordinator_email || "",
+                participants: parsedParticipants,
+                message: {
+                  id: m.id,
+                  ticket_id: m.ticket_id,
+                  sender_email: m.sender_email,
+                  sender_name: m.sender_name,
+                  sender_role: m.sender_role,
+                  message_type: m.message_type,
+                  body: m.body,
+                  metadata,
+                  created_at: m.created_at,
+                },
               },
-            });
+              m.id
+            );
 
             const ts = new Date(m.created_at);
             if (ts.getTime() >= cursorDate.getTime()) {

@@ -281,6 +281,27 @@ export default function TicketChatMessenger({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastSeenLatestMsgIdRef = useRef<string | null>(null);
+  const threadsRef = useRef<TicketChatThread[]>([]);
+  useEffect(() => {
+    threadsRef.current = threads;
+  }, [threads]);
+
+  const hydrateSingleThread = useCallback(async (ticketId: string) => {
+    try {
+      const res = await fetch(`/api/ticket-chats?ticketId=${encodeURIComponent(ticketId)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const hydrated: TicketChatThread | undefined = data.threads?.[0];
+      if (!hydrated) return;
+      setThreads((prev) =>
+        prev.some((t) => t.id === ticketId)
+          ? prev.map((t) => (t.id === ticketId ? hydrated : t))
+          : [hydrated, ...prev]
+      );
+    } catch {}
+  }, []);
 
   useEffect(() => {
     initChatAudioUnlock();
@@ -370,13 +391,59 @@ export default function TicketChatMessenger({
         lastSeenLatestMsgIdRef.current = msg.id;
         const myEmail = (currentUserEmail || "").toLowerCase();
         const isFromMe = myEmail && (msg.sender_email || "").toLowerCase() === myEmail;
+        const existedInRef = threadsRef.current.some((t) => t.id === ticketId);
 
-        let existed = false;
         setThreads((prev) => {
           const found = prev.find((t) => t.id === ticketId);
-          if (!found) return prev;
-          existed = true;
-          if (found.messages.some((m) => m.id === msg.id)) return prev;
+          if (!found) {
+            const provisional: TicketChatThread = {
+              id: ticketId,
+              vehicle_id: payload.vehicleId || "UNASSIGNED",
+              plate_number: payload.plateNumber || "Équipe",
+              make_model: "Dacia Logan",
+              vehicle_info: null,
+              driver_name: payload.driverName || "Équipe",
+              driver_phone: "",
+              ticket_type: payload.ticketType || "Repair",
+              service_label: payload.serviceLabel || payload.ticketType || "Ticket",
+              description: msg.body || "",
+              status: payload.chatStatus === "COMPLETE" ? "RESOLVED" : "OPEN",
+              chat_status: payload.chatStatus || "START",
+              initiated_by_email: payload.initiatedByEmail || msg.sender_email || "",
+              initiated_by_name: payload.initiatedByName || msg.sender_name || "Équipe",
+              assigned_coordinator_email: payload.assignedCoordinatorEmail || "",
+              participants: Array.isArray(payload.participants) ? payload.participants : [],
+              garage_id: null,
+              garage_name: null,
+              rdv_datetime: null,
+              repair_cost: null,
+              bon_de_commande: null,
+              current_mileage: 0,
+              last_vidange_km: 0,
+              recent_tickets_30d: [],
+              message_count: 1,
+              last_message: {
+                id: msg.id,
+                message_type: msg.message_type,
+                sender_name: msg.sender_name,
+                body: msg.body,
+                created_at: msg.created_at,
+              },
+              messages: [msg],
+              created_at: msg.created_at,
+              updated_at: msg.created_at,
+              resolved_at: null,
+            };
+            return [provisional, ...prev];
+          }
+          if (found.messages.some((m) => m.id === msg.id)) {
+            if (payload.chatStatus && found.chat_status !== payload.chatStatus) {
+              return prev.map((t) =>
+                t.id === ticketId ? { ...t, chat_status: payload.chatStatus } : t
+              );
+            }
+            return prev;
+          }
 
           const cleaned = isFromMe
             ? found.messages.filter(
@@ -387,6 +454,7 @@ export default function TicketChatMessenger({
           const updated: TicketChatThread = {
             ...found,
             chat_status: payload.chatStatus || found.chat_status,
+            status: payload.chatStatus === "COMPLETE" ? "RESOLVED" : found.status,
             messages: [...cleaned, msg],
             message_count: cleaned.length + 1,
             last_message: {
@@ -401,12 +469,12 @@ export default function TicketChatMessenger({
           return [updated, ...prev.filter((t) => t.id !== ticketId)];
         });
 
-        if (!existed) fetchThreads(true);
+        if (!existedInRef) hydrateSingleThread(ticketId);
       } catch {}
     });
 
     return () => es.close();
-  }, [currentUserEmail, fetchThreads]);
+  }, [currentUserEmail, hydrateSingleThread]);
 
   const filteredThreads = threads.filter((t) => {
     if (statusFilter === "ACTIVE") {

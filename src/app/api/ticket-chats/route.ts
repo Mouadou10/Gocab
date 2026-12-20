@@ -149,12 +149,15 @@ export async function GET(request: Request) {
     }
 
     const statusFilter = (searchParams.get("status") || "").trim().toUpperCase();
+    const singleTicketId = (searchParams.get("ticketId") || "").trim();
 
     const where: any = {
       chat_status: { not: null },
       is_archived: false,
     };
-    if (statusFilter && ["START", "PENDING", "VALIDATE", "COMPLETE"].includes(statusFilter)) {
+    if (singleTicketId) {
+      where.id = singleTicketId;
+    } else if (statusFilter && ["START", "PENDING", "VALIDATE", "COMPLETE"].includes(statusFilter)) {
       where.chat_status = statusFilter;
     }
 
@@ -198,49 +201,48 @@ export async function GET(request: Request) {
       new Set(tickets.map((t) => t.vehicle_id).filter((id) => id && id !== "UNASSIGNED"))
     );
 
-    const vehicles = vehicleIds.length
-      ? await prisma.vehicle.findMany({
-          where: { id: { in: vehicleIds } },
-          select: {
-            id: true,
-            plate_number: true,
-            make_model: true,
-            year: true,
-            vin: true,
-            status: true,
-            hub_city: true,
-            current_mileage: true,
-            lastVidangeOdoKM: true,
-            adBlueLevelPct: true,
-            assigned_driver_name: true,
-            assigned_driver_phone: true,
-            insurance_expiry_date: true,
-            vignette_expiry_date: true,
-            technical_inspection_expiry: true,
-            documents: true,
-          },
-        })
-      : [];
+    // 30-day history count per vehicle + vehicle metadata fetched in parallel
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const [vehicles, recentTickets] = vehicleIds.length
+      ? await Promise.all([
+          prisma.vehicle.findMany({
+            where: { id: { in: vehicleIds } },
+            select: {
+              id: true,
+              plate_number: true,
+              make_model: true,
+              year: true,
+              vin: true,
+              status: true,
+              hub_city: true,
+              current_mileage: true,
+              lastVidangeOdoKM: true,
+              adBlueLevelPct: true,
+              assigned_driver_name: true,
+              assigned_driver_phone: true,
+              insurance_expiry_date: true,
+              vignette_expiry_date: true,
+              technical_inspection_expiry: true,
+              documents: true,
+            },
+          }),
+          prisma.maintenanceTicket.findMany({
+            where: {
+              vehicle_id: { in: vehicleIds },
+              created_at: { gte: thirtyDaysAgo },
+            },
+            select: {
+              id: true,
+              vehicle_id: true,
+              ticket_type: true,
+              created_at: true,
+              status: true,
+            },
+          }),
+        ])
+      : [[], []];
 
     const vehicleMap = new Map(vehicles.map((v) => [v.id, v]));
-
-    // 30-day history count per vehicle
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const recentTickets = vehicleIds.length
-      ? await prisma.maintenanceTicket.findMany({
-          where: {
-            vehicle_id: { in: vehicleIds },
-            created_at: { gte: thirtyDaysAgo },
-          },
-          select: {
-            id: true,
-            vehicle_id: true,
-            ticket_type: true,
-            created_at: true,
-            status: true,
-          },
-        })
-      : [];
 
     const recentByVehicle = new Map<string, typeof recentTickets>();
     for (const rt of recentTickets) {
