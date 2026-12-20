@@ -102,6 +102,8 @@ interface PortfolioStats {
   driverCount: number;
   targetMAD: number;
   clearedMAD: number;
+  positiveStartCollectedMAD?: number;
+  consolidatedCollectedMAD?: number;
   remainingMAD: number;
   target50PercentMAD: number;
   target60PercentMAD: number;
@@ -121,6 +123,10 @@ interface DailySummary {
   totalExpectedTodayMAD: number;
   totalMorningTargetMAD?: number;
   totalClearedTodayMAD: number;
+  positiveStartBalanceMAD?: number;
+  positiveStartCollectedMAD?: number;
+  positiveStartDriversCount?: number;
+  consolidatedCollectedMAD?: number;
   remainingToCollectMAD: number;
   totalArrearsAllMAD: number;
   unassignedArrearsMAD?: number;
@@ -1049,6 +1055,8 @@ export default function FleetPerformanceView({
         managerName: "Mehdi Elyattouti",
         target,
         cleared,
+        positiveCollected: p?.positiveStartCollectedMAD ?? 0,
+        consolidatedCollected: p?.consolidatedCollectedMAD ?? cleared,
         remaining,
         arrears,
         redCount,
@@ -1090,6 +1098,8 @@ export default function FleetPerformanceView({
         managerName: "Mohamed Aziz",
         target,
         cleared,
+        positiveCollected: p?.positiveStartCollectedMAD ?? 0,
+        consolidatedCollected: p?.consolidatedCollectedMAD ?? cleared,
         remaining,
         arrears,
         redCount,
@@ -1118,6 +1128,8 @@ export default function FleetPerformanceView({
       managerName: "Flotte Complète",
       target,
       cleared,
+      positiveCollected: summary?.positiveStartCollectedMAD ?? 0,
+      consolidatedCollected: summary?.consolidatedCollectedMAD ?? cleared,
       remaining,
       arrears,
       redCount,
@@ -1797,6 +1809,22 @@ export default function FleetPerformanceView({
                   </span>
                 </span>
               </p>
+              {(activeKPIs.positiveCollected > 0 || (summary?.positiveStartBalanceMAD ?? 0) > 0) && (
+                <div className="pt-2 mt-1.5 border-t border-gray-100 space-y-1 text-2xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-500">Solde positif (≥ +1, à part) :</span>
+                    <span className="font-bold font-mono text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded-md">
+                      +{activeKPIs.positiveCollected.toLocaleString()} MAD
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-500 font-semibold">Consolidé (Négatif + Positif) :</span>
+                    <span className="font-black font-mono text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded-md">
+                      {activeKPIs.consolidatedCollected.toLocaleString()} MAD
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           );
         })()}

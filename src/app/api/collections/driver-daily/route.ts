@@ -503,6 +503,7 @@ export async function GET(request: NextRequest) {
       let mDebt = 0;
       let expMAD = 0;
       let clrMAD = 0;
+      let posClrMAD = 0;
       let arrMAD = 0;
       let redCount = 0;
       for (const d of subset) {
@@ -511,6 +512,7 @@ export async function GET(request: NextRequest) {
           expMAD += d.expectedTodayMAD || 0;
           clrMAD += d.clearedTodayMAD || 0;
         }
+        posClrMAD += d.positiveStartCollectedMAD || 0;
         arrMAD += d.currentArrearsMAD || 0;
         if (d.isCriticalRed) redCount++;
       }
@@ -521,6 +523,8 @@ export async function GET(request: NextRequest) {
         driverCount: subset.length,
         targetMAD: effTarget,
         clearedMAD: clrMAD,
+        positiveStartCollectedMAD: Math.round(posClrMAD),
+        consolidatedCollectedMAD: Math.round(clrMAD + posClrMAD),
         remainingMAD: Math.max(0, effTarget - clrMAD),
         target50PercentMAD: Math.round(effTarget * 0.5),
         target60PercentMAD: Math.round(effTarget * 0.6),
