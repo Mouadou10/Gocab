@@ -690,7 +690,10 @@ export async function GET(request: NextRequest) {
           ? Number(matchedDriver.currentArrearsMAD) || 0
           : 0;
 
-      const lostDebtMAD = Math.max(extractedArrearsMAD, driverProfileDebt);
+      const grossDebtMAD = Math.max(extractedArrearsMAD, driverProfileDebt);
+      // Retained 1,000 MAD bail/caution is deducted from remaining debt when a driver is fired
+      const cautionDeductedMAD = grossDebtMAD > 0 ? Math.min(grossDebtMAD, 1000) : 0;
+      const lostDebtMAD = Math.max(0, grossDebtMAD - 1000);
       const veh = vehicleById.get(ce.vehicle_id);
       const isMehdi =
         isMehdiPlate(ce.plate_number) ||
@@ -710,6 +713,8 @@ export async function GET(request: NextRequest) {
         churned_at: ce.churned_at,
         reason: ce.reason || matchedTicket?.description || "Récupération véhicule / Fin de contrat",
         unpaid_days: unpaidDaysAtTermination || matchedDriver?.consecutiveUnpaidDays || 0,
+        gross_debt_mad: grossDebtMAD,
+        caution_deducted_mad: cautionDeductedMAD,
         lost_debt_mad: lostDebtMAD,
         is_red_flagged: Boolean(matchedDriver?.isRedFlagged),
         in_selected_period: inSelectedPeriod,
@@ -728,8 +733,10 @@ export async function GET(request: NextRequest) {
 
       const mAmount = (rt.description || "").match(/(\d+(?:\.\d+)?)\s*MAD\s*d'arri/i);
       if (!mAmount) continue;
-      const lostDebtMAD = parseFloat(mAmount[1]);
-      if (lostDebtMAD <= 0) continue;
+      const grossDebtMAD = parseFloat(mAmount[1]);
+      if (grossDebtMAD <= 0) continue;
+      const cautionDeductedMAD = Math.min(grossDebtMAD, 1000);
+      const lostDebtMAD = Math.max(0, grossDebtMAD - 1000);
 
       // Check if this driver is still assigned to this exact vehicle
       const veh = vehicleById.get(rt.vehicle_id);
@@ -754,6 +761,8 @@ export async function GET(request: NextRequest) {
         churned_at: rt.created_at,
         reason: rt.description,
         unpaid_days: mDays ? parseInt(mDays[1], 10) : 0,
+        gross_debt_mad: grossDebtMAD,
+        caution_deducted_mad: cautionDeductedMAD,
         lost_debt_mad: lostDebtMAD,
         is_red_flagged: true,
         in_selected_period: inSelectedPeriod,

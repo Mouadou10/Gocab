@@ -225,6 +225,8 @@ interface ChurnedDriverEntry {
   churned_at: string;
   reason: string;
   unpaid_days: number;
+  gross_debt_mad?: number;
+  caution_deducted_mad?: number;
   lost_debt_mad: number;
   is_red_flagged: boolean;
   in_selected_period: boolean;
@@ -2280,13 +2282,15 @@ export default function DashboardView() {
                     <th className="py-3.5 px-4">Portefeuille</th>
                     <th className="py-3.5 px-4">Motif / Rapport</th>
                     <th className="py-3.5 px-4 text-center">Impayés (J)</th>
-                    <th className="py-3.5 px-4 text-right">Dette Perdue</th>
+                    <th className="py-3.5 px-4 text-right">Dette Brute</th>
+                    <th className="py-3.5 px-4 text-right">Caution (-1 000)</th>
+                    <th className="py-3.5 px-4 text-right">Perte Nette</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredChurnLedger.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                      <td colSpan={9} className="py-10 text-center text-slate-400">
                         Aucun enregistrement pour ce filtre.
                       </td>
                     </tr>
@@ -2327,6 +2331,16 @@ export default function DashboardView() {
                           ) : (
                             <span className="text-slate-300">—</span>
                           )}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                          {(item.gross_debt_mad ?? item.lost_debt_mad) > 0
+                            ? `-${(item.gross_debt_mad ?? item.lost_debt_mad).toLocaleString()} MAD`
+                            : "0 MAD"}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                          {(item.caution_deducted_mad ?? 0) > 0
+                            ? `+${(item.caution_deducted_mad ?? 0).toLocaleString()} MAD`
+                            : "—"}
                         </td>
                         <td className="py-3 px-4 text-right font-mono tabular-nums font-black whitespace-nowrap">
                           {item.lost_debt_mad > 0 ? (
