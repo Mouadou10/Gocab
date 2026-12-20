@@ -381,8 +381,14 @@ export default function FleetView() {
     return new Set(expiredItems.map((item) => item.vehicle.id));
   }, [expiredItems]);
 
-  // KPI Calculations
+  // KPI Calculations (exclude Total Loss / Perte Totale vehicles from operable fleet percentage denominator)
   const totalCount = vehicles.length;
+  const isTotalLossStatus = (status: string) =>
+    ["total_loss", "total loss", "perte totale", "epave", "épave"].includes(
+      (status || "").toLowerCase().trim()
+    );
+  const totalLossCount = vehicles.filter((v) => isTotalLossStatus(v.status)).length;
+  const operationalCount = Math.max(0, totalCount - totalLossCount);
   const isActifStatus = (status: string) =>
     ["Actif", "working", "In service", "in service", "En service", "en service"].includes(status);
   const isAvailableStatus = (status: string) =>
@@ -684,7 +690,7 @@ export default function FleetView() {
                   : "bg-blue-50 text-blue-700"
               }`}
             >
-              {totalCount > 0 ? ((activeCount / totalCount) * 100).toFixed(1) : "0.0"}%
+              {operationalCount > 0 ? ((activeCount / operationalCount) * 100).toFixed(1) : "0.0"}%
             </span>
           </div>
           <div className={`text-[10px] mt-0.5 ${activeQuickTab === "ACTIVE" ? "text-blue-200" : "text-slate-400"}`}>
@@ -716,7 +722,7 @@ export default function FleetView() {
                   : "bg-emerald-50 text-emerald-700"
               }`}
             >
-              {totalCount > 0 ? ((availableCount / totalCount) * 100).toFixed(1) : "0.0"}%
+              {operationalCount > 0 ? ((availableCount / operationalCount) * 100).toFixed(1) : "0.0"}%
             </span>
           </div>
           <div className={`text-[10px] mt-0.5 ${activeQuickTab === "AVAILABLE" ? "text-emerald-200" : "text-slate-400"}`}>
@@ -748,7 +754,7 @@ export default function FleetView() {
                   : "bg-amber-50 text-amber-700"
               }`}
             >
-              {totalCount > 0 ? ((inGarageCount / totalCount) * 100).toFixed(1) : "0.0"}%
+              {operationalCount > 0 ? ((inGarageCount / operationalCount) * 100).toFixed(1) : "0.0"}%
             </span>
           </div>
           <div className={`text-[10px] mt-0.5 ${activeQuickTab === "GARAGE" ? "text-amber-100" : "text-slate-400"}`}>
@@ -782,7 +788,7 @@ export default function FleetView() {
                   : "bg-orange-100 text-orange-700"
               }`}
             >
-              {totalCount > 0 ? ((missingDocumentCount / totalCount) * 100).toFixed(1) : "0.0"}%
+              {operationalCount > 0 ? ((missingDocumentCount / operationalCount) * 100).toFixed(1) : "0.0"}%
             </span>
           </div>
           <div className={`text-[10px] mt-0.5 ${activeQuickTab === "MISSING_DOCUMENT" ? "text-orange-100" : "text-orange-600/80"}`}>
@@ -816,7 +822,7 @@ export default function FleetView() {
                   : "bg-rose-100 text-rose-700"
               }`}
             >
-              {totalCount > 0 ? ((expiredVehicleIds.size / totalCount) * 100).toFixed(1) : "0.0"}%
+              {operationalCount > 0 ? ((expiredVehicleIds.size / operationalCount) * 100).toFixed(1) : "0.0"}%
             </span>
           </div>
           <div className={`text-[10px] mt-0.5 ${activeQuickTab === "EXPIRED" ? "text-rose-200" : "text-rose-600/80"}`}>

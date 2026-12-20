@@ -315,19 +315,25 @@ export async function GET(request: NextRequest) {
     const isMissingDocStatus = (s: string) => s === "missing_document";
     const isPoliceImpoundedStatus = (s: string) =>
       ["police_immobilization", "impounded", "impounded by police", "Blocked"].includes(s);
+    const isTotalLossStatus = (s: string) =>
+      ["total_loss", "total loss", "perte totale", "epave", "épave"].includes(
+        (s || "").toLowerCase().trim()
+      );
 
     const activeVehicles = vehicles.filter((v) => isActifStatus(v.status));
     const availableVehicles = vehicles.filter((v) => isAvailableStatus(v.status));
     const inRepairVehicles = vehicles.filter((v) => isMaintenanceStatus(v.status));
     const missingDocVehicles = vehicles.filter((v) => isMissingDocStatus(v.status));
     const policeImpoundedVehicles = vehicles.filter((v) => isPoliceImpoundedStatus(v.status));
+    const totalLossVehicles = vehicles.filter((v) => isTotalLossStatus(v.status));
     const impoundedVehicles = [...missingDocVehicles, ...policeImpoundedVehicles];
 
+    const operationalFleet = Math.max(0, totalFleet - totalLossVehicles.length);
     const totalActiveCount = activeVehicles.length;
-    const totalInactiveCount = totalFleet - totalActiveCount;
+    const totalInactiveCount = Math.max(0, operationalFleet - totalActiveCount);
 
     const pct = (count: number) =>
-      totalFleet > 0 ? Number(((count / totalFleet) * 100).toFixed(1)) : 0;
+      operationalFleet > 0 ? Number(((count / operationalFleet) * 100).toFixed(1)) : 0;
 
     const fleetUtilizationRate = pct(totalActiveCount);
     const availableVehiclesPct = pct(availableVehicles.length);
@@ -905,6 +911,8 @@ export async function GET(request: NextRequest) {
       });
       const vIds = new Set(mgrVehicles.map((v) => v.id));
       const totalV = mgrVehicles.length;
+      const totalLossV = mgrVehicles.filter((v) => isTotalLossStatus(v.status)).length;
+      const operationalV = Math.max(0, totalV - totalLossV);
       const activeV = mgrVehicles.filter((v) => isActifStatus(v.status)).length;
       const availableV = mgrVehicles.filter((v) => isAvailableStatus(v.status)).length;
       const maintV = mgrVehicles.filter((v) => isMaintenanceStatus(v.status));
@@ -958,9 +966,9 @@ export async function GET(request: NextRequest) {
       return {
         key: mgrKey,
         name: mgrKey === "mehdi" ? "Mehdi Elyattouti" : "Mohamed Aziz",
-        totalVehicles: totalV,
+        totalVehicles: operationalV,
         activeVehicles: activeV,
-        utilizationPct: totalV > 0 ? Number(((activeV / totalV) * 100).toFixed(1)) : 0,
+        utilizationPct: operationalV > 0 ? Number(((activeV / operationalV) * 100).toFixed(1)) : 0,
         availableVehicles: availableV,
         maintenanceVehicles: maintV.length,
         missingDocsVehicles: missingDocV,
@@ -1316,13 +1324,14 @@ export async function GET(request: NextRequest) {
 
     const vehiclesFinancial = vehicles.map((v) => {
       const isActif = isActifStatus(v.status);
+      const isTotalLoss = isTotalLossStatus(v.status);
       const durationDays = parseStatusDurationDays(
         v.notes,
         v.total_downtime_days,
         isActif ? v.created_at : v.updated_at
       );
 
-      let inactiveDays = isActif ? 0 : Math.round(durationDays);
+      let inactiveDays = isActif || isTotalLoss ? 0 : Math.round(durationDays);
       let driverTenureDays = 0;
       if (isActif && (v.driverProfile?.fullName || v.assigned_driver_name)) {
         driverTenureDays = Math.round(durationDays);
@@ -1546,7 +1555,9 @@ export async function GET(request: NextRequest) {
         calendarDays,
       },
       summary: {
-        total_fleet: totalFleet,
+        total_fleet: operationalFleet,
+        total_fleet_including_loss: totalFleet,
+        total_loss_vehicles: totalLossVehicles.length,
         active_vehicles: totalActiveCount,
         available_vehicles: availableVehicles.length,
         in_repair_vehicles: inRepairVehicles.length,
