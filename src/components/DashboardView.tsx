@@ -833,12 +833,12 @@ export default function DashboardView() {
                 Indicateurs Clés de Direction
               </span>
               <h2 className="text-base font-extrabold text-slate-900">
-                Acquisition, Churn, Créances Perdues & Taux de Dette
+                Acquisition, Churn & Taux de Dette
               </h2>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* Card 1: Assigned Vehicles & Preorders */}
             <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_2px_16px_-4px_rgba(15,23,42,0.05)] hover:shadow-[0_10px_28px_-6px_rgba(15,23,42,0.09)] transition-all p-5 flex flex-col justify-between relative overflow-hidden">
               <div className="absolute top-0 inset-x-0 h-1 bg-indigo-500" />
@@ -949,46 +949,7 @@ export default function DashboardView() {
               </div>
             </div>
 
-            {/* Card 3: Lost Money After Firing Driver Without Collecting Debt */}
-            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_2px_16px_-4px_rgba(15,23,42,0.05)] hover:shadow-[0_10px_28px_-6px_rgba(15,23,42,0.09)] transition-all p-5 flex flex-col justify-between relative overflow-hidden">
-              <div className="absolute top-0 inset-x-0 h-1 bg-rose-600" />
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-500">
-                    Argent Perdu (Licenciés Impayés)
-                  </span>
-                  <span className="p-2 rounded-2xl bg-rose-50 text-rose-600">
-                    <TrendingDown className="w-4 h-4" />
-                  </span>
-                </div>
-
-                <div className="mt-3 flex items-baseline gap-1.5">
-                  <span className="text-3xl font-black tracking-tight text-rose-600 font-mono tabular-nums">
-                    -{(summary?.lost_debt_fired_drivers_period_mad ?? 0).toLocaleString()}
-                  </span>
-                  <span className="text-xs font-bold text-rose-600">MAD</span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Sur la période ({summary?.fired_with_debt_count_period ?? 0} récupérations sans recouvrement)
-                </p>
-
-                <div className="mt-3 rounded-2xl bg-rose-50/60 border border-rose-100 p-2.5 flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-rose-900">Cumul Historique</span>
-                  <span className="text-xs font-black font-mono tabular-nums text-rose-700">
-                    -{(summary?.lost_debt_fired_drivers_all_time_mad ?? 0).toLocaleString()} MAD ({summary?.fired_with_debt_count_all_time ?? 0})
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                <span className="text-slate-500">Perte moy. / départ</span>
-                <span className="font-bold font-mono tabular-nums text-rose-700">
-                  -{(summary?.avg_lost_debt_per_fired_driver_mad ?? 0).toLocaleString()} MAD
-                </span>
-              </div>
-            </div>
-
-            {/* Card 4: % of Collection Debt */}
+            {/* Card 3: % of Collection Debt */}
             <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_2px_16px_-4px_rgba(15,23,42,0.05)] hover:shadow-[0_10px_28px_-6px_rgba(15,23,42,0.09)] transition-all p-5 flex flex-col justify-between relative overflow-hidden">
               <div className="absolute top-0 inset-x-0 h-1 bg-emerald-500" />
               <div>
