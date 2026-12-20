@@ -293,29 +293,29 @@ export async function GET(request: NextRequest) {
       }, 0);
       const isPaidToday = expectedTodayMAD > 0 ? clearedTodayMAD >= expectedTodayMAD : clearedTodayMAD > 0;
 
-      // Weekly/Range Target: Monday Morning CSV baseline + 300 MAD/day daily plan (or single-day morning arrears)
+      // Target:
+      // - Single day: Morning CSV negative balance (or 300 MAD Mon-Sat)
+      // - Range: number of days driver worked with the car (Mon-Sat, 6D/week) × 300 MAD
+      const workedDaysInRange = new Set(
+        driver.payments
+          .filter((p) => {
+            const dow = new Date(p.paymentDate).getUTCDay();
+            return dow >= 1 && dow <= 6;
+          })
+          .map((p) => new Date(p.paymentDate).toISOString().split("T")[0])
+      ).size;
+
       let morningDebt = 0;
-      if (hasMorningCsv) {
-        if (!isRange) {
+      if (!isRange) {
+        if (hasMorningCsv) {
           const todayPayment = driver.payments[0];
           if (todayPayment?.morningBalance !== null && todayPayment?.morningBalance !== undefined) {
             morningDebt = Math.abs(Math.min(0, todayPayment.morningBalance));
           }
-        } else {
-          const driverCol = computeWeeklyCollectionMetrics({
-            ledgers: driver.payments,
-            driversById: driversByIdMap,
-            isMultiDay: true,
-          });
-          morningDebt = driverCol.totalTargetMAD;
         }
+      } else {
+        morningDebt = workedDaysInRange > 0 ? workedDaysInRange * 300 : expectedTodayMAD;
       }
-
-      const isExcludedMidWeek1800 = weeklyCollectionSummary.excludedDriverIds.has(driver.id);
-      const firstMorningBal =
-        driver.payments.find((p) => p.morningBalance !== null && p.morningBalance !== undefined)
-          ?.morningBalance ?? null;
-      const isPositiveMorningStart = firstMorningBal !== null && firstMorningBal > 0;
 
       // Current arrears: reflects latest balance (evening if uploaded, morning if uploaded, else driver profile)
       let currentArrears = driver.currentArrearsMAD;
@@ -331,11 +331,9 @@ export async function GET(request: NextRequest) {
         currentArrears = rawExcelBalance < 0 ? Math.abs(rawExcelBalance) : 0;
       }
 
-      if (!isExcludedMidWeek1800 && !isPositiveMorningStart) {
-        totalMorningTargetMAD += morningDebt;
-        totalExpectedContractMAD += expectedTodayMAD;
-        totalClearedTodayMAD += clearedTodayMAD;
-      }
+      totalMorningTargetMAD += morningDebt;
+      totalExpectedContractMAD += isRange ? morningDebt : expectedTodayMAD;
+      totalClearedTodayMAD += clearedTodayMAD;
       totalArrearsAllMAD += currentArrears;
 
       // 3rd Day Red Rule: Evaluated when morning or evening CSV has been uploaded
@@ -434,13 +432,11 @@ export async function GET(request: NextRequest) {
         isCriticalRed,
         isRedFlagged,
         redFlagReason,
-        expectedTodayMAD,
+        expectedTodayMAD: isRange ? morningDebt : expectedTodayMAD,
         morningTargetMAD: morningDebt,
         clearedTodayMAD,
         isPaidToday,
-        isExcludedFromMainCollection: isExcludedMidWeek1800 || isPositiveMorningStart,
-        isExcludedMidWeek1800,
-        isPositiveMorningStart,
+        isExcludedFromMainCollection: false,
         morningBalance: (latestPayment?.morningBalance ?? firstPayment?.morningBalance) ?? null,
         eveningBalance: latestPayment?.eveningBalance ?? null,
         calculatedDelta: driver.payments.length > 1 ? totalDelta : (firstPayment?.calculatedDelta ?? null),
@@ -525,8 +521,8 @@ export async function GET(request: NextRequest) {
         arrMAD += d.currentArrearsMAD || 0;
         if (d.isCriticalRed) redCount++;
       }
-      // Monday CSV baseline + 300/day daily plan when morning CSV exists, else contract expected
-      const effTarget = hasMorningCsv && mDebt > 0 ? mDebt : expMAD;
+      // In range mode, target = sum of (days worked with car Mon-Sat * 300 MAD)
+      const effTarget = isRange ? expMAD : (hasMorningCsv && mDebt > 0 ? mDebt : expMAD);
       return {
         vehicleCount: totalVehicles,
         driverCount: subset.length,
@@ -569,11 +565,12 @@ export async function GET(request: NextRequest) {
       if (d.isCriticalRed) subCriticalRedCount++;
     }
 
-    // Monday CSV baseline + 300/day daily plan when morning CSV exists, else contract expected
-    const effectiveTargetMAD =
-      hasMorningCsv && subMorningTargetMAD > 0
+    // In range mode, target = sum of (days worked with car Mon-Sat * 300 MAD)
+    const effectiveTargetMAD = isRange
+      ? subExpectedContractMAD
+      : (hasMorningCsv && subMorningTargetMAD > 0
         ? subMorningTargetMAD
-        : subExpectedContractMAD;
+        : subExpectedContractMAD);
     const remainingToCollectMAD = Math.max(0, effectiveTargetMAD - subClearedTodayMAD);
     const target60PercentMAD = Math.round(effectiveTargetMAD * 0.6);
     const collectionPercentage =
