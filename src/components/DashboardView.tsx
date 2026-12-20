@@ -1049,21 +1049,21 @@ export default function DashboardView() {
                   </span>
                 </div>
 
-                <div className="mt-3 flex items-end justify-between">
-                  <div>
+                <div className="mt-3 flex items-end justify-between gap-2">
+                  <div className="rounded-2xl bg-emerald-50/80 border border-emerald-200/70 px-3 py-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
+                      {ui.collectedPct}
+                    </span>
+                    <span className="text-3xl font-black tracking-tight text-emerald-600 font-mono tabular-nums">
+                      {summary?.collection_rate_pct ?? 0}%
+                    </span>
+                  </div>
+                  <div className="text-right pb-1">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-rose-500 block">
                       {ui.uncollectedDebtPct}
                     </span>
-                    <span className="text-3xl font-black tracking-tight text-slate-900 font-mono tabular-nums">
+                    <span className="text-lg font-bold text-rose-600 font-mono tabular-nums">
                       {summary?.collection_debt_pct ?? 0}%
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 block">
-                      {ui.collectedPct}
-                    </span>
-                    <span className="text-xl font-black text-emerald-600 font-mono tabular-nums">
-                      {summary?.collection_rate_pct ?? 0}%
                     </span>
                   </div>
                 </div>
