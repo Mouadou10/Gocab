@@ -44,6 +44,7 @@ import { Menu } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 import { generateThankYouURL } from "@/lib/whatsapp";
 import { parseTargetHistory, getTargetForDate } from "@/lib/target-history";
+import { isChunkLoadError, triggerSafeChunkReload } from "@/lib/dom-patch";
 
 function ViewLoadingSkeleton() {
   return (
@@ -54,29 +55,49 @@ function ViewLoadingSkeleton() {
   );
 }
 
-const FleetView = dynamic(() => import("./FleetView"), { loading: ViewLoadingSkeleton });
-const SupportTicketsView = dynamic(() => import("./SupportTicketsView"), { loading: ViewLoadingSkeleton });
-const TicketChatMessenger = dynamic(() => import("./TicketChatMessenger"), { loading: ViewLoadingSkeleton });
-const GarageDirectoryView = dynamic(() => import("./GarageDirectoryView"), { loading: ViewLoadingSkeleton });
-const FloatingTicketChatDock = dynamic(() => import("./FloatingTicketChatDock"));
-const FleetPerformanceView = dynamic(() => import("./FleetPerformanceView"), { loading: ViewLoadingSkeleton });
-const InvoicesHubView = dynamic(() => import("./InvoicesHubView"), { loading: ViewLoadingSkeleton });
-const FieldSupervisorView = dynamic(() => import("./FieldSupervisorView"), { loading: ViewLoadingSkeleton });
-const FieldMissionsView = dynamic(() => import("./FieldMissionsView"), { loading: ViewLoadingSkeleton });
-const SharedVehicleHubView = dynamic(() => import("./SharedVehicleHubView"), { loading: ViewLoadingSkeleton });
-const LeadDrawer = dynamic(() => import("./LeadDrawer"));
-const SettingsView = dynamic(() => import("./SettingsView"), { loading: ViewLoadingSkeleton });
-const InsuranceView = dynamic(() => import("./InsuranceView"), { loading: ViewLoadingSkeleton });
-const DashboardView = dynamic(() => import("./DashboardView"), { loading: ViewLoadingSkeleton });
-const DriversView = dynamic(() => import("./DriversView"), { loading: ViewLoadingSkeleton });
-const FlaggedDriversView = dynamic(() => import("./FlaggedDriversView"), { loading: ViewLoadingSkeleton });
-const PasswordChangeModal = dynamic(() => import("./PasswordChangeModal"));
-const UserProfileModal = dynamic(() => import("./UserProfileModal"));
-const AddLeadModal = dynamic(() => import("./AddLeadModal"));
-const PowerBiDashboardView = dynamic(() => import("./PowerBiDashboardView"), { loading: ViewLoadingSkeleton });
-const WhatsAppCrmView = dynamic(() => import("./WhatsAppCrmView"), { loading: ViewLoadingSkeleton });
-const AgentActivityModal = dynamic(() => import("./AgentActivityModal"));
-const ZakariaOnboardingView = dynamic(() => import("./ZakariaOnboardingView"), { loading: ViewLoadingSkeleton });
+function retryDynamicImport<T>(importer: () => Promise<T>): () => Promise<T> {
+  return () =>
+    importer().catch(async (err) => {
+      if (isChunkLoadError(err)) {
+        // Retry once after 300ms for transient network hiccups
+        await new Promise((r) => setTimeout(r, 300));
+        try {
+          return await importer();
+        } catch (retryErr) {
+          // Stale deployment chunk hash -> reload page cleanly while keeping loading skeleton visible
+          if (triggerSafeChunkReload()) {
+            return new Promise<T>(() => {});
+          }
+          throw retryErr;
+        }
+      }
+      throw err;
+    });
+}
+
+const FleetView = dynamic(retryDynamicImport(() => import("./FleetView")), { loading: ViewLoadingSkeleton });
+const SupportTicketsView = dynamic(retryDynamicImport(() => import("./SupportTicketsView")), { loading: ViewLoadingSkeleton });
+const TicketChatMessenger = dynamic(retryDynamicImport(() => import("./TicketChatMessenger")), { loading: ViewLoadingSkeleton });
+const GarageDirectoryView = dynamic(retryDynamicImport(() => import("./GarageDirectoryView")), { loading: ViewLoadingSkeleton });
+const FloatingTicketChatDock = dynamic(retryDynamicImport(() => import("./FloatingTicketChatDock")));
+const FleetPerformanceView = dynamic(retryDynamicImport(() => import("./FleetPerformanceView")), { loading: ViewLoadingSkeleton });
+const InvoicesHubView = dynamic(retryDynamicImport(() => import("./InvoicesHubView")), { loading: ViewLoadingSkeleton });
+const FieldSupervisorView = dynamic(retryDynamicImport(() => import("./FieldSupervisorView")), { loading: ViewLoadingSkeleton });
+const FieldMissionsView = dynamic(retryDynamicImport(() => import("./FieldMissionsView")), { loading: ViewLoadingSkeleton });
+const SharedVehicleHubView = dynamic(retryDynamicImport(() => import("./SharedVehicleHubView")), { loading: ViewLoadingSkeleton });
+const LeadDrawer = dynamic(retryDynamicImport(() => import("./LeadDrawer")));
+const SettingsView = dynamic(retryDynamicImport(() => import("./SettingsView")), { loading: ViewLoadingSkeleton });
+const InsuranceView = dynamic(retryDynamicImport(() => import("./InsuranceView")), { loading: ViewLoadingSkeleton });
+const DashboardView = dynamic(retryDynamicImport(() => import("./DashboardView")), { loading: ViewLoadingSkeleton });
+const DriversView = dynamic(retryDynamicImport(() => import("./DriversView")), { loading: ViewLoadingSkeleton });
+const FlaggedDriversView = dynamic(retryDynamicImport(() => import("./FlaggedDriversView")), { loading: ViewLoadingSkeleton });
+const PasswordChangeModal = dynamic(retryDynamicImport(() => import("./PasswordChangeModal")));
+const UserProfileModal = dynamic(retryDynamicImport(() => import("./UserProfileModal")));
+const AddLeadModal = dynamic(retryDynamicImport(() => import("./AddLeadModal")));
+const PowerBiDashboardView = dynamic(retryDynamicImport(() => import("./PowerBiDashboardView")), { loading: ViewLoadingSkeleton });
+const WhatsAppCrmView = dynamic(retryDynamicImport(() => import("./WhatsAppCrmView")), { loading: ViewLoadingSkeleton });
+const AgentActivityModal = dynamic(retryDynamicImport(() => import("./AgentActivityModal")));
+const ZakariaOnboardingView = dynamic(retryDynamicImport(() => import("./ZakariaOnboardingView")), { loading: ViewLoadingSkeleton });
 
 interface Lead {
   id: string;

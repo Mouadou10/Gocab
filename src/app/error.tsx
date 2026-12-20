@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { isChunkLoadError, triggerSafeChunkReload } from "@/lib/dom-patch";
 
 export default function GlobalError({
   error,
@@ -10,9 +11,19 @@ export default function GlobalError({
   reset: () => void;
 }) {
   const [showDetails, setShowDetails] = useState(false);
+  const [isAutoReloading, setIsAutoReloading] = useState(false);
+  const chunkError = isChunkLoadError(error);
 
   useEffect(() => {
     console.error("Global Error Caught:", error);
+
+    // Auto-heal stale chunk hashes after new Vercel deployments
+    if (isChunkLoadError(error)) {
+      if (triggerSafeChunkReload()) {
+        setIsAutoReloading(true);
+        return;
+      }
+    }
 
     // Auto-heal DOM reconciliation / translation glitches instantly
     const msg = error?.message || "";
@@ -28,6 +39,20 @@ export default function GlobalError({
       return () => clearTimeout(timer);
     }
   }, [error, reset]);
+
+  if (isAutoReloading) {
+    return (
+      <div className="flex min-h-screen w-full flex-col items-center justify-center p-4 bg-[#f4f6fb]">
+        <div className="rounded-3xl bg-white p-8 text-center shadow-xl border border-gray-100 max-w-sm w-full space-y-4">
+          <div className="w-10 h-10 mx-auto border-3 border-navy/20 border-t-navy rounded-full animate-spin" />
+          <div className="space-y-1">
+            <h2 className="text-base font-bold text-gray-900">Mise à jour détectée</h2>
+            <p className="text-xs text-gray-500">Chargement de la dernière version de GoCab CRM…</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen w-full flex-col items-center justify-center p-4 bg-[#f4f6fb]">
@@ -66,7 +91,13 @@ export default function GlobalError({
 
         <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
           <button
-            onClick={() => reset()}
+            onClick={() => {
+              if (chunkError && typeof window !== "undefined") {
+                window.location.reload();
+                return;
+              }
+              reset();
+            }}
             className="flex-1 rounded-xl bg-navy px-4 py-2.5 text-xs text-white hover:bg-navy/90 transition-all font-bold shadow-xs cursor-pointer"
           >
             🔄 Réessayer

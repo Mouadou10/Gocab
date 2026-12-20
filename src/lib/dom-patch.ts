@@ -11,6 +11,42 @@
  * to gracefully handle DOM mismatches without throwing fatal DOMExceptions.
  */
 
+export function isChunkLoadError(errOrMsg: unknown): boolean {
+  const msg =
+    typeof errOrMsg === "string"
+      ? errOrMsg
+      : (errOrMsg as any)?.message || (errOrMsg as any)?.name || "";
+  const name = (errOrMsg as any)?.name || "";
+  const combined = `${name} ${msg}`.toLowerCase();
+  return (
+    combined.includes("chunkloaderror") ||
+    combined.includes("failed to load chunk") ||
+    combined.includes("loading chunk") ||
+    combined.includes("loading css chunk") ||
+    combined.includes("failed to fetch dynamically imported module") ||
+    combined.includes("importing a module script failed") ||
+    combined.includes("/_next/static/")
+  );
+}
+
+export function triggerSafeChunkReload(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const key = "gocab_chunk_reload_ts";
+    const last = Number(sessionStorage.getItem(key) || "0");
+    const now = Date.now();
+    // Guard against infinite reload loops (allow at most 1 auto-reload per 15s)
+    if (now - last < 15000) {
+      return false;
+    }
+    sessionStorage.setItem(key, String(now));
+  } catch {
+    // Ignore storage restrictions
+  }
+  window.location.reload();
+  return true;
+}
+
 export function installDomPatch() {
   if (typeof window === "undefined" || typeof Node === "undefined" || !Node.prototype) {
     return;
@@ -20,6 +56,32 @@ export function installDomPatch() {
   if ((Node.prototype as any).__gocab_dom_patch_installed) {
     return;
   }
+
+  // Global listener for stale Next.js / Turbopack chunk 404s after a new Vercel deployment
+  window.addEventListener(
+    "error",
+    (event: ErrorEvent | Event) => {
+      const target = (event as any)?.target as HTMLScriptElement | HTMLLinkElement | null;
+      const assetUrl = (target as any)?.src || (target as any)?.href || "";
+      if (assetUrl && String(assetUrl).includes("/_next/static/")) {
+        triggerSafeChunkReload();
+        return;
+      }
+      const err = (event as ErrorEvent)?.error || (event as ErrorEvent)?.message;
+      if (err && isChunkLoadError(err)) {
+        triggerSafeChunkReload();
+      }
+    },
+    true
+  );
+
+  window.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => {
+    if (event?.reason && isChunkLoadError(event.reason)) {
+      if (triggerSafeChunkReload()) {
+        event.preventDefault();
+      }
+    }
+  });
 
   const originalRemoveChild = Node.prototype.removeChild;
   Node.prototype.removeChild = function <T extends Node>(child: T): T {
