@@ -428,6 +428,9 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
     const newDriversToCreate: Prisma.DriverProfileCreateManyInput[] = [];
 
     const ticketsToCreate: any[] = [];
+    const driverAssignmentAuditLogs: Prisma.AuditLogCreateManyInput[] = [];
+    const normPersonName = (s?: string | null) =>
+      (s || "").toLowerCase().replace(/[^a-z0-9]/g, "").trim();
     const ticketsToUpdate = new Map<string, any>();
     const ticketIdsToResolve = new Set<string>();
 
@@ -492,6 +495,22 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
           vehicleByPlate.set(item.plate_number, newVehicle as any);
           vehicleByNorm.set(item.normPlate, newVehicle as any);
           if (newVehicle.vin) vehicleByVin.set(newVehicle.vin.toUpperCase().trim(), newVehicle as any);
+          if (item.status === "Actif" && normPersonName(item.driverName)) {
+            driverAssignmentAuditLogs.push({
+              user_id: "csv-vehicle-sync",
+              action: "VEHICLE_DRIVER_ASSIGNED",
+              entity_type: "Vehicle",
+              entity_id: vehicleId,
+              changes: JSON.stringify({
+                plate_number: item.plate_number,
+                driver_name: item.driverName,
+                previous_driver_name: null,
+                previous_status: null,
+                new_status: item.status,
+                source: "CSV_NEW_VEHICLE",
+              }),
+            });
+          }
           inserted++;
         } else {
           vehicleId = existing.id;
@@ -538,6 +557,48 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             notes: notesToSave,
             updated_at: new Date(),
           };
+
+          const prevStatus = existing.status;
+          const prevDriverNorm = normPersonName(existing.assigned_driver_name);
+          const prevHistNorm = normPersonName(existing.historical_driver_name);
+          const newDriverNorm = normPersonName(newAssignedDriverName);
+
+          const isDriverChanged =
+            Boolean(newDriverNorm) &&
+            Boolean(prevDriverNorm) &&
+            newDriverNorm !== prevDriverNorm;
+          const isReactivatedWithNewDriver =
+            newStatus === "Actif" &&
+            prevStatus !== "Actif" &&
+            Boolean(newDriverNorm) &&
+            newDriverNorm !== prevDriverNorm &&
+            newDriverNorm !== prevHistNorm;
+          const isNewlyAssignedActive =
+            newStatus === "Actif" &&
+            !prevDriverNorm &&
+            Boolean(newDriverNorm) &&
+            newDriverNorm !== prevHistNorm;
+
+          if (isDriverChanged || isReactivatedWithNewDriver || isNewlyAssignedActive) {
+            driverAssignmentAuditLogs.push({
+              user_id: "csv-vehicle-sync",
+              action: "VEHICLE_DRIVER_ASSIGNED",
+              entity_type: "Vehicle",
+              entity_id: existing.id,
+              changes: JSON.stringify({
+                plate_number: item.plate_number,
+                driver_name: newAssignedDriverName,
+                previous_driver_name: existing.assigned_driver_name || existing.historical_driver_name || null,
+                previous_status: prevStatus,
+                new_status: newStatus,
+                source: isDriverChanged
+                  ? "CSV_DRIVER_CHANGE"
+                  : isReactivatedWithNewDriver
+                  ? "CSV_STATUS_REACTIVATED_NEW_DRIVER"
+                  : "CSV_NEW_ASSIGNMENT",
+              }),
+            });
+          }
 
           vehicleUpdates.set(existing.id, updateData);
           Object.assign(existing, updateData);
@@ -1099,6 +1160,13 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       for (let i = 0; i < driverUpdateOps.length; i += 40) {
         const chunk = driverUpdateOps.slice(i, i + 40);
         await prisma.$transaction(chunk).catch(() => {});
+      }
+    }
+
+    if (driverAssignmentAuditLogs.length > 0) {
+      for (let i = 0; i < driverAssignmentAuditLogs.length; i += 50) {
+        const chunk = driverAssignmentAuditLogs.slice(i, i + 50);
+        await prisma.auditLog.createMany({ data: chunk }).catch(() => {});
       }
     }
 

@@ -92,7 +92,37 @@ interface FinancialSummary {
 
   // Assigned Vehicles & Preorders
   assigned_vehicles_in_period: number;
+  assigned_from_crm_in_period?: number;
+  assigned_from_csv_in_period?: number;
   preorders_in_period: number;
+  converted_from_attended_in_period?: number;
+  acquisition_funnel?: {
+    calls: number;
+    dropoffs: {
+      nrp1: number;
+      nrp2: number;
+      toRecall: number;
+      notInterested: number;
+      wrongNumber: number;
+      outOfZone: number;
+      alreadyClient: number;
+    };
+    trainingFixed: number;
+    callToTrainingPct: number;
+    trainingPool: number;
+    attended: number;
+    showUpPct: number;
+    absent: number;
+    pendingTraining: number;
+    refusedOffer: number;
+    preorders: number;
+    assignedFromCrm: number;
+    assignedFromCsv: number;
+    assignedVehicles: number;
+    convertedFromAttended: number;
+    convertedTotal: number;
+    attendedToConvertedPct: number;
+  };
   assigned_and_preorders_in_period: number;
   preorder_amount_in_period_mad: number;
   assigned_vehicles_all_time: number;
@@ -863,12 +893,12 @@ export default function DashboardView() {
 
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <div className="rounded-2xl bg-slate-50 border border-slate-100 p-2.5">
-                    <span className="text-[11px] font-medium text-slate-500 block">Affectés</span>
+                    <span className="text-[11px] font-medium text-slate-500 block">Véhicules Affectés</span>
                     <span className="text-base font-black font-mono tabular-nums text-emerald-700">
                       {summary?.assigned_vehicles_in_period ?? 0}
                     </span>
                     <span className="text-[10px] text-slate-400 block">
-                      Cumul: {summary?.assigned_vehicles_all_time ?? 0}
+                      CRM: {summary?.assigned_from_crm_in_period ?? 0} · CSV: {summary?.assigned_from_csv_in_period ?? 0}
                     </span>
                   </div>
                   <div className="rounded-2xl bg-slate-50 border border-slate-100 p-2.5">
@@ -877,7 +907,7 @@ export default function DashboardView() {
                       {summary?.preorders_in_period ?? 0}
                     </span>
                     <span className="text-[10px] text-slate-400 block">
-                      Cumul: {summary?.preorders_all_time ?? 0}
+                      Cumul: {summary?.preorders_all_time ?? 0} (Gsaib)
                     </span>
                   </div>
                 </div>
@@ -886,7 +916,7 @@ export default function DashboardView() {
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
                 <span className="text-slate-500">Conv. Présents Formation</span>
                 <span className="font-bold font-mono tabular-nums text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-lg">
-                  {summary?.onboarding_conversion_rate_pct ?? 0}% ({summary?.attended_in_period ?? 0} prés.)
+                  {summary?.onboarding_conversion_rate_pct ?? 0}% ({summary?.converted_from_attended_in_period ?? 0}/{summary?.attended_in_period ?? 0} prés.)
                 </span>
               </div>
             </div>
@@ -1013,6 +1043,151 @@ export default function DashboardView() {
               </div>
             </div>
           </div>
+
+          {/* End-to-End Acquisition & Training Funnel */}
+          {summary?.acquisition_funnel && (
+            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-[0_2px_16px_-4px_rgba(15,23,42,0.05)] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-indigo-600 block">
+                    Entonnoir de Conversion Bout-en-Bout
+                  </span>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    Appels Prospection → Formations Fixées → Présents → Précommandes &amp; Affectations
+                  </h3>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Taux global Appel → Converti :{" "}
+                  <strong className="font-mono text-slate-900">
+                    {summary.acquisition_funnel.calls > 0
+                      ? ((summary.acquisition_funnel.convertedTotal / summary.acquisition_funnel.calls) * 100).toFixed(1)
+                      : "0.0"}
+                    %
+                  </strong>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {/* Step 1: Calls */}
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-600">1. Appels Réalisés</span>
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-200 text-slate-800">
+                      100%
+                    </span>
+                  </div>
+                  <div className="text-2xl font-black font-mono tabular-nums text-slate-900">
+                    {summary.acquisition_funnel.calls}
+                  </div>
+                  <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                    <div className="h-full bg-slate-700 rounded-full" style={{ width: "100%" }} />
+                  </div>
+                  <div className="flex flex-wrap gap-1 pt-1 text-[10px]">
+                    <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                      NRP1: {summary.acquisition_funnel.dropoffs.nrp1}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-orange-50 text-orange-800 border border-orange-200">
+                      NRP2: {summary.acquisition_funnel.dropoffs.nrp2}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">
+                      Rappel: {summary.acquisition_funnel.dropoffs.toRecall}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200">
+                      Pas int.: {summary.acquisition_funnel.dropoffs.notInterested}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
+                      Faux N°: {summary.acquisition_funnel.dropoffs.wrongNumber}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                      Hors zone: {summary.acquisition_funnel.dropoffs.outOfZone}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                      Déjà client: {summary.acquisition_funnel.dropoffs.alreadyClient}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Step 2: Training Fixed */}
+                <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-blue-900">2. Formations Fixées</span>
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                      {summary.acquisition_funnel.callToTrainingPct}% des appels
+                    </span>
+                  </div>
+                  <div className="text-2xl font-black font-mono tabular-nums text-blue-900">
+                    {summary.acquisition_funnel.trainingFixed}
+                  </div>
+                  <div className="w-full h-2 bg-blue-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-blue-600 rounded-full"
+                      style={{ width: `${Math.min(100, summary.acquisition_funnel.callToTrainingPct)}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] text-blue-800/80 pt-1">
+                    Leads qualifiés <strong>Training Fixed</strong> par Kaoutar &amp; Nour sur la période.
+                  </p>
+                </div>
+
+                {/* Step 3: Attended */}
+                <div className="rounded-2xl border border-teal-200 bg-teal-50/40 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-teal-900">3. Présents Formation</span>
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">
+                      {summary.acquisition_funnel.showUpPct}% présence
+                    </span>
+                  </div>
+                  <div className="text-2xl font-black font-mono tabular-nums text-teal-900">
+                    {summary.acquisition_funnel.attended}
+                  </div>
+                  <div className="w-full h-2 bg-teal-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-teal-600 rounded-full"
+                      style={{ width: `${Math.min(100, summary.acquisition_funnel.showUpPct)}%` }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1 pt-1 text-[10px]">
+                    <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
+                      Absents : {summary.acquisition_funnel.absent}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                      En attente : {summary.acquisition_funnel.pendingTraining}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Step 4: Converted (Preorders + Assigned Vehicles) */}
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-emerald-900">4. Préco. &amp; Affectations</span>
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                      {summary.acquisition_funnel.attendedToConvertedPct}% des présents
+                    </span>
+                  </div>
+                  <div className="text-2xl font-black font-mono tabular-nums text-emerald-900">
+                    {summary.acquisition_funnel.convertedTotal}
+                  </div>
+                  <div className="w-full h-2 bg-emerald-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-600 rounded-full"
+                      style={{ width: `${Math.min(100, summary.acquisition_funnel.attendedToConvertedPct)}%` }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1 pt-1 text-[10px]">
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold">
+                      Affectés : {summary.acquisition_funnel.assignedVehicles} (CRM {summary.acquisition_funnel.assignedFromCrm} + CSV {summary.acquisition_funnel.assignedFromCsv})
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 font-bold">
+                      Préco. : {summary.acquisition_funnel.preorders}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
+                      Refusé offre : {summary.acquisition_funnel.refusedOffer}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </section>
       )}
 

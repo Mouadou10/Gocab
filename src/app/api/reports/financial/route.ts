@@ -121,6 +121,7 @@ export async function GET(request: NextRequest) {
       settingsRecord,
       targetHistoryRecord,
       redFlagsLookup,
+      vehicleAssignmentLogs,
     ] = await Promise.all([
       prisma.vehicle.findMany({
         where: { is_archived: false },
@@ -170,6 +171,7 @@ export async function GET(request: NextRequest) {
           has_permis: true,
           presence_confirmed: true,
           presence_confirmed_at: true,
+          attended_at: true,
           status_changed_at: true,
           reminder_date: true,
           handled_by: true,
@@ -242,6 +244,19 @@ export async function GET(request: NextRequest) {
       prisma.setting.findUnique({ where: { key: "department_weekly_targets" } }),
       prisma.setting.findUnique({ where: { key: "department_target_history" } }),
       getActiveRedFlagsLookup(),
+      prisma.auditLog.findMany({
+        where: {
+          entity_type: "Vehicle",
+          action: "VEHICLE_DRIVER_ASSIGNED",
+          created_at: dateFilter,
+        },
+        select: {
+          id: true,
+          entity_id: true,
+          changes: true,
+          created_at: true,
+        },
+      }),
     ]);
 
     // Parse custom department targets & date-effective daily target history
@@ -400,23 +415,24 @@ export async function GET(request: NextRequest) {
         : 0;
 
     // =========================================================================
-    // 3. ASSIGNED VEHICLES & PREORDERS DURING THE DATE RANGE
+    // 3. ASSIGNED VEHICLES (CRM + CSV), PREORDERS, ATTENDED & FULL FUNNEL
     // =========================================================================
     const isAttendedLead = (l: any) => {
-      if (l.board_column === "VEHICLE_ASSIGNMENT") return true;
-      if (Boolean(l.presence_confirmed)) return true;
       const ts = (l.training_status || "").trim().toLowerCase();
-      if (!ts) return false;
-      return (
-        ts.includes("pending") ||
-        ts.includes("attended") ||
-        ts.includes("présent") ||
-        ts.includes("present") ||
-        ts.includes("preorder") ||
-        ts.includes("assign") ||
-        ts.includes("accept") ||
-        ts.includes("refused")
-      );
+      if (
+        ts === "not attended" ||
+        ts.includes("not attended") ||
+        ts.includes("non présenté") ||
+        ts.includes("non presente") ||
+        ts.includes("absent") ||
+        ts === "scheduled" ||
+        ts === "no response"
+      ) {
+        return false;
+      }
+      // Strict rule: must have been explicitly marked Attended (attended_at or presence_confirmed)
+      // or currently in Attended status
+      return ts === "attended" || Boolean(l.attended_at) || Boolean(l.presence_confirmed);
     };
 
     const getLeadEffectiveDate = (l: any): Date => {
@@ -462,6 +478,39 @@ export async function GET(request: NextRequest) {
     const assignedLeadsInPeriod = assignedLeadsAllTime.filter(isLeadInSelectedPeriod);
     const preorderLeadsInPeriod = preorderLeadsAllTime.filter(isLeadInSelectedPeriod);
 
+    // Dual-source Assign Vehicle: combine CRM leads (Gsaib) + CSV Vehicles driver changes/reactivations (AuditLog)
+    const normPersonKey = (s?: string | null) =>
+      (s || "").toLowerCase().replace(/[^a-z0-9]/g, "").trim();
+
+    const assignedDriverKeys = new Set<string>();
+    for (const al of assignedLeadsInPeriod) {
+      const k = normPersonKey(al.raw_name) || al.sanitized_phone || al.id;
+      if (k) assignedDriverKeys.add(k);
+    }
+
+    const csvAssignedDriversInPeriod: { plate: string; driver: string; source: string; date: Date }[] = [];
+    const seenCsvDriverKeys = new Set<string>();
+    for (const log of vehicleAssignmentLogs) {
+      try {
+        const parsed = JSON.parse(log.changes || "{}");
+        const dName = String(parsed.driver_name || "").trim();
+        const k = normPersonKey(dName);
+        if (!k || assignedDriverKeys.has(k) || seenCsvDriverKeys.has(k)) continue;
+        seenCsvDriverKeys.add(k);
+        assignedDriverKeys.add(k);
+        csvAssignedDriversInPeriod.push({
+          plate: String(parsed.plate_number || ""),
+          driver: dName,
+          source: String(parsed.source || "CSV_SYNC"),
+          date: log.created_at,
+        });
+      } catch {}
+    }
+
+    const assignedFromCrmCount = assignedLeadsInPeriod.length;
+    const assignedFromCsvCount = csvAssignedDriversInPeriod.length;
+    const totalAssignedVehiclesInPeriod = assignedFromCrmCount + assignedFromCsvCount;
+
     const preorderAmountInPeriodMAD = preorderLeadsInPeriod.reduce(
       (sum, l) => sum + (Number(l.preorder_amount) || 0),
       0
@@ -471,10 +520,18 @@ export async function GET(request: NextRequest) {
       0
     );
 
-    // Prospection Calls & Trainings Fixed in Period
+    // Prospection Calls & Trainings Fixed in Period (Kaoutar / Nour)
     const trafficCallsLeadsInPeriod = leads.filter((l) => {
       if (l.board_column === "NEW_LEADS") return false;
-      if (!(l.board_column === "BRAND_PRE_FILTER" || l.brand_status === "Training fixed")) return false;
+      if (
+        !(
+          l.board_column === "BRAND_PRE_FILTER" ||
+          l.board_column === "TRAINING_PIPELINE" ||
+          l.board_column === "VEHICLE_ASSIGNMENT" ||
+          l.brand_status === "Training fixed"
+        )
+      )
+        return false;
       if (!l.status_changed_at) return false;
       const d = new Date(l.status_changed_at);
       return !isNaN(d.getTime()) && d >= startDate && d <= endDate;
@@ -482,17 +539,93 @@ export async function GET(request: NextRequest) {
 
     const prospectionCallsInPeriod = trafficCallsLeadsInPeriod.length;
     const trainingsFixedInPeriod = trafficCallsLeadsInPeriod.filter(
-      (l) => l.brand_status === "Training fixed"
+      (l) =>
+        l.brand_status === "Training fixed" ||
+        l.board_column === "TRAINING_PIPELINE" ||
+        l.board_column === "VEHICLE_ASSIGNMENT" ||
+        Boolean(l.training_status)
     ).length;
 
     const trainingLeadsInPeriod = leads.filter(
       (l) =>
         (l.board_column === "TRAINING_PIPELINE" ||
           l.board_column === "VEHICLE_ASSIGNMENT" ||
-          l.brand_status === "Training fixed") &&
+          l.brand_status === "Training fixed" ||
+          Boolean(l.attended_at)) &&
         isLeadInSelectedPeriod(l)
     );
-    const attendedInPeriod = trainingLeadsInPeriod.filter(isAttendedLead).length;
+    const attendedLeadsInPeriod = trainingLeadsInPeriod.filter(isAttendedLead);
+    const attendedInPeriod = attendedLeadsInPeriod.length;
+
+    // Strict Conversion from Presented: presented leads who gave Preorder OR got Vehicle Assigned
+    const convertedFromAttendedLeads = attendedLeadsInPeriod.filter(
+      (l) => isAssignedLead(l) || isPreorderLead(l)
+    );
+    const convertedFromAttendedCount = convertedFromAttendedLeads.length;
+
+    // Funnel drop-off breakdowns
+    const countCallDropoff = (target: string) =>
+      trafficCallsLeadsInPeriod.filter(
+        (l) => (l.brand_status || "").toLowerCase() === target.toLowerCase()
+      ).length;
+
+    const absentInPeriod = trainingLeadsInPeriod.filter((l) => {
+      const ts = (l.training_status || "").trim().toLowerCase();
+      return (
+        ts === "not attended" ||
+        ts.includes("not attended") ||
+        ts.includes("non présenté") ||
+        ts.includes("absent") ||
+        ts === "no response"
+      );
+    }).length;
+
+    const refusedOfferInPeriod = trainingLeadsInPeriod.filter((l) => {
+      const ts = (l.training_status || "").trim().toLowerCase();
+      return ts.includes("refused") || ts.includes("not interested");
+    }).length;
+
+    const pendingTrainingInPeriod = Math.max(
+      0,
+      trainingLeadsInPeriod.length - attendedInPeriod - absentInPeriod
+    );
+
+    const acquisitionFunnel = {
+      calls: prospectionCallsInPeriod,
+      dropoffs: {
+        nrp1: countCallDropoff("No response 1"),
+        nrp2: countCallDropoff("No response 2"),
+        toRecall: countCallDropoff("To Recall"),
+        notInterested: countCallDropoff("Not interested"),
+        wrongNumber: countCallDropoff("Wrong number"),
+        outOfZone: countCallDropoff("Hors zone"),
+        alreadyClient: countCallDropoff("Already a client"),
+      },
+      trainingFixed: trainingsFixedInPeriod,
+      callToTrainingPct:
+        prospectionCallsInPeriod > 0
+          ? Number(((trainingsFixedInPeriod / prospectionCallsInPeriod) * 100).toFixed(1))
+          : 0,
+      trainingPool: trainingLeadsInPeriod.length,
+      attended: attendedInPeriod,
+      showUpPct:
+        trainingsFixedInPeriod > 0
+          ? Number(((attendedInPeriod / trainingsFixedInPeriod) * 100).toFixed(1))
+          : 0,
+      absent: absentInPeriod,
+      pendingTraining: pendingTrainingInPeriod,
+      refusedOffer: refusedOfferInPeriod,
+      preorders: preorderLeadsInPeriod.length,
+      assignedFromCrm: assignedFromCrmCount,
+      assignedFromCsv: assignedFromCsvCount,
+      assignedVehicles: totalAssignedVehiclesInPeriod,
+      convertedFromAttended: convertedFromAttendedCount,
+      convertedTotal: totalAssignedVehiclesInPeriod + preorderLeadsInPeriod.length,
+      attendedToConvertedPct:
+        attendedInPeriod > 0
+          ? Number(((convertedFromAttendedCount / attendedInPeriod) * 100).toFixed(1))
+          : 0,
+    };
 
     // =========================================================================
     // 4. CHURN RATE & LOST MONEY AFTER FIRING / RECOVERING DRIVERS WITHOUT COLLECTING DEBT
@@ -822,13 +955,13 @@ export async function GET(request: NextRequest) {
       (0.4 * callsAttainment + 0.4 * trainingFixedAttainment + 0.2 * conversionAttainment).toFixed(1)
     );
 
-    // Pillar 2: Formation & Onboarding (Ayoub Gsaib)
+    // Pillar 2: Formation & Onboarding (Ayoub Gsaib + CSV Vehicle Sync)
     const scaledAttendedTarget = Math.max(1, targetRangeInfo.scaledAttendedTarget);
     const scaledPreordersAssignedTarget = Math.max(1, targetRangeInfo.scaledPreordersTarget);
-    const totalAssignedAndPreordersInPeriod = assignedLeadsInPeriod.length + preorderLeadsInPeriod.length;
+    const totalAssignedAndPreordersInPeriod = totalAssignedVehiclesInPeriod + preorderLeadsInPeriod.length;
     const onboardingConversionRatePct =
       attendedInPeriod > 0
-        ? Number(((totalAssignedAndPreordersInPeriod / attendedInPeriod) * 100).toFixed(1))
+        ? Number(((convertedFromAttendedCount / attendedInPeriod) * 100).toFixed(1))
         : 0;
 
     const attendedAttainment = Math.min(150, (attendedInPeriod / scaledAttendedTarget) * 100);
@@ -1391,7 +1524,9 @@ export async function GET(request: NextRequest) {
         target_max_maintenance_days: targetMaxMaintenanceDays,
 
         // Assigned Vehicles & Preorders (in Period & All-Time)
-        assigned_vehicles_in_period: assignedLeadsInPeriod.length,
+        assigned_vehicles_in_period: totalAssignedVehiclesInPeriod,
+        assigned_from_crm_in_period: assignedFromCrmCount,
+        assigned_from_csv_in_period: assignedFromCsvCount,
         preorders_in_period: preorderLeadsInPeriod.length,
         assigned_and_preorders_in_period: totalAssignedAndPreordersInPeriod,
         preorder_amount_in_period_mad: preorderAmountInPeriodMAD,
@@ -1401,7 +1536,9 @@ export async function GET(request: NextRequest) {
         prospection_calls_in_period: prospectionCallsInPeriod,
         trainings_fixed_in_period: trainingsFixedInPeriod,
         attended_in_period: attendedInPeriod,
+        converted_from_attended_in_period: convertedFromAttendedCount,
         onboarding_conversion_rate_pct: onboardingConversionRatePct,
+        acquisition_funnel: acquisitionFunnel,
 
         // Churn & Lost Money After Firing Without Collecting Debt
         churn_count_in_period: churnCountInPeriod,
