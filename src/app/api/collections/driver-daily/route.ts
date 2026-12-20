@@ -435,8 +435,12 @@ export async function GET(request: NextRequest) {
         isRedFlagged,
         redFlagReason,
         expectedTodayMAD,
+        morningTargetMAD: morningDebt,
         clearedTodayMAD,
         isPaidToday,
+        isExcludedFromMainCollection: isExcludedMidWeek1800 || isPositiveMorningStart,
+        isExcludedMidWeek1800,
+        isPositiveMorningStart,
         morningBalance: (latestPayment?.morningBalance ?? firstPayment?.morningBalance) ?? null,
         eveningBalance: latestPayment?.eveningBalance ?? null,
         calculatedDelta: driver.payments.length > 1 ? totalDelta : (firstPayment?.calculatedDelta ?? null),
@@ -513,16 +517,16 @@ export async function GET(request: NextRequest) {
       let arrMAD = 0;
       let redCount = 0;
       for (const d of subset) {
-        const morningD = d.morningBalance !== null && d.morningBalance !== undefined ? Math.abs(Math.min(0, d.morningBalance)) : 0;
-        mDebt += morningD;
-        expMAD += d.expectedTodayMAD || 0;
-        clrMAD += d.clearedTodayMAD || 0;
+        if (!d.isExcludedFromMainCollection) {
+          mDebt += d.morningTargetMAD ?? 0;
+          expMAD += d.expectedTodayMAD || 0;
+          clrMAD += d.clearedTodayMAD || 0;
+        }
         arrMAD += d.currentArrearsMAD || 0;
         if (d.isCriticalRed) redCount++;
       }
-      // In range mode, the target is ALWAYS the sum of expected contract targets across the period (expMAD).
-      // On a single day (!isRange), if a morning CSV was uploaded, we use morning debt (mDebt); otherwise expMAD.
-      const effTarget = isRange ? expMAD : (hasMorningCsv && mDebt > 0 ? mDebt : expMAD);
+      // Monday CSV baseline + 300/day daily plan when morning CSV exists, else contract expected
+      const effTarget = hasMorningCsv && mDebt > 0 ? mDebt : expMAD;
       return {
         vehicleCount: totalVehicles,
         driverCount: subset.length,
@@ -556,21 +560,20 @@ export async function GET(request: NextRequest) {
     let subCriticalRedCount = 0;
 
     for (const d of targetDriverSet) {
-      const morningD = d.morningBalance !== null && d.morningBalance !== undefined ? Math.abs(Math.min(0, d.morningBalance)) : 0;
-      subMorningTargetMAD += morningD;
-      subExpectedContractMAD += d.expectedTodayMAD || 0;
-      subClearedTodayMAD += d.clearedTodayMAD || 0;
+      if (!d.isExcludedFromMainCollection) {
+        subMorningTargetMAD += d.morningTargetMAD ?? 0;
+        subExpectedContractMAD += d.expectedTodayMAD || 0;
+        subClearedTodayMAD += d.clearedTodayMAD || 0;
+      }
       subArrearsAllMAD += d.currentArrearsMAD || 0;
       if (d.isCriticalRed) subCriticalRedCount++;
     }
 
-    // In range mode, the effective target is ALWAYS the sum of expected contract targets across the period (subExpectedContractMAD).
-    // On a single day (!isRange), if a morning CSV was uploaded, we use morning debt (subMorningTargetMAD); otherwise subExpectedContractMAD.
-    const effectiveTargetMAD = isRange
-      ? subExpectedContractMAD
-      : (hasMorningCsv && subMorningTargetMAD > 0
+    // Monday CSV baseline + 300/day daily plan when morning CSV exists, else contract expected
+    const effectiveTargetMAD =
+      hasMorningCsv && subMorningTargetMAD > 0
         ? subMorningTargetMAD
-        : subExpectedContractMAD);
+        : subExpectedContractMAD;
     const remainingToCollectMAD = Math.max(0, effectiveTargetMAD - subClearedTodayMAD);
     const target60PercentMAD = Math.round(effectiveTargetMAD * 0.6);
     const collectionPercentage =
