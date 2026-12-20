@@ -130,6 +130,9 @@ export function computeWeeklyCollectionMetrics<T extends LedgerRowLike>(params: 
 
   let totalTargetMAD = 0;
   let totalCollectedMAD = 0;
+  let positiveStartBalanceMAD = 0;
+  let positiveStartCollectedMAD = 0;
+  const positiveStartDriverIds = new Set<string>();
   let excludedDriversCount = 0;
   const excludedDriverIds = new Set<string>();
 
@@ -175,10 +178,11 @@ export function computeWeeklyCollectionMetrics<T extends LedgerRowLike>(params: 
       let driverWeekCollected = 0;
 
       if (!isMultiDay) {
-        // Single day mode: Morning negative balance (or daily expected 300)
+        // Single day mode:
+        // - Main Target & Main Collected: ONLY morningBalance <= 0 (0 included! e.g. 0 -> 1000 = +1000)
+        // - Positive morningBalance > 0: kept apart in positiveStartBalanceMAD / positiveStartCollectedMAD
         const r = dRows[0];
         const mb = Number(r.morningBalance) || 0;
-        driverWeekTarget = mb < 0 ? Math.abs(mb) : Number(r.expectedMAD) || 300;
         const delta =
           r.morningBalance !== null &&
           r.morningBalance !== undefined &&
@@ -187,14 +191,43 @@ export function computeWeeklyCollectionMetrics<T extends LedgerRowLike>(params: 
             ? computePositiveCollectionDelta(r.morningBalance, r.eveningBalance, Number(r.clearedMAD) || 0)
             : Number(r.clearedMAD) ||
               (Number(r.calculatedDelta) && Number(r.calculatedDelta) > 0 ? Number(r.calculatedDelta) : 0);
+
+        if (mb > 0) {
+          positiveStartDriverIds.add(driverId);
+          positiveStartBalanceMAD += mb;
+          positiveStartCollectedMAD += delta;
+          continue;
+        }
+
+        driverWeekTarget = mb < 0 ? Math.abs(mb) : Number(r.expectedMAD) || 300;
         driverWeekCollected = delta;
       } else {
         // Multi-day / Weekly mode:
-        // Monday CSV starting target (negative morning balance on earliest day of the week)
-        // + 300 MAD/day for each subsequent working day (Tue-Sat) on Daily plan
+        // If driver starts the week with positive morningBalance > 0, put it apart from main target/collected
         const firstRow = dRows[0];
         const firstDateKey = toUtcDateKey(firstRow.paymentDate);
         const firstMb = Number(firstRow.morningBalance) || 0;
+
+        if (firstMb > 0) {
+          positiveStartDriverIds.add(driverId);
+          positiveStartBalanceMAD += firstMb;
+          for (const r of dRows) {
+            const delta =
+              r.morningBalance !== null &&
+              r.morningBalance !== undefined &&
+              r.eveningBalance !== null &&
+              r.eveningBalance !== undefined
+                ? computePositiveCollectionDelta(r.morningBalance, r.eveningBalance, Number(r.clearedMAD) || 0)
+                : Number(r.clearedMAD) ||
+                  (Number(r.calculatedDelta) && Number(r.calculatedDelta) > 0 ? Number(r.calculatedDelta) : 0);
+            positiveStartCollectedMAD += delta;
+          }
+          continue;
+        }
+
+        // Main Pool (morningBalance <= 0, 0 included):
+        // Monday CSV starting target (negative morning balance on earliest day of the week)
+        // + 300 MAD/day for each subsequent working day (Tue-Sat) on Daily plan
         const mondayBaseTarget = firstMb < 0 ? Math.abs(firstMb) : 0;
         driverWeekTarget += mondayBaseTarget;
 
@@ -202,6 +235,7 @@ export function computeWeeklyCollectionMetrics<T extends LedgerRowLike>(params: 
         for (const r of dRows) {
           const dKey = toUtcDateKey(r.paymentDate);
           const dayOfWeek = new Date(r.paymentDate).getUTCDay();
+          const rowMb = Number(r.morningBalance) || 0;
           const delta =
             r.morningBalance !== null &&
             r.morningBalance !== undefined &&
@@ -210,11 +244,17 @@ export function computeWeeklyCollectionMetrics<T extends LedgerRowLike>(params: 
               ? computePositiveCollectionDelta(r.morningBalance, r.eveningBalance, Number(r.clearedMAD) || 0)
               : Number(r.clearedMAD) ||
                 (Number(r.calculatedDelta) && Number(r.calculatedDelta) > 0 ? Number(r.calculatedDelta) : 0);
-          driverWeekCollected += delta;
+
+          if (rowMb > 0) {
+            // Driver moved into positive balance mid-week: put positive-day collection apart
+            positiveStartDriverIds.add(driverId);
+            positiveStartCollectedMAD += delta;
+          } else {
+            driverWeekCollected += delta;
+          }
 
           if (!seenDates.has(dKey)) {
             seenDates.add(dKey);
-            // Add +300 daily plan for each Mon-Sat day (for Monday, only add 300 if there was no negative Monday morning balance already capturing it)
             if (dayOfWeek >= 1 && dayOfWeek <= 6) {
               if (dKey === firstDateKey && mondayBaseTarget > 0) {
                 // Monday starting arrears/target already captured in mondayBaseTarget
@@ -234,6 +274,9 @@ export function computeWeeklyCollectionMetrics<T extends LedgerRowLike>(params: 
   return {
     totalTargetMAD: Math.round(totalTargetMAD),
     totalCollectedMAD: Math.round(totalCollectedMAD),
+    positiveStartBalanceMAD: Math.round(positiveStartBalanceMAD),
+    positiveStartCollectedMAD: Math.round(positiveStartCollectedMAD),
+    positiveStartDriversCount: positiveStartDriverIds.size,
     excludedDriversCount,
     excludedDriverIds,
   };

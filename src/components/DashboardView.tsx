@@ -153,6 +153,9 @@ interface FinancialSummary {
   collection_debt_pct: number;
   target_min_collection_rate_pct: number;
   target_max_collection_rate_pct: number;
+  positive_start_balance_mad?: number;
+  positive_start_collected_mad?: number;
+  positive_start_drivers_count?: number;
   total_driver_arrears_mad: number;
   total_debt_exposure_mad: number;
   bad_debt_share_pct: number;
@@ -1035,11 +1038,27 @@ export default function DashboardView() {
                 </div>
               </div>
 
-              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                <span className="text-slate-500">Arriérés chauffeurs actifs</span>
-                <span className="font-bold font-mono tabular-nums text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg">
-                  {(summary?.total_driver_arrears_mad ?? 0).toLocaleString()} MAD
-                </span>
+              <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Arriérés chauffeurs actifs</span>
+                  <span className="font-bold font-mono tabular-nums text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg">
+                    {(summary?.total_driver_arrears_mad ?? 0).toLocaleString()} MAD
+                  </span>
+                </div>
+                {((summary?.positive_start_balance_mad ?? 0) > 0 ||
+                  (summary?.positive_start_collected_mad ?? 0) > 0) && (
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-500">
+                      Solde positif (à part · {summary?.positive_start_drivers_count ?? 0} ch.)
+                    </span>
+                    <span className="font-bold font-mono tabular-nums text-sky-700 bg-sky-50 px-2 py-0.5 rounded-lg">
+                      +{(summary?.positive_start_balance_mad ?? 0).toLocaleString()} DH
+                      {(summary?.positive_start_collected_mad ?? 0) > 0
+                        ? ` (+${(summary?.positive_start_collected_mad ?? 0).toLocaleString()} enc.)`
+                        : ""}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>

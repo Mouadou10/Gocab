@@ -312,6 +312,10 @@ export async function GET(request: NextRequest) {
       }
 
       const isExcludedMidWeek1800 = weeklyCollectionSummary.excludedDriverIds.has(driver.id);
+      const firstMorningBal =
+        driver.payments.find((p) => p.morningBalance !== null && p.morningBalance !== undefined)
+          ?.morningBalance ?? null;
+      const isPositiveMorningStart = firstMorningBal !== null && firstMorningBal > 0;
 
       // Current arrears: reflects latest balance (evening if uploaded, morning if uploaded, else driver profile)
       let currentArrears = driver.currentArrearsMAD;
@@ -327,7 +331,7 @@ export async function GET(request: NextRequest) {
         currentArrears = rawExcelBalance < 0 ? Math.abs(rawExcelBalance) : 0;
       }
 
-      if (!isExcludedMidWeek1800) {
+      if (!isExcludedMidWeek1800 && !isPositiveMorningStart) {
         totalMorningTargetMAD += morningDebt;
         totalExpectedContractMAD += expectedTodayMAD;
         totalClearedTodayMAD += clearedTodayMAD;
