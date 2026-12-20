@@ -4,6 +4,7 @@ import { prisma, flushDatabaseSync } from "@/lib/prisma";
 import { touchSyncState } from "@/lib/sync";
 import { parseSpreadsheetFile } from "@/lib/spreadsheet";
 import { invalidateDriverCache } from "@/lib/driverCache";
+import { computePositiveCollectionDelta } from "@/lib/collection-logic";
 
 /**
  * Normalizes phone numbers to comparable digits-only format.
@@ -745,15 +746,7 @@ export async function POST(request: NextRequest) {
           if (dayOfWeek >= 1 && dayOfWeek <= 6) expectedMAD = 300;
         }
 
-        let calculatedDelta = 0;
-        if (morningBal <= 0 && eveningBal >= morningBal) {
-          calculatedDelta = eveningBal - morningBal;
-        } else if (morningBal > 0 && eveningBal <= morningBal) {
-          calculatedDelta = morningBal - eveningBal;
-        }
-
-        let collected = directPayment > 0 ? Math.max(directPayment, calculatedDelta) : calculatedDelta;
-        collected = Math.max(0, Math.round(collected * 100) / 100);
+        const collected = computePositiveCollectionDelta(morningBal, eveningBal, directPayment);
         totalCollectedToday += collected;
 
         let payStatus: "PAID" | "PARTIAL" | "UNPAID" = "UNPAID";
@@ -902,12 +895,7 @@ export async function POST(request: NextRequest) {
           const morningArrears = mBal < 0 ? Math.abs(mBal) : 0;
           totalMorningTargetMAD += morningArrears;
 
-          let calculatedDelta = 0;
-          if (mBal <= 0 && eBal >= mBal) calculatedDelta = eBal - mBal;
-          else if (mBal > 0 && eBal <= mBal) calculatedDelta = mBal - eBal;
-
-          let collected = directPayment > 0 ? Math.max(directPayment, calculatedDelta) : calculatedDelta;
-          collected = Math.max(0, Math.round(collected * 100) / 100);
+          const collected = computePositiveCollectionDelta(mBal, eBal, directPayment);
           totalCollectedToday += collected;
 
           let payStatus: "PAID" | "PARTIAL" | "UNPAID" = "UNPAID";
@@ -1003,15 +991,7 @@ export async function POST(request: NextRequest) {
               ? existingLedger.morningBalance
               : -driver.currentArrearsMAD;
 
-          let calculatedDelta = 0;
-          if (morningBal <= 0 && balance >= morningBal) {
-            calculatedDelta = balance - morningBal;
-          } else if (morningBal > 0 && balance <= morningBal) {
-            calculatedDelta = morningBal - balance;
-          }
-
-          let collected = directPayment > 0 ? Math.max(directPayment, calculatedDelta) : calculatedDelta;
-          collected = Math.max(0, Math.round(collected * 100) / 100);
+          const collected = computePositiveCollectionDelta(morningBal, balance, directPayment);
           totalCollectedToday += collected;
 
           let payStatus: "PAID" | "PARTIAL" | "UNPAID" = "UNPAID";

@@ -22,6 +22,7 @@ import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
 import { getMoroccanWorkingDays } from "@/lib/moroccoCalendar";
 import { isMehdiPlate } from "@/lib/fleet-managers";
 import { getTargetsForRange, parseTargetHistory, getTargetForDate } from "@/lib/target-history";
+import { computeWeeklyCollectionMetrics } from "@/lib/collection-logic";
 
 export const dynamic = "force-dynamic";
 
@@ -851,21 +852,18 @@ export async function GET(request: NextRequest) {
         .reduce((sum, d) => sum + (d.currentArrearsMAD || 0), 0);
     }
 
-    // Period Collection Performance
-    let periodExpectedTargetMAD = 0;
-    let periodCollectedMAD = 0;
-    for (const row of periodPaymentLedgers) {
-      const mb = Number(row.morningBalance) || 0;
-      if (mb < 0) periodExpectedTargetMAD += Math.abs(mb);
-      else periodExpectedTargetMAD += Number(row.expectedMAD) || 0;
-
-      const collected =
-        Number(row.clearedMAD) ||
-        (Number(row.calculatedDelta) && Number(row.calculatedDelta) > 0
-          ? Number(row.calculatedDelta)
-          : 0);
-      periodCollectedMAD += collected;
-    }
+    // Period Collection Performance (Monday CSV baseline + 300 MAD/day daily plan, excluding mid-week 1800 MAD new drivers)
+    const driversByIdForCol = new Map(
+      drivers.map((d) => [d.id, { id: d.id, contractType: d.contractType }])
+    );
+    const isMultiDayCollectionRange = startDate.toISOString().split("T")[0] !== endDate.toISOString().split("T")[0];
+    const globalColMetrics = computeWeeklyCollectionMetrics({
+      ledgers: periodPaymentLedgers,
+      driversById: driversByIdForCol,
+      isMultiDay: isMultiDayCollectionRange,
+    });
+    let periodExpectedTargetMAD = globalColMetrics.totalTargetMAD;
+    let periodCollectedMAD = globalColMetrics.totalCollectedMAD;
 
     if (periodExpectedTargetMAD === 0 && dailyCollections.length > 0) {
       periodExpectedTargetMAD = dailyCollections.reduce((acc, d) => acc + (Number(d.expected_total) || 0), 0);
@@ -913,22 +911,17 @@ export async function GET(request: NextRequest) {
       const missingDocV = mgrVehicles.filter((v) => isMissingDocStatus(v.status)).length;
       const policeV = mgrVehicles.filter((v) => isPoliceImpoundedStatus(v.status)).length;
 
-      let expMAD = 0;
-      let colMAD = 0;
-      for (const row of periodPaymentLedgers) {
+      const mgrLedgers = periodPaymentLedgers.filter((row) => {
         const vId = driverVehicleMap.get(row.driverId);
-        if (!vId || !vIds.has(vId)) continue;
-        const mb = Number(row.morningBalance) || 0;
-        if (mb < 0) expMAD += Math.abs(mb);
-        else expMAD += Number(row.expectedMAD) || 0;
-
-        const collected =
-          Number(row.clearedMAD) ||
-          (Number(row.calculatedDelta) && Number(row.calculatedDelta) > 0
-            ? Number(row.calculatedDelta)
-            : 0);
-        colMAD += collected;
-      }
+        return Boolean(vId && vIds.has(vId));
+      });
+      const mgrColMetrics = computeWeeklyCollectionMetrics({
+        ledgers: mgrLedgers,
+        driversById: driversByIdForCol,
+        isMultiDay: isMultiDayCollectionRange,
+      });
+      const expMAD = mgrColMetrics.totalTargetMAD;
+      const colMAD = mgrColMetrics.totalCollectedMAD;
 
       const colRatePct = expMAD > 0 ? Number(((colMAD / expMAD) * 100).toFixed(1)) : 0;
       const debtPct = expMAD > 0 ? Number((100 - colRatePct).toFixed(1)) : 0;

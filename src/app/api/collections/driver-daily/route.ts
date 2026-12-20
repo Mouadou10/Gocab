@@ -19,6 +19,7 @@ import { touchSyncState, getSyncState } from "@/lib/sync";
 import { invalidateDriverCache } from "@/lib/driverCache";
 import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
 import { isMehdiPlate, resolveVehicleFleetManager, resolveDriverFleetManager } from "@/lib/fleet-managers";
+import { computePositiveCollectionDelta, computeWeeklyCollectionMetrics } from "@/lib/collection-logic";
 
 const gDriverDailyCache = globalThis as unknown as {
   __driverDailyCache?: Map<string, { payload: any; syncTs: number; expiresAt: number }>;
@@ -163,6 +164,17 @@ export async function GET(request: NextRequest) {
     let totalArrearsAllMAD = 0;
     let criticalRedCount = 0;
 
+    // Precompute weekly baseline exclusions (mid-week new drivers / 1,800 MAD deposits count starting next week)
+    const allRangeLedgers = drivers.flatMap((d) => d.payments);
+    const driversByIdMap = new Map(
+      drivers.map((d) => [d.id, { id: d.id, contractType: d.contractType }])
+    );
+    const weeklyCollectionSummary = computeWeeklyCollectionMetrics({
+      ledgers: allRangeLedgers,
+      driversById: driversByIdMap,
+      isMultiDay: isRange,
+    });
+
     const driverList: any[] = [];
 
     for (const driver of drivers) {
@@ -267,11 +279,21 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      // Check payments in range
-      const clearedTodayMAD = driver.payments.reduce((sum, p) => sum + (p.clearedMAD || 0), 0);
+      // Check payments in range (count all positive increases: evening - morning > 0)
+      const clearedTodayMAD = driver.payments.reduce((sum, p) => {
+        if (
+          p.morningBalance !== null &&
+          p.morningBalance !== undefined &&
+          p.eveningBalance !== null &&
+          p.eveningBalance !== undefined
+        ) {
+          return sum + computePositiveCollectionDelta(p.morningBalance, p.eveningBalance, p.clearedMAD || 0);
+        }
+        return sum + (p.clearedMAD || 0);
+      }, 0);
       const isPaidToday = expectedTodayMAD > 0 ? clearedTodayMAD >= expectedTodayMAD : clearedTodayMAD > 0;
 
-      // Negative morning balance in CSV represents the driver debt / collection target
+      // Weekly/Range Target: Monday Morning CSV baseline + 300 MAD/day daily plan (or single-day morning arrears)
       let morningDebt = 0;
       if (hasMorningCsv) {
         if (!isRange) {
@@ -280,14 +302,16 @@ export async function GET(request: NextRequest) {
             morningDebt = Math.abs(Math.min(0, todayPayment.morningBalance));
           }
         } else {
-          const firstWithMorning = driver.payments.find(
-            (p) => p.morningBalance !== null && p.morningBalance !== undefined
-          );
-          if (firstWithMorning && firstWithMorning.morningBalance !== null) {
-            morningDebt = Math.abs(Math.min(0, firstWithMorning.morningBalance));
-          }
+          const driverCol = computeWeeklyCollectionMetrics({
+            ledgers: driver.payments,
+            driversById: driversByIdMap,
+            isMultiDay: true,
+          });
+          morningDebt = driverCol.totalTargetMAD;
         }
       }
+
+      const isExcludedMidWeek1800 = weeklyCollectionSummary.excludedDriverIds.has(driver.id);
 
       // Current arrears: reflects latest balance (evening if uploaded, morning if uploaded, else driver profile)
       let currentArrears = driver.currentArrearsMAD;
@@ -303,9 +327,11 @@ export async function GET(request: NextRequest) {
         currentArrears = rawExcelBalance < 0 ? Math.abs(rawExcelBalance) : 0;
       }
 
-      totalMorningTargetMAD += morningDebt;
-      totalExpectedContractMAD += expectedTodayMAD;
-      totalClearedTodayMAD += clearedTodayMAD;
+      if (!isExcludedMidWeek1800) {
+        totalMorningTargetMAD += morningDebt;
+        totalExpectedContractMAD += expectedTodayMAD;
+        totalClearedTodayMAD += clearedTodayMAD;
+      }
       totalArrearsAllMAD += currentArrears;
 
       // 3rd Day Red Rule: Evaluated when morning or evening CSV has been uploaded

@@ -4,6 +4,7 @@ import { getSyncState } from "@/lib/sync";
 import { getMoroccanWorkingDays, getWorkingDaysInFullMonth } from "@/lib/moroccoCalendar";
 import { getTargetsForRange, parseTargetHistory, getTargetForDate } from "@/lib/target-history";
 import { isMehdiPlate } from "@/lib/fleet-managers";
+import { computeWeeklyCollectionMetrics } from "@/lib/collection-logic";
 
 export const dynamic = "force-dynamic";
 
@@ -808,6 +809,7 @@ export async function GET(request: NextRequest) {
             select: {
               id: true,
               fullName: true,
+              contractType: true,
               assignedVehicle: {
                 select: {
                   id: true,
@@ -994,20 +996,15 @@ export async function GET(request: NextRequest) {
       });
       const vehiclesCount = mgrVehicles.length;
 
-      // 1. Cash Collection per assigned vehicles
-      // In multi-day range mode, use expected daily contract rent (300 MAD/day, aligned with driver-daily/route.ts)
-      // instead of summing cumulative morning arrears repeatedly across days, and ignore today's unclosed 9AM morning row before 6PM.
+      // 1. Cash Collection per assigned vehicles (Monday CSV baseline + 300 MAD/day daily plan, excluding mid-week 1800 MAD new drivers)
       const isMultiDayRange =
         startDate.toISOString().split("T")[0] !== endDate.toISOString().split("T")[0];
       const todayUtcKey = now.toISOString().split("T")[0];
 
-      let mgrMorningTarget = 0;
-      let mgrEveningCollected = 0;
-      paymentLedgers.forEach((row) => {
+      const mgrLedgers = paymentLedgers.filter((row) => {
         const vId = row.driver?.assignedVehicle?.id;
         const col = vId ? (vehicleCollectorMap.get(vId) || "unassigned") : "unassigned";
-        if (!isMgr(col)) return;
-
+        if (!isMgr(col)) return false;
         const rowDateKey = row.paymentDate
           ? new Date(row.paymentDate).toISOString().split("T")[0]
           : "";
@@ -1016,26 +1013,32 @@ export async function GET(request: NextRequest) {
           (Number(row.calculatedDelta) && Number(row.calculatedDelta) > 0
             ? Number(row.calculatedDelta)
             : 0);
-
         const isUnclosedTodayMorningOnly =
           rowDateKey === todayUtcKey &&
           row.eveningBalance == null &&
           collected === 0;
-
-        if (isMultiDayRange && isUnclosedTodayMorningOnly) {
-          return;
-        }
-
-        if (isMultiDayRange) {
-          mgrMorningTarget += Number(row.expectedMAD) || 300;
-        } else {
-          const mb = Number(row.morningBalance) || 0;
-          if (mb < 0) mgrMorningTarget += Math.abs(mb);
-          else mgrMorningTarget += Number(row.expectedMAD) || 300;
-        }
-
-        mgrEveningCollected += collected;
+        return !(isMultiDayRange && isUnclosedTodayMorningOnly);
       });
+
+      const perfDriversById = new Map(
+        mgrLedgers
+          .filter((r) => r.driver)
+          .map((r) => [
+            r.driver.id,
+            {
+              id: r.driver.id,
+              contractType: r.driver.contractType,
+            },
+          ])
+      );
+      const colMetrics = computeWeeklyCollectionMetrics({
+        ledgers: mgrLedgers,
+        driversById: perfDriversById,
+        isMultiDay: isMultiDayRange,
+      });
+
+      let mgrMorningTarget = colMetrics.totalTargetMAD;
+      let mgrEveningCollected = colMetrics.totalCollectedMAD;
 
       if (mgrKey === "all" && mgrMorningTarget === 0 && dailyCollections.length > 0) {
         mgrMorningTarget = dailyCollections.reduce((acc, d) => acc + (Number(d.expected_total) || 0), 0);
