@@ -1243,12 +1243,22 @@ export async function GET(request: NextRequest) {
         },
       ];
 
+      const remainingToCollectMAD = Math.max(0, mgrMorningTarget - mgrEveningCollected);
+      const remainingOfPeriodTargetPct =
+        mgrMorningTarget > 0
+          ? Number(((remainingToCollectMAD / mgrMorningTarget) * 100).toFixed(1))
+          : 0;
+
       return {
         managerKey: mgrKey,
         name: mgrKey === "mehdi" ? "Mehdi Elyattouti" : mgrKey === "aziz" ? "Mohamed Aziz" : "Flotte Globale",
         vehiclesCount,
         totalMorningTargetMAD: mgrMorningTarget,
         totalEveningCollectedMAD: mgrEveningCollected,
+        remainingToCollectMAD,
+        remainingOfPeriodTargetPct,
+        remainingShareOfFleetPct: 100,
+        collectedShareOfFleetPct: 100,
         collectionRecoveryRate,
         collectionPeriodType,
         collectionTargetDisplay,
@@ -1295,6 +1305,19 @@ export async function GET(request: NextRequest) {
     const azizFleet = computeFleetKPIs("aziz");
     const mehdiFleet = computeFleetKPIs("mehdi");
     const allFleet = computeFleetKPIs("all");
+
+    const fleetTotalRemaining = Math.max(1, allFleet.remainingToCollectMAD);
+    const fleetTotalCollected = Math.max(1, allFleet.totalEveningCollectedMAD);
+    for (const f of [azizFleet, mehdiFleet]) {
+      f.remainingShareOfFleetPct =
+        allFleet.remainingToCollectMAD > 0
+          ? Number(((f.remainingToCollectMAD / fleetTotalRemaining) * 100).toFixed(1))
+          : 0;
+      f.collectedShareOfFleetPct =
+        allFleet.totalEveningCollectedMAD > 0
+          ? Number(((f.totalEveningCollectedMAD / fleetTotalCollected) * 100).toFixed(1))
+          : 0;
+    }
 
     let selectedFleet = allFleet;
     if (targetUser) {

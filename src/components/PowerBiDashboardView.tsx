@@ -2336,11 +2336,24 @@ export default function PowerBiDashboardView() {
                     </div>
                     <div className="flex justify-between text-3xs font-semibold pt-0.5">
                       <span className="text-gray-500 truncate">
-                        {(activeFleet?.totalEveningCollectedMAD ?? 0).toLocaleString()} MAD
+                        {(activeFleet?.totalEveningCollectedMAD ?? 0).toLocaleString()} /{" "}
+                        {(activeFleet?.totalMorningTargetMAD ?? 0).toLocaleString()} MAD
                       </span>
                       <strong className="text-emerald-700 shrink-0">
                         Att. {activeFleet?.collectionAttainmentPct ?? 0}%
                       </strong>
+                    </div>
+                    <div className="flex justify-between items-center text-[10px] pt-1 border-t border-emerald-200/50 text-gray-600">
+                      <span>
+                        Reste:{" "}
+                        <strong className="text-amber-700 font-mono">
+                          {(activeFleet?.remainingToCollectMAD ?? 0).toLocaleString()} MAD
+                        </strong>
+                      </span>
+                      <span className="font-mono font-bold text-slate-700">
+                        {activeFleet?.remainingShareOfFleetPct ?? 100}% du reste ·{" "}
+                        {activeFleet?.collectedShareOfFleetPct ?? 100}% enc.
+                      </span>
                     </div>
                   </div>
 

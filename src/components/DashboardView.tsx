@@ -13,6 +13,7 @@
 
 import { useEffect, useState, useMemo, useRef, useCallback } from "react";
 import { useLanguage } from "@/context/LanguageContext";
+import { EXEC_UI, EXEC_UI_EXTRA, normalizeExecLang, trExecText } from "@/lib/executive-i18n";
 import {
   TrendingDown,
   Car,
@@ -259,7 +260,9 @@ type PeriodPreset = "TODAY" | "YESTERDAY" | "7D" | "THIS_MONTH" | "30D" | "ALL" 
 type DashboardChapter = "ALL" | "TEAMS" | "FLEET" | "DEBT_PORTFOLIO" | "VEHICLES";
 
 export default function DashboardView() {
-  useLanguage();
+  const { language, setLanguage } = useLanguage();
+  const execLang = normalizeExecLang(language);
+  const ui = { ...EXEC_UI[execLang], ...EXEC_UI_EXTRA[execLang] };
   const [summary, setSummary] = useState<FinancialSummary | null>(null);
   const [periodInfo, setPeriodInfo] = useState<{
     preset: string;
@@ -301,6 +304,27 @@ export default function DashboardView() {
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [directWhatsAppTarget, setDirectWhatsAppTarget] = useState<WhatsAppDirectTarget | null>(null);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
+  const [showFiredLossModal, setShowFiredLossModal] = useState(false);
+
+  const firedWithDebtList = useMemo(
+    () =>
+      churnedDriversLedger.filter(
+        (d) => (d.gross_debt_mad ?? d.lost_debt_mad ?? 0) > 0 || d.lost_debt_mad > 0
+      ),
+    [churnedDriversLedger]
+  );
+
+  const firedLossTotals = useMemo(() => {
+    let gross = 0;
+    let caution = 0;
+    let net = 0;
+    for (const d of firedWithDebtList) {
+      gross += d.gross_debt_mad ?? d.lost_debt_mad ?? 0;
+      caution += d.caution_deducted_mad ?? 0;
+      net += d.lost_debt_mad ?? 0;
+    }
+    return { gross, caution, net };
+  }, [firedWithDebtList]);
 
   const vehicleTableRef = useRef<HTMLDivElement | null>(null);
 
@@ -501,10 +525,10 @@ export default function DashboardView() {
           <div className="w-11 h-11 border-4 border-slate-200 border-t-[#1E3A5F] rounded-full animate-spin" />
           <div className="text-center">
             <p className="text-sm font-bold text-slate-800">
-              Synchronisation du Command Center Exécutif
+              {ui.syncTitle}
             </p>
             <p className="text-xs text-slate-400 mt-0.5">
-              Agrégation des équipes, cibles journalières, flotte et créances...
+              {ui.syncSubtitle}
             </p>
           </div>
         </div>
@@ -515,45 +539,45 @@ export default function DashboardView() {
   const PIE_COLORS = ["#10B981", "#0EA5E9", "#F59E0B", "#F43F5E", "#8B5CF6"];
 
   const fleetStatusPieData = [
-    { name: "En Service", value: summary?.active_vehicles || 0, pct: summary?.utilization_rate || 0, color: "#10B981" },
-    { name: "Disponibles", value: summary?.available_vehicles || 0, pct: summary?.available_vehicles_pct || 0, color: "#0EA5E9" },
-    { name: "Maintenance", value: summary?.in_repair_vehicles || 0, pct: summary?.maintenance_vehicles_pct || 0, color: "#F59E0B" },
-    { name: "Docs Manquants", value: summary?.missing_docs_vehicles || 0, pct: summary?.missing_docs_vehicles_pct || 0, color: "#F43F5E" },
-    { name: "Police / Fourrière", value: summary?.police_impounded_vehicles || 0, pct: summary?.police_impounded_vehicles_pct || 0, color: "#8B5CF6" },
+    { name: ui.inService, value: summary?.active_vehicles || 0, pct: summary?.utilization_rate || 0, color: "#10B981" },
+    { name: ui.available, value: summary?.available_vehicles || 0, pct: summary?.available_vehicles_pct || 0, color: "#0EA5E9" },
+    { name: ui.maintenance, value: summary?.in_repair_vehicles || 0, pct: summary?.maintenance_vehicles_pct || 0, color: "#F59E0B" },
+    { name: ui.missingDocs, value: summary?.missing_docs_vehicles || 0, pct: summary?.missing_docs_vehicles_pct || 0, color: "#F43F5E" },
+    { name: ui.policeImpound, value: summary?.police_impounded_vehicles || 0, pct: summary?.police_impounded_vehicles_pct || 0, color: "#8B5CF6" },
   ].filter((d) => d.value > 0);
 
   const cycleDaysBarData = [
     {
-      name: "Dispo Parc",
-      Réel: summary?.avg_days_available || 0,
-      Cible: summary?.target_max_available_days || 1,
+      name: ui.cycleAvail,
+      actual: summary?.avg_days_available || 0,
+      target: summary?.target_max_available_days || 1,
     },
     {
-      name: "Docs Manq.",
-      Réel: summary?.avg_days_missing_docs || 0,
-      Cible: summary?.target_max_missing_docs_days || 3,
+      name: ui.cycleMissingDocs,
+      actual: summary?.avg_days_missing_docs || 0,
+      target: summary?.target_max_missing_docs_days || 3,
     },
     {
-      name: "Maintenance",
-      Réel: summary?.avg_days_maintenance || 0,
-      Cible: summary?.target_max_maintenance_days || 10,
+      name: ui.cycleMaint,
+      actual: summary?.avg_days_maintenance || 0,
+      target: summary?.target_max_maintenance_days || 10,
     },
     {
-      name: "Rétention Chauf.",
-      Réel: summary?.avg_days_assigned_same_driver || 0,
-      Cible: 45,
+      name: ui.cycleRetention,
+      actual: summary?.avg_days_assigned_same_driver || 0,
+      target: 45,
     },
   ];
 
   const globalScore = summary?.global_team_work_score_pct || 0;
   const globalGrade =
     globalScore >= 95
-      ? { label: "EXCELLENT", ring: "#10B981", pill: "bg-emerald-400/20 text-emerald-300 border-emerald-400/30" }
+      ? { label: ui.gradeExcellent, ring: "#10B981", pill: "bg-emerald-400/20 text-emerald-300 border-emerald-400/30" }
       : globalScore >= 80
-      ? { label: "SUR CIBLE", ring: "#38BDF8", pill: "bg-sky-400/20 text-sky-200 border-sky-400/30" }
+      ? { label: ui.gradeOnTarget, ring: "#38BDF8", pill: "bg-sky-400/20 text-sky-200 border-sky-400/30" }
       : globalScore >= 65
-      ? { label: "SOUS TENSION", ring: "#FBBF24", pill: "bg-amber-400/20 text-amber-200 border-amber-400/30" }
-      : { label: "ACTION REQUISE", ring: "#FB7185", pill: "bg-rose-500/25 text-rose-200 border-rose-400/30" };
+      ? { label: ui.gradeUnderPressure, ring: "#FBBF24", pill: "bg-amber-400/20 text-amber-200 border-amber-400/30" }
+      : { label: ui.gradeActionRequired, ring: "#FB7185", pill: "bg-rose-500/25 text-rose-200 border-rose-400/30" };
 
   // SVG Ring Math for Hero Score
   const ringRadius = 42;
@@ -590,16 +614,16 @@ export default function DashboardView() {
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 backdrop-blur-md">
                 <Sparkles className="w-3.5 h-3.5 text-amber-300" />
                 <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-sky-100">
-                  Direction des Opérations · Executive BI Command
+                  {ui.heroBadge}
                 </span>
               </div>
 
               <div>
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-                  Tableau de Bord Global GoCab
+                  {ui.heroTitle}
                 </h1>
                 <p className="text-sm text-slate-300/90 mt-1 leading-relaxed">
-                  Vue consolidée du travail des 4 pôles opérationnels, de la vélocité du parc ({summary?.total_fleet ?? 101} véhicules), du churn et des créances de recouvrement.
+                  {ui.heroSubtitle(summary?.total_fleet ?? 101)}
                 </p>
               </div>
 
@@ -607,7 +631,7 @@ export default function DashboardView() {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
                 <div className="rounded-2xl bg-white/[0.07] border border-white/10 px-3.5 py-2.5 backdrop-blur-md">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 block">
-                    Parc En Service
+                    {ui.chipActiveFleet}
                   </span>
                   <div className="flex items-baseline gap-1.5 mt-0.5">
                     <span className="text-lg font-black font-mono tabular-nums text-emerald-300">
@@ -621,7 +645,7 @@ export default function DashboardView() {
 
                 <div className="rounded-2xl bg-white/[0.07] border border-white/10 px-3.5 py-2.5 backdrop-blur-md">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 block">
-                    Affectés + Précom.
+                    {ui.chipAssignedPreorders}
                   </span>
                   <div className="flex items-baseline gap-1.5 mt-0.5">
                     <span className="text-lg font-black font-mono tabular-nums text-sky-300">
@@ -635,29 +659,39 @@ export default function DashboardView() {
 
                 <div className="rounded-2xl bg-white/[0.07] border border-white/10 px-3.5 py-2.5 backdrop-blur-md">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 block">
-                    Cash vs Dette
+                    {ui.chipCashVsDebt}
                   </span>
                   <div className="flex items-baseline gap-1.5 mt-0.5">
                     <span className="text-lg font-black font-mono tabular-nums text-amber-300">
                       {summary?.collection_rate_pct ?? 0}%
                     </span>
                     <span className="text-[11px] font-semibold text-rose-300">
-                      ({summary?.collection_debt_pct ?? 0}% dette)
+                      ({summary?.collection_debt_pct ?? 0}% {ui.debtShort})
                     </span>
                   </div>
                 </div>
 
-                <div className="rounded-2xl bg-white/[0.07] border border-white/10 px-3.5 py-2.5 backdrop-blur-md">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 block">
-                    Pertes Licenciés
-                  </span>
+                <button
+                  type="button"
+                  onClick={() => setShowFiredLossModal(true)}
+                  className="text-left rounded-2xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 hover:border-rose-300/50 px-3.5 py-2.5 backdrop-blur-md transition-all cursor-pointer group"
+                  title={ui.clickForDetails}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 block">
+                      {ui.chipFiredLosses}
+                    </span>
+                    <span className="text-[9px] font-bold text-rose-200/80 opacity-80 group-hover:opacity-100 underline underline-offset-2">
+                      {ui.detailsShort}
+                    </span>
+                  </div>
                   <div className="flex items-baseline gap-1 mt-0.5">
                     <span className="text-lg font-black font-mono tabular-nums text-rose-300">
                       -{(summary?.lost_debt_fired_drivers_all_time_mad ?? 0).toLocaleString()}
                     </span>
                     <span className="text-[10px] font-bold text-rose-200/80">MAD</span>
                   </div>
-                </div>
+                </button>
               </div>
             </div>
 
@@ -696,7 +730,7 @@ export default function DashboardView() {
 
                 <div className="space-y-1.5">
                   <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-300 block">
-                    Score Global Équipe
+                    {ui.globalTeamScore}
                   </span>
                   <span
                     className={`inline-block text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border ${globalGrade.pill}`}
@@ -704,12 +738,29 @@ export default function DashboardView() {
                     {globalGrade.label}
                   </span>
                   <p className="text-[11px] text-slate-300/90 leading-snug max-w-[165px]">
-                    Pondéré sur les 4 pôles & cibles journalières actives
+                    {ui.scoreRingSub}
                   </p>
                 </div>
               </div>
 
               <div className="flex sm:flex-col gap-2 w-full sm:w-auto">
+                <div className="inline-flex items-center bg-white/10 border border-white/15 rounded-2xl p-1 self-end">
+                  {(["fr", "en", "ru"] as const).map((lng) => (
+                    <button
+                      key={lng}
+                      type="button"
+                      onClick={() => setLanguage(lng)}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold uppercase transition-all cursor-pointer ${
+                        execLang === lng
+                          ? "bg-white text-slate-900 shadow-xs"
+                          : "text-slate-300 hover:text-white"
+                      }`}
+                    >
+                      {lng.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -719,7 +770,7 @@ export default function DashboardView() {
                   className="flex-1 sm:w-44 px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs rounded-2xl shadow-sm transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-4 h-4 stroke-[2.5]" />
-                  <span>Nouveau Frais</span>
+                  <span>{ui.newExpense}</span>
                 </button>
 
                 <button
@@ -728,7 +779,7 @@ export default function DashboardView() {
                   className="flex-1 sm:w-44 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white font-semibold text-xs rounded-2xl border border-white/15 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Exporter CSV</span>
+                  <span>{ui.exportCsv}</span>
                 </button>
               </div>
             </div>
@@ -739,17 +790,17 @@ export default function DashboardView() {
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5 mr-1">
                 <Calendar className="w-3.5 h-3.5 text-amber-300" />
-                <span>Période d&apos;analyse :</span>
+                <span>{ui.analysisPeriod}</span>
               </span>
               {(
                 [
-                  { key: "TODAY", label: "Aujourd'hui" },
-                  { key: "YESTERDAY", label: "Hier" },
-                  { key: "7D", label: "7 Jours" },
-                  { key: "THIS_MONTH", label: "Ce Mois" },
-                  { key: "30D", label: "30 Jours" },
-                  { key: "ALL", label: "Historique" },
-                  { key: "CUSTOM", label: "Personnalisé" },
+                  { key: "TODAY", label: ui.periodToday },
+                  { key: "YESTERDAY", label: ui.periodYesterday },
+                  { key: "7D", label: ui.period7d },
+                  { key: "THIS_MONTH", label: ui.periodThisMonth },
+                  { key: "30D", label: ui.period30d },
+                  { key: "ALL", label: ui.periodAll },
+                  { key: "CUSTOM", label: ui.periodCustom },
                 ] as { key: PeriodPreset; label: string }[]
               ).map((item) => {
                 const isSelected = periodPreset === item.key;
@@ -772,14 +823,14 @@ export default function DashboardView() {
 
             {periodPreset === "CUSTOM" ? (
               <div className="flex items-center gap-2 flex-wrap bg-white/10 px-3 py-1.5 rounded-2xl border border-white/15">
-                <span className="text-[11px] text-slate-200 font-medium">Du</span>
+                <span className="text-[11px] text-slate-200 font-medium">{ui.fromLabel}</span>
                 <input
                   type="date"
                   value={customFrom}
                   onChange={(e) => setCustomFrom(e.target.value)}
                   className="bg-white text-slate-900 rounded-lg px-2.5 py-1 text-xs font-semibold"
                 />
-                <span className="text-[11px] text-slate-200 font-medium">Au</span>
+                <span className="text-[11px] text-slate-200 font-medium">{ui.toLabel}</span>
                 <input
                   type="date"
                   value={customTo}
@@ -795,13 +846,13 @@ export default function DashboardView() {
                   </span>
                   <span className="text-white/30">•</span>
                   <span className="text-amber-300 font-bold">
-                    {periodInfo.workingDays}j ouvrés
+                    {periodInfo.workingDays}{ui.workingDaysSuffix}
                   </span>
                   <button
                     type="button"
                     onClick={fetchFinancialReport}
                     className="ml-1 p-1 rounded-lg hover:bg-white/10 text-slate-200 hover:text-white transition-colors cursor-pointer"
-                    title="Actualiser"
+                    title={ui.refresh}
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
                   </button>
@@ -819,11 +870,11 @@ export default function DashboardView() {
         <div className="flex items-center gap-1 min-w-max">
           {(
             [
-              { key: "ALL", label: "Vue Exécutive Complète", icon: Layers },
-              { key: "TEAMS", label: "Équipes & Cibles du Jour", icon: Target },
-              { key: "FLEET", label: "Flotte (%) & Cycles (AVG Jours)", icon: Car },
-              { key: "DEBT_PORTFOLIO", label: "Churn, Dettes & Portefeuilles", icon: CreditCard },
-              { key: "VEHICLES", label: `Parc Détaillé (${vehicles.length})`, icon: SlidersHorizontal },
+              { key: "ALL", label: ui.tabAll, icon: Layers },
+              { key: "TEAMS", label: ui.tabTeams, icon: Target },
+              { key: "FLEET", label: ui.tabFleet, icon: Car },
+              { key: "DEBT_PORTFOLIO", label: ui.tabDebtPortfolio, icon: CreditCard },
+              { key: "VEHICLES", label: ui.tabVehicles(vehicles.length), icon: SlidersHorizontal },
             ] as { key: DashboardChapter; label: string; icon: any }[]
           ).map((tab) => {
             const Icon = tab.icon;
@@ -853,7 +904,7 @@ export default function DashboardView() {
             className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-bold shrink-0 cursor-pointer hover:bg-rose-100 transition-colors"
           >
             <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
-            <span>{redDrivers.length} Alerte(s) Impayés 3j+</span>
+            <span>{redDrivers.length} {ui.redAlertsShort}</span>
           </button>
         )}
       </nav>
@@ -866,10 +917,10 @@ export default function DashboardView() {
           <div className="flex items-center justify-between px-1">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400 block">
-                Indicateurs Clés de Direction
+                {ui.chapAOverline}
               </span>
               <h2 className="text-base font-extrabold text-slate-900">
-                Acquisition, Churn & Taux de Dette
+                {ui.chapATitle}
               </h2>
             </div>
           </div>
@@ -881,7 +932,7 @@ export default function DashboardView() {
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-500">
-                    Affectations & Précommandes
+                    {ui.cardAssignedTitle}
                   </span>
                   <span className="p-2 rounded-2xl bg-indigo-50 text-indigo-600">
                     <Car className="w-4 h-4" />
@@ -893,13 +944,13 @@ export default function DashboardView() {
                     {summary?.assigned_and_preorders_in_period ?? 0}
                   </span>
                   <span className="text-xs font-semibold text-slate-400">
-                    sur {dailyTargets?.scaledPreordersTarget ?? 0} ciblés
+                    {ui.ofTarget(dailyTargets?.scaledPreordersTarget ?? 0)}
                   </span>
                 </div>
 
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <div className="rounded-2xl bg-slate-50 border border-slate-100 p-2.5">
-                    <span className="text-[11px] font-medium text-slate-500 block">Véhicules Affectés</span>
+                    <span className="text-[11px] font-medium text-slate-500 block">{ui.assignedVehicles}</span>
                     <span className="text-base font-black font-mono tabular-nums text-emerald-700">
                       {summary?.assigned_vehicles_in_period ?? 0}
                     </span>
@@ -908,21 +959,21 @@ export default function DashboardView() {
                     </span>
                   </div>
                   <div className="rounded-2xl bg-slate-50 border border-slate-100 p-2.5">
-                    <span className="text-[11px] font-medium text-slate-500 block">Précommandes</span>
+                    <span className="text-[11px] font-medium text-slate-500 block">{ui.preorders}</span>
                     <span className="text-base font-black font-mono tabular-nums text-indigo-700">
                       {summary?.preorders_in_period ?? 0}
                     </span>
                     <span className="text-[10px] text-slate-400 block">
-                      Cumul: {summary?.preorders_all_time ?? 0} (Gsaib)
+                      {ui.cumul}: {summary?.preorders_all_time ?? 0} (Gsaib)
                     </span>
                   </div>
                 </div>
               </div>
 
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                <span className="text-slate-500">Conv. Présents Formation</span>
+                <span className="text-slate-500">{ui.convAttended}</span>
                 <span className="font-bold font-mono tabular-nums text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-lg">
-                  {summary?.onboarding_conversion_rate_pct ?? 0}% ({summary?.converted_from_attended_in_period ?? 0}/{summary?.attended_in_period ?? 0} prés.)
+                  {summary?.onboarding_conversion_rate_pct ?? 0}% ({summary?.converted_from_attended_in_period ?? 0}/{summary?.attended_in_period ?? 0} {ui.presShort})
                 </span>
               </div>
             </div>
@@ -933,7 +984,7 @@ export default function DashboardView() {
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-500">
-                    Taux de Churn Chauffeurs
+                    {ui.cardChurnTitle}
                   </span>
                   <span className="p-2 rounded-2xl bg-amber-50 text-amber-600">
                     <UserMinus className="w-4 h-4" />
@@ -957,7 +1008,7 @@ export default function DashboardView() {
                         : "bg-rose-50 text-rose-700"
                     }`}
                   >
-                    {summary?.churn_count_in_period ?? 0} départs
+                    {summary?.churn_count_in_period ?? 0} {ui.departures}
                   </span>
                 </div>
 
@@ -978,9 +1029,9 @@ export default function DashboardView() {
               </div>
 
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                <span className="text-slate-500">Plafond mensuel toléré</span>
+                <span className="text-slate-500">{ui.monthlyCeiling}</span>
                 <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg">
-                  ≤ {summary?.target_max_churn_rate_pct ?? 20}% / mois
+                  ≤ {summary?.target_max_churn_rate_pct ?? 20}% {ui.perMonth}
                 </span>
               </div>
             </div>
@@ -991,7 +1042,7 @@ export default function DashboardView() {
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-500">
-                    % Dette de Recouvrement vs Cash
+                    {ui.cardDebtTitle}
                   </span>
                   <span className="p-2 rounded-2xl bg-emerald-50 text-emerald-600">
                     <CreditCard className="w-4 h-4" />
@@ -1001,7 +1052,7 @@ export default function DashboardView() {
                 <div className="mt-3 flex items-end justify-between">
                   <div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-rose-500 block">
-                      % Dette Non Recouvrée
+                      {ui.uncollectedDebtPct}
                     </span>
                     <span className="text-3xl font-black tracking-tight text-slate-900 font-mono tabular-nums">
                       {summary?.collection_debt_pct ?? 0}%
@@ -1009,7 +1060,7 @@ export default function DashboardView() {
                   </div>
                   <div className="text-right">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 block">
-                      % Encaissé
+                      {ui.collectedPct}
                     </span>
                     <span className="text-xl font-black text-emerald-600 font-mono tabular-nums">
                       {summary?.collection_rate_pct ?? 0}%
@@ -1027,13 +1078,13 @@ export default function DashboardView() {
 
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
                   <span>
-                    Encaissé:{" "}
+                    {ui.collectedLabel}:{" "}
                     <strong className="text-slate-800 font-mono tabular-nums">
                       {(summary?.period_collected_mad ?? 0).toLocaleString()} DH
                     </strong>
                   </span>
                   <span>
-                    Attendu:{" "}
+                    {ui.expectedLabel}:{" "}
                     <strong className="text-slate-800 font-mono tabular-nums">
                       {(summary?.period_expected_collection_mad ?? 0).toLocaleString()} DH
                     </strong>
@@ -1043,7 +1094,7 @@ export default function DashboardView() {
 
               <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Arriérés chauffeurs actifs</span>
+                  <span className="text-slate-500">{ui.activeDriverArrears}</span>
                   <span className="font-bold font-mono tabular-nums text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg">
                     {(summary?.total_driver_arrears_mad ?? 0).toLocaleString()} MAD
                   </span>
@@ -1053,17 +1104,17 @@ export default function DashboardView() {
                   <>
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-slate-500">
-                        Solde positif (≥ +1 · {summary?.positive_start_drivers_count ?? 0} ch.)
+                        {ui.positiveBalance} (≥ +1 · {summary?.positive_start_drivers_count ?? 0} {ui.chShort})
                       </span>
                       <span className="font-bold font-mono tabular-nums text-sky-700 bg-sky-50 px-2 py-0.5 rounded-lg">
                         +{(summary?.positive_start_balance_mad ?? 0).toLocaleString()} DH
                         {(summary?.positive_start_collected_mad ?? 0) > 0
-                          ? ` (+${(summary?.positive_start_collected_mad ?? 0).toLocaleString()} enc.)`
+                          ? ` (+${(summary?.positive_start_collected_mad ?? 0).toLocaleString()} ${ui.encShort})`
                           : ""}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-500">Consolidé (Négatif + Positif)</span>
+                      <span className="text-slate-500">{ui.consolidated}</span>
                       <span className="font-bold font-mono tabular-nums text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg">
                         {(
                           summary?.consolidated_collected_mad ??
@@ -1085,14 +1136,14 @@ export default function DashboardView() {
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-indigo-600 block">
-                    Entonnoir de Conversion Bout-en-Bout
+                    {ui.funnelOverline}
                   </span>
                   <h3 className="text-sm font-extrabold text-slate-900">
-                    Appels Prospection → Formations Fixées → Présents → Précommandes &amp; Affectations
+                    {ui.funnelTitle}
                   </h3>
                 </div>
                 <span className="text-[11px] font-semibold text-slate-500">
-                  Taux global Appel → Converti :{" "}
+                  {ui.funnelGlobalRate}{" "}
                   <strong className="font-mono text-slate-900">
                     {summary.acquisition_funnel.calls > 0
                       ? ((summary.acquisition_funnel.convertedTotal / summary.acquisition_funnel.calls) * 100).toFixed(1)
@@ -1106,7 +1157,7 @@ export default function DashboardView() {
                 {/* Step 1: Calls */}
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-slate-600">1. Appels Réalisés</span>
+                    <span className="text-[11px] font-bold text-slate-600">{ui.funnelStep1}</span>
                     <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-200 text-slate-800">
                       100%
                     </span>
@@ -1125,19 +1176,19 @@ export default function DashboardView() {
                       NRP2: {summary.acquisition_funnel.dropoffs.nrp2}
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">
-                      Rappel: {summary.acquisition_funnel.dropoffs.toRecall}
+                      {ui.dropoffRecall}: {summary.acquisition_funnel.dropoffs.toRecall}
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200">
-                      Pas int.: {summary.acquisition_funnel.dropoffs.notInterested}
+                      {ui.dropoffNotInt}: {summary.acquisition_funnel.dropoffs.notInterested}
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
-                      Faux N°: {summary.acquisition_funnel.dropoffs.wrongNumber}
+                      {ui.dropoffWrongNum}: {summary.acquisition_funnel.dropoffs.wrongNumber}
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
-                      Hors zone: {summary.acquisition_funnel.dropoffs.outOfZone}
+                      {ui.dropoffOutOfZone}: {summary.acquisition_funnel.dropoffs.outOfZone}
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                      Déjà client: {summary.acquisition_funnel.dropoffs.alreadyClient}
+                      {ui.dropoffAlreadyClient}: {summary.acquisition_funnel.dropoffs.alreadyClient}
                     </span>
                   </div>
                 </div>
@@ -1145,9 +1196,9 @@ export default function DashboardView() {
                 {/* Step 2: Training Fixed */}
                 <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-blue-900">2. Formations Fixées</span>
+                    <span className="text-[11px] font-bold text-blue-900">{ui.funnelStep2}</span>
                     <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
-                      {summary.acquisition_funnel.callToTrainingPct}% des appels
+                      {summary.acquisition_funnel.callToTrainingPct}% {ui.ofCalls}
                     </span>
                   </div>
                   <div className="text-2xl font-black font-mono tabular-nums text-blue-900">
@@ -1160,16 +1211,16 @@ export default function DashboardView() {
                     />
                   </div>
                   <p className="text-[10px] text-blue-800/80 pt-1">
-                    Leads qualifiés <strong>Training Fixed</strong> par Kaoutar &amp; Nour sur la période.
+                    {ui.funnelStep2Desc}
                   </p>
                 </div>
 
                 {/* Step 3: Attended */}
                 <div className="rounded-2xl border border-teal-200 bg-teal-50/40 p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-teal-900">3. Présents Formation</span>
+                    <span className="text-[11px] font-bold text-teal-900">{ui.funnelStep3}</span>
                     <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">
-                      {summary.acquisition_funnel.showUpPct}% présence
+                      {summary.acquisition_funnel.showUpPct}% {ui.showUpSuffix}
                     </span>
                   </div>
                   <div className="text-2xl font-black font-mono tabular-nums text-teal-900">
@@ -1183,10 +1234,10 @@ export default function DashboardView() {
                   </div>
                   <div className="flex flex-wrap gap-1 pt-1 text-[10px]">
                     <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
-                      Absents : {summary.acquisition_funnel.absent}
+                      {ui.absentsLabel}: {summary.acquisition_funnel.absent}
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-                      En attente : {summary.acquisition_funnel.pendingTraining}
+                      {ui.pendingLabel}: {summary.acquisition_funnel.pendingTraining}
                     </span>
                   </div>
                 </div>
@@ -1194,9 +1245,9 @@ export default function DashboardView() {
                 {/* Step 4: Converted (Preorders + Assigned Vehicles) */}
                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-emerald-900">4. Préco. &amp; Affectations</span>
+                    <span className="text-[11px] font-bold text-emerald-900">{ui.funnelStep4}</span>
                     <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                      {summary.acquisition_funnel.attendedToConvertedPct}% des présents
+                      {summary.acquisition_funnel.attendedToConvertedPct}% {ui.ofAttended}
                     </span>
                   </div>
                   <div className="text-2xl font-black font-mono tabular-nums text-emerald-900">
@@ -1210,13 +1261,13 @@ export default function DashboardView() {
                   </div>
                   <div className="flex flex-wrap gap-1 pt-1 text-[10px]">
                     <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold">
-                      Affectés : {summary.acquisition_funnel.assignedVehicles} (CRM {summary.acquisition_funnel.assignedFromCrm} + CSV {summary.acquisition_funnel.assignedFromCsv})
+                      {ui.assignedLabel}: {summary.acquisition_funnel.assignedVehicles} (CRM {summary.acquisition_funnel.assignedFromCrm} + CSV {summary.acquisition_funnel.assignedFromCsv})
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 font-bold">
-                      Préco. : {summary.acquisition_funnel.preorders}
+                      {ui.preordersShort}: {summary.acquisition_funnel.preorders}
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
-                      Refusé offre : {summary.acquisition_funnel.refusedOffer}
+                      {ui.refusedOfferLabel}: {summary.acquisition_funnel.refusedOffer}
                     </span>
                   </div>
                 </div>
@@ -1235,14 +1286,14 @@ export default function DashboardView() {
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-indigo-600">
-                  Performance Collective & Cibles Dynamiques
+                  {ui.chapBOverline}
                 </span>
               </div>
               <h2 className="text-xl font-black text-slate-900 tracking-tight">
-                Scorecard des 4 Pôles Opérationnels ({globalScore}%)
+                {ui.chapBTitle(globalScore)}
               </h2>
               <p className="text-xs text-slate-500">
-                Chaque objectif de période est calculé jour par jour selon les cibles quotidiennes réellement en vigueur.
+                {ui.chapBSubtitle}
               </p>
             </div>
 
@@ -1258,7 +1309,7 @@ export default function DashboardView() {
               >
                 <Target className="w-4 h-4 text-indigo-600" />
                 <span>
-                  {showDailyTargetPanel ? "Fermer l'Éditeur Journalier" : "Ajuster les Cibles du Jour & Voir le Détail"}
+                  {showDailyTargetPanel ? ui.closeDailyEditor : ui.adjustDailyTargets}
                 </span>
               </button>
             </div>
@@ -1269,7 +1320,7 @@ export default function DashboardView() {
             <div className="rounded-2xl bg-slate-50/90 border border-slate-200/70 p-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[11px] font-extrabold text-slate-700 bg-white px-2.5 py-1 rounded-xl border border-slate-200 shadow-2xs">
-                  Calendrier des Cibles ({dailyTargets.workingDays}j ouvrés)
+                  {ui.targetCalendar(dailyTargets.workingDays)}
                 </span>
                 {dailyTargets.segments?.map((seg: any, i: number) => (
                   <div
@@ -1280,19 +1331,19 @@ export default function DashboardView() {
                       {seg.startDate === seg.endDate ? seg.startDate : `${seg.startDate} → ${seg.endDate}`}
                     </span>
                     <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-bold text-[10px]">
-                      {seg.workingDays}j
+                      {seg.workingDays}{ui.dayShort}
                     </span>
                     <span className="text-slate-500 text-[11px]">
-                      {seg.dailyCalls} app./j · {seg.dailyTrainingFixed} fix./j · {seg.dailyAttended} prés./j · {seg.dailyPreorders} aff./j
+                      {seg.dailyCalls} {ui.callsShort}/{ui.dayShort} · {seg.dailyTrainingFixed} {ui.fixedShort}/{ui.dayShort} · {seg.dailyAttended} {ui.presShort}/{ui.dayShort} · {seg.dailyPreorders} {ui.affShort}/{ui.dayShort}
                     </span>
                   </div>
                 ))}
               </div>
 
               <div className="text-xs font-semibold text-slate-600 xl:text-right shrink-0">
-                Cumul Période :{" "}
+                {ui.periodCumul} :{" "}
                 <strong className="font-mono tabular-nums text-slate-900">
-                  {dailyTargets.scaledCallsTarget} app. · {dailyTargets.scaledTrainingTarget} fix. · {dailyTargets.scaledAttendedTarget} prés. · {dailyTargets.scaledPreordersTarget} aff.
+                  {dailyTargets.scaledCallsTarget} {ui.callsShort} · {dailyTargets.scaledTrainingTarget} {ui.fixedShort} · {dailyTargets.scaledAttendedTarget} {ui.presShort} · {dailyTargets.scaledPreordersTarget} {ui.affShort}
                 </strong>
               </div>
             </div>
@@ -1305,17 +1356,17 @@ export default function DashboardView() {
                 <div className="space-y-1 max-w-xl">
                   <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
                     <Target className="w-4 h-4 text-indigo-600" />
-                    <span>Modifier l&apos;Objectif Quotidien d&apos;une Date</span>
+                    <span>{ui.editDailyTitle}</span>
                   </h3>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    Sélectionnez une date pour adapter ses cibles journalières selon vos besoins opérationnels. Les journées précédentes conservent automatiquement leurs anciennes cibles.
+                    {ui.editDailyDesc}
                   </p>
                 </div>
 
                 <form onSubmit={handleSaveDailyTargetForDate} className="flex flex-wrap items-end gap-3">
                   <div>
                     <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      Date d&apos;effet
+                      {ui.effectiveDate}
                     </label>
                     <input
                       type="date"
@@ -1339,7 +1390,7 @@ export default function DashboardView() {
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      Appels / Jour
+                      {ui.callsPerDay}
                     </label>
                     <input
                       type="number"
@@ -1360,7 +1411,7 @@ export default function DashboardView() {
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      Fixées / Jour
+                      {ui.fixedPerDay}
                     </label>
                     <input
                       type="number"
@@ -1372,7 +1423,7 @@ export default function DashboardView() {
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      Présents / Jour
+                      {ui.attendedPerDay}
                     </label>
                     <input
                       type="number"
@@ -1384,7 +1435,7 @@ export default function DashboardView() {
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      Affect.+Précom./J
+                      {ui.affPrePerDay}
                     </label>
                     <input
                       type="number"
@@ -1399,7 +1450,7 @@ export default function DashboardView() {
                     disabled={isSavingDailyTarget}
                     className="px-4 py-2 rounded-xl bg-[#1E3A5F] hover:bg-slate-900 text-white text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-50"
                   >
-                    {isSavingDailyTarget ? "Sauvegarde..." : "Enregistrer la Cible"}
+                    {isSavingDailyTarget ? ui.savingTarget : ui.saveTarget}
                   </button>
                 </form>
               </div>
@@ -1409,12 +1460,12 @@ export default function DashboardView() {
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold tracking-wider sticky top-0 border-b border-slate-200">
                     <tr>
-                      <th className="py-2.5 px-4">Date</th>
-                      <th className="py-2.5 px-4">Statut Journée</th>
-                      <th className="py-2.5 px-4 text-right">Appels (Réel / Cible)</th>
-                      <th className="py-2.5 px-4 text-right">Formations Fixées</th>
-                      <th className="py-2.5 px-4 text-right">Présents Formation</th>
-                      <th className="py-2.5 px-4 text-right">Affectés + Précom.</th>
+                      <th className="py-2.5 px-4">{ui.colDate}</th>
+                      <th className="py-2.5 px-4">{ui.colDayStatus}</th>
+                      <th className="py-2.5 px-4 text-right">{ui.colCallsRealTarget}</th>
+                      <th className="py-2.5 px-4 text-right">{ui.colTrainingFixed}</th>
+                      <th className="py-2.5 px-4 text-right">{ui.colAttended}</th>
+                      <th className="py-2.5 px-4 text-right">{ui.colAssignedPre}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1430,11 +1481,11 @@ export default function DashboardView() {
                           <td className="py-2 px-4">
                             {d.isWorkingDay ? (
                               <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold text-[11px]">
-                                Ouvré · Cible {d.effectiveTargetDate}
+                                {ui.workingDayPrefix} {d.effectiveTargetDate}
                               </span>
                             ) : (
                               <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[11px]">
-                                Repos / Férié
+                                {ui.restHoliday}
                               </span>
                             )}
                           </td>
@@ -1487,20 +1538,20 @@ export default function DashboardView() {
                       badge: "bg-emerald-50 text-emerald-700 border-emerald-200",
                       bar: "bg-emerald-500",
                       dot: "bg-emerald-500",
-                      label: "Sur Cible",
+                      label: ui.statusOnTarget,
                     }
                   : pillar.status === "AT_RISK"
                   ? {
                       badge: "bg-amber-50 text-amber-700 border-amber-200",
                       bar: "bg-amber-500",
                       dot: "bg-amber-500",
-                      label: "À Surveiller",
+                      label: ui.statusAtRisk,
                     }
                   : {
                       badge: "bg-rose-50 text-rose-700 border-rose-200",
                       bar: "bg-rose-500",
                       dot: "bg-rose-500",
-                      label: "Sous Seuil",
+                      label: ui.statusBelowThreshold,
                     };
 
               return (
@@ -1514,15 +1565,15 @@ export default function DashboardView() {
                       <div className="space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-base font-extrabold text-slate-900">
-                            {pillar.title}
+                            {trExecText(pillar.title, execLang)}
                           </h3>
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-500">
-                            Pondération {pillar.weightPct}%
+                            {ui.weightLabel} {pillar.weightPct}%
                           </span>
                         </div>
                         <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
                           <Users className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span>{pillar.agents}</span>
+                          <span>{trExecText(pillar.agents, execLang)}</span>
                         </p>
                       </div>
 
@@ -1557,16 +1608,16 @@ export default function DashboardView() {
                       >
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                           <span className="text-xs font-bold text-slate-700">
-                            {m.label}
+                            {trExecText(m.label, execLang)}
                           </span>
                           <span className="text-sm font-black font-mono tabular-nums text-[#1E3A5F]">
-                            {m.actual}
+                            {trExecText(m.actual, execLang)}
                           </span>
                         </div>
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px]">
-                          <span className="text-slate-500 leading-snug">{m.subtext}</span>
+                          <span className="text-slate-500 leading-snug">{trExecText(m.subtext, execLang)}</span>
                           <span className="font-semibold text-slate-600 bg-white px-2 py-0.5 rounded-lg border border-slate-200/70 self-start sm:self-auto shrink-0">
-                            Cible : {m.target}
+                            {ui.targetPrefix} {trExecText(m.target, execLang)}
                           </span>
                         </div>
                       </div>
@@ -1589,14 +1640,14 @@ export default function DashboardView() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-emerald-600 block">
-                  Photographie Temps Réel du Parc
+                  {ui.chapCOverline}
                 </span>
                 <h2 className="text-lg font-black text-slate-900">
-                  Répartition Proportionnelle des {summary?.total_fleet ?? 101} Véhicules (%)
+                  {ui.chapCTitle(summary?.total_fleet ?? 101)}
                 </h2>
               </div>
               <span className="text-xs text-slate-400 font-medium">
-                Cliquez sur un statut pour filtrer la liste des véhicules
+                {ui.chapCHint}
               </span>
             </div>
 
@@ -1606,32 +1657,32 @@ export default function DashboardView() {
                 onClick={() => handleSelectFleetStatusFilter("ACTIVE")}
                 className="h-full bg-emerald-500 first:rounded-l-full last:rounded-r-full cursor-pointer hover:opacity-90 transition-all"
                 style={{ width: `${summary?.utilization_rate ?? 0}%` }}
-                title={`En Service: ${summary?.active_vehicles} (${summary?.utilization_rate}%)`}
+                title={`${ui.inService}: ${summary?.active_vehicles} (${summary?.utilization_rate}%)`}
               />
               <div
                 onClick={() => handleSelectFleetStatusFilter("AVAILABLE")}
                 className="h-full bg-sky-500 first:rounded-l-full last:rounded-r-full cursor-pointer hover:opacity-90 transition-all"
                 style={{ width: `${summary?.available_vehicles_pct ?? 0}%` }}
-                title={`Disponibles: ${summary?.available_vehicles} (${summary?.available_vehicles_pct}%)`}
+                title={`${ui.available}: ${summary?.available_vehicles} (${summary?.available_vehicles_pct}%)`}
               />
               <div
                 onClick={() => handleSelectFleetStatusFilter("GARAGE")}
                 className="h-full bg-amber-500 first:rounded-l-full last:rounded-r-full cursor-pointer hover:opacity-90 transition-all"
                 style={{ width: `${summary?.maintenance_vehicles_pct ?? 0}%` }}
-                title={`En Maintenance: ${summary?.in_repair_vehicles} (${summary?.maintenance_vehicles_pct}%)`}
+                title={`${ui.inMaintenance}: ${summary?.in_repair_vehicles} (${summary?.maintenance_vehicles_pct}%)`}
               />
               <div
                 onClick={() => handleSelectFleetStatusFilter("MISSING_DOCS")}
                 className="h-full bg-rose-500 first:rounded-l-full last:rounded-r-full cursor-pointer hover:opacity-90 transition-all"
                 style={{ width: `${summary?.missing_docs_vehicles_pct ?? 0}%` }}
-                title={`Documents Manquants: ${summary?.missing_docs_vehicles} (${summary?.missing_docs_vehicles_pct}%)`}
+                title={`${ui.missingDocs}: ${summary?.missing_docs_vehicles} (${summary?.missing_docs_vehicles_pct}%)`}
               />
               {(summary?.police_impounded_vehicles_pct ?? 0) > 0 && (
                 <div
                   onClick={() => handleSelectFleetStatusFilter("POLICE")}
                   className="h-full bg-purple-500 first:rounded-l-full last:rounded-r-full cursor-pointer hover:opacity-90 transition-all"
                   style={{ width: `${summary?.police_impounded_vehicles_pct ?? 0}%` }}
-                  title={`Police / Fourrière: ${summary?.police_impounded_vehicles} (${summary?.police_impounded_vehicles_pct}%)`}
+                  title={`${ui.policeImpound}: ${summary?.police_impounded_vehicles} (${summary?.police_impounded_vehicles_pct}%)`}
                 />
               )}
             </div>
@@ -1651,17 +1702,17 @@ export default function DashboardView() {
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                    En Service (Working)
+                    {ui.inServiceWorking}
                   </span>
                   <span className="text-xs font-mono font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-lg">
-                    {summary?.active_vehicles ?? 0} véh.
+                    {summary?.active_vehicles ?? 0} {ui.vehShort}
                   </span>
                 </div>
                 <p className="text-2xl font-black font-mono tabular-nums text-slate-900 mt-2">
                   {summary?.utilization_rate ?? 0}%
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Cible d&apos;exploitation : ≥ 85%
+                  {ui.targetOp85}
                 </p>
               </button>
 
@@ -1678,17 +1729,17 @@ export default function DashboardView() {
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
                     <span className="w-2.5 h-2.5 rounded-full bg-sky-500" />
-                    Disponibles au Parc
+                    {ui.availableAtPark}
                   </span>
                   <span className="text-xs font-mono font-bold text-sky-700 bg-sky-100/80 px-2 py-0.5 rounded-lg">
-                    {summary?.available_vehicles ?? 0} véh.
+                    {summary?.available_vehicles ?? 0} {ui.vehShort}
                   </span>
                 </div>
                 <p className="text-2xl font-black font-mono tabular-nums text-slate-900 mt-2">
                   {summary?.available_vehicles_pct ?? 0}%
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Manque à gagner : {((summary?.available_vehicles ?? 0) * 250).toLocaleString()} DH/j
+                  {ui.oppLossPerDay} {((summary?.available_vehicles ?? 0) * 250).toLocaleString()} {ui.dhPerDay}
                 </p>
               </button>
 
@@ -1705,17 +1756,17 @@ export default function DashboardView() {
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
                     <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
-                    Documents Manquants
+                    {ui.missingDocs}
                   </span>
                   <span className="text-xs font-mono font-bold text-rose-700 bg-rose-100/80 px-2 py-0.5 rounded-lg">
-                    {summary?.missing_docs_vehicles ?? 0} véh.
+                    {summary?.missing_docs_vehicles ?? 0} {ui.vehShort}
                   </span>
                 </div>
                 <p className="text-2xl font-black font-mono tabular-nums text-slate-900 mt-2">
                   {summary?.missing_docs_vehicles_pct ?? 0}%
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Cible conformité : 0% (≤ 3j max)
+                  {ui.targetCompliance0}
                 </p>
               </button>
 
@@ -1732,10 +1783,10 @@ export default function DashboardView() {
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
                     <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                    En Maintenance
+                    {ui.inMaintenance}
                   </span>
                   <span className="text-xs font-mono font-bold text-amber-800 bg-amber-100/80 px-2 py-0.5 rounded-lg">
-                    {summary?.in_repair_vehicles ?? 0} véh.
+                    {summary?.in_repair_vehicles ?? 0} {ui.vehShort}
                   </span>
                 </div>
                 <div className="flex items-baseline gap-2 mt-2">
@@ -1744,12 +1795,12 @@ export default function DashboardView() {
                   </p>
                   {(summary?.police_impounded_vehicles ?? 0) > 0 && (
                     <span className="text-[11px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md">
-                      +{summary?.police_impounded_vehicles} Police ({summary?.police_impounded_vehicles_pct}%)
+                      +{summary?.police_impounded_vehicles} {ui.policeShort} ({summary?.police_impounded_vehicles_pct}%)
                     </span>
                   )}
                 </div>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Coût d&apos;arrêt : -{((summary?.in_repair_vehicles ?? 0) * 250).toLocaleString()} DH/j
+                  {ui.downtimeCostPerDay} -{((summary?.in_repair_vehicles ?? 0) * 250).toLocaleString()} {ui.dhPerDay}
                 </p>
               </button>
             </div>
@@ -1764,10 +1815,10 @@ export default function DashboardView() {
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-500">
-                      AVG Jours Même Chauffeur
+                      {ui.avgSameDriver}
                     </span>
                     <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700">
-                      Rétention
+                      {ui.retentionBadge}
                     </span>
                   </div>
                   <div className="mt-2 flex items-baseline gap-2">
@@ -1775,26 +1826,26 @@ export default function DashboardView() {
                       {summary?.avg_days_assigned_same_driver ?? 0}
                     </span>
                     <span className="text-xs font-semibold text-slate-400">
-                      jours (médiane {summary?.median_days_assigned_same_driver ?? 0}j)
+                      {ui.daysPlural} ({ui.medianLabel} {summary?.median_days_assigned_same_driver ?? 0}{ui.dayShort})
                     </span>
                   </div>
 
                   {/* Cohorts */}
                   <div className="mt-3 grid grid-cols-3 gap-1.5 text-center">
                     <div className="rounded-xl bg-slate-50 border border-slate-100 py-1.5">
-                      <span className="text-[10px] text-slate-400 block">&lt; 15 jours</span>
+                      <span className="text-[10px] text-slate-400 block">{ui.under15d}</span>
                       <strong className="text-xs font-mono font-bold text-slate-700">
                         {summary?.tenure_cohorts?.under15Days ?? 0}
                       </strong>
                     </div>
                     <div className="rounded-xl bg-slate-50 border border-slate-100 py-1.5">
-                      <span className="text-[10px] text-slate-400 block">15 – 45 j</span>
+                      <span className="text-[10px] text-slate-400 block">{ui.between15And45d}</span>
                       <strong className="text-xs font-mono font-bold text-slate-700">
                         {summary?.tenure_cohorts?.between15And45Days ?? 0}
                       </strong>
                     </div>
                     <div className="rounded-xl bg-emerald-50/70 border border-emerald-100 py-1.5">
-                      <span className="text-[10px] text-emerald-700 block">&gt; 45 jours</span>
+                      <span className="text-[10px] text-emerald-700 block">{ui.over45d}</span>
                       <strong className="text-xs font-mono font-bold text-emerald-800">
                         {summary?.tenure_cohorts?.over45Days ?? 0}
                       </strong>
@@ -1803,8 +1854,8 @@ export default function DashboardView() {
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                  <span>Aziz : <strong className="text-slate-800">{portfolioComparison?.aziz.avgDriverTenureDays ?? 0}j</strong></span>
-                  <span>Mehdi : <strong className="text-slate-800">{portfolioComparison?.mehdi.avgDriverTenureDays ?? 0}j</strong></span>
+                  <span>Aziz : <strong className="text-slate-800">{portfolioComparison?.aziz.avgDriverTenureDays ?? 0}{ui.dayShort}</strong></span>
+                  <span>Mehdi : <strong className="text-slate-800">{portfolioComparison?.mehdi.avgDriverTenureDays ?? 0}{ui.dayShort}</strong></span>
                 </div>
               </div>
 
@@ -1813,7 +1864,7 @@ export default function DashboardView() {
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-500">
-                      AVG Jours Statut Disponible
+                      {ui.avgAvailable}
                     </span>
                     <span
                       className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
@@ -1823,25 +1874,25 @@ export default function DashboardView() {
                       }`}
                     >
                       {(summary?.avg_days_available ?? 0) <= (summary?.target_max_available_days ?? 1)
-                        ? "✓ Conforme SLA"
-                        : "À accélérer"}
+                        ? ui.slaCompliant
+                        : ui.toAccelerate}
                     </span>
                   </div>
                   <div className="mt-2 flex items-baseline gap-2">
                     <span className="text-3xl font-black font-mono tabular-nums text-slate-900">
                       {summary?.avg_days_available ?? 0}
                     </span>
-                    <span className="text-xs font-semibold text-slate-400">jours au parc</span>
+                    <span className="text-xs font-semibold text-slate-400">{ui.daysAtPark}</span>
                   </div>
                   <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                    Temps moyen de rotation avant réaffectation d&apos;un véhicule libre à un nouveau chauffeur qualifié.
+                    {ui.avgAvailableDesc}
                   </p>
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                  <span className="text-slate-500">Cible SLA Onboarding</span>
+                  <span className="text-slate-500">{ui.slaOnboarding}</span>
                   <span className="font-bold font-mono text-sky-700 bg-sky-50 px-2 py-0.5 rounded-lg">
-                    ≤ {summary?.target_max_available_days ?? 1.0} jour
+                    ≤ {summary?.target_max_available_days ?? 1.0} {ui.daySingular}
                   </span>
                 </div>
               </div>
@@ -1851,7 +1902,7 @@ export default function DashboardView() {
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-500">
-                      AVG Jours Documents Manquants
+                      {ui.avgMissingDocs}
                     </span>
                     <span
                       className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
@@ -1861,25 +1912,25 @@ export default function DashboardView() {
                       }`}
                     >
                       {(summary?.avg_days_missing_docs ?? 0) <= (summary?.target_max_missing_docs_days ?? 3)
-                        ? "✓ Conforme SLA"
-                        : "Dépassement SLA"}
+                        ? ui.slaCompliant
+                        : ui.slaExceeded}
                     </span>
                   </div>
                   <div className="mt-2 flex items-baseline gap-2">
                     <span className="text-3xl font-black font-mono tabular-nums text-slate-900">
                       {summary?.avg_days_missing_docs ?? 0}
                     </span>
-                    <span className="text-xs font-semibold text-slate-400">jours bloqués</span>
+                    <span className="text-xs font-semibold text-slate-400">{ui.daysBlocked}</span>
                   </div>
                   <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                    Durée moyenne d&apos;immobilisation administrative (assurance, autorisation, visite technique).
+                    {ui.avgMissingDocsDesc}
                   </p>
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                  <span className="text-slate-500">Cible SLA Terrain</span>
+                  <span className="text-slate-500">{ui.slaField}</span>
                   <span className="font-bold font-mono text-rose-700 bg-rose-50 px-2 py-0.5 rounded-lg">
-                    ≤ {summary?.target_max_missing_docs_days ?? 3.0} jours
+                    ≤ {summary?.target_max_missing_docs_days ?? 3.0} {ui.daysPlural}
                   </span>
                 </div>
               </div>
@@ -1889,7 +1940,7 @@ export default function DashboardView() {
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-500">
-                      AVG Jours en Maintenance
+                      {ui.avgMaintenance}
                     </span>
                     <span
                       className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
@@ -1899,25 +1950,25 @@ export default function DashboardView() {
                       }`}
                     >
                       {(summary?.avg_days_maintenance ?? 0) <= (summary?.target_max_maintenance_days ?? 10)
-                        ? "✓ ≤ 10j"
-                        : "Dépassement > 10j"}
+                        ? ui.slaMaintOk
+                        : ui.slaMaintOver}
                     </span>
                   </div>
                   <div className="mt-2 flex items-baseline gap-2">
                     <span className="text-3xl font-black font-mono tabular-nums text-slate-900">
                       {summary?.avg_days_maintenance ?? 0}
                     </span>
-                    <span className="text-xs font-semibold text-slate-400">jours au garage</span>
+                    <span className="text-xs font-semibold text-slate-400">{ui.daysInGarage}</span>
                   </div>
                   <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                    Temps moyen de séjour atelier pour réparation mécanique, sinistre ou carrosserie.
+                    {ui.avgMaintenanceDesc}
                   </p>
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                  <span className="text-slate-500">Cible SLA Maintenance</span>
+                  <span className="text-slate-500">{ui.slaMaint}</span>
                   <span className="font-bold font-mono text-amber-800 bg-amber-50 px-2 py-0.5 rounded-lg">
-                    ≤ {summary?.target_max_maintenance_days ?? 10} jours
+                    ≤ {summary?.target_max_maintenance_days ?? 10} {ui.daysPlural}
                   </span>
                 </div>
               </div>
@@ -1927,10 +1978,10 @@ export default function DashboardView() {
             <div className="xl:col-span-4 bg-white rounded-3xl border border-slate-200/80 p-5 flex flex-col justify-between shadow-[0_2px_16px_-4px_rgba(15,23,42,0.05)]">
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400 block">
-                  Benchmark Durées (Jours)
+                  {ui.benchmarkOverline}
                 </span>
                 <h3 className="text-sm font-extrabold text-slate-900 mt-0.5">
-                  Durée Réelle vs Cible Opérationnelle
+                  {ui.benchmarkTitle}
                 </h3>
               </div>
 
@@ -1958,8 +2009,8 @@ export default function DashboardView() {
                       }}
                     />
                     <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "6px" }} />
-                    <Bar dataKey="Réel" fill="#1E3A5F" radius={[6, 6, 0, 0]} barSize={20} />
-                    <Bar dataKey="Cible" fill="#94A3B8" radius={[6, 6, 0, 0]} barSize={20} />
+                    <Bar dataKey="actual" name={ui.real} fill="#1E3A5F" radius={[6, 6, 0, 0]} barSize={20} />
+                    <Bar dataKey="target" name={ui.target} fill="#94A3B8" radius={[6, 6, 0, 0]} barSize={20} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -1980,14 +2031,14 @@ export default function DashboardView() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-indigo-600 block">
-                    Performance par Portefeuille Gestionnaire
+                    {ui.portfolioOverline}
                   </span>
                   <h3 className="text-lg font-black text-slate-900">
-                    Mohamed Aziz ({portfolioComparison?.aziz.totalVehicles ?? 75} véh.) vs Mehdi Elyattouti ({portfolioComparison?.mehdi.totalVehicles ?? 26} véh.)
+                    Mohamed Aziz ({portfolioComparison?.aziz.totalVehicles ?? 75} {ui.vehShort}) vs Mehdi Elyattouti ({portfolioComparison?.mehdi.totalVehicles ?? 26} {ui.vehShort})
                   </h3>
                 </div>
                 <span className="text-xs font-semibold text-slate-500">
-                  Recouvrement, Churn & Rétention comparés
+                  {ui.portfolioCompareSub}
                 </span>
               </div>
 
@@ -2002,21 +2053,21 @@ export default function DashboardView() {
                         <div>
                           <h4 className="text-base font-extrabold text-slate-900">{mgr.name}</h4>
                           <p className="text-xs text-slate-500">
-                            {mgr.activeVehicles} en service sur {mgr.totalVehicles} véhicules
+                            {ui.inServiceOf(mgr.activeVehicles, mgr.totalVehicles)}
                           </p>
                         </div>
                         <span className="px-3 py-1 rounded-2xl bg-[#1E3A5F] text-white font-mono tabular-nums text-xs font-black">
-                          {mgr.utilizationPct}% actif
+                          {mgr.utilizationPct}% {ui.activePctSuffix}
                         </span>
                       </div>
 
                       {/* Collection Mini Bar */}
                       <div className="bg-white rounded-2xl p-3.5 border border-slate-200/60 space-y-2">
                         <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-600">Taux de Recouvrement</span>
+                          <span className="font-semibold text-slate-600">{ui.collectionRateLabel}</span>
                           <span className="font-mono font-black text-emerald-700">
                             {mgr.collectionRatePct}%{" "}
-                            <span className="text-rose-500 font-semibold">({mgr.collectionDebtPct}% dette)</span>
+                            <span className="text-rose-500 font-semibold">({mgr.collectionDebtPct}% {ui.debtShort})</span>
                           </span>
                         </div>
                         <div className="w-full h-2 bg-rose-100 rounded-full overflow-hidden">
@@ -2026,28 +2077,32 @@ export default function DashboardView() {
                           />
                         </div>
                         <div className="flex justify-between text-[11px] text-slate-400 font-mono tabular-nums">
-                          <span>Collecté: {mgr.collectedMAD.toLocaleString()} DH</span>
-                          <span>Attendu: {mgr.expectedMAD.toLocaleString()} DH</span>
+                          <span>{ui.collectedShort}: {mgr.collectedMAD.toLocaleString()} DH</span>
+                          <span>{ui.expectedShort}: {mgr.expectedMAD.toLocaleString()} DH</span>
                         </div>
                       </div>
 
                       <div className="grid grid-cols-3 gap-2 text-center">
                         <div className="bg-white rounded-2xl p-2.5 border border-slate-200/60">
-                          <span className="text-[10px] text-slate-400 block">Churn</span>
+                          <span className="text-[10px] text-slate-400 block">{ui.churnLabel}</span>
                           <strong className="text-xs font-mono font-black text-slate-800">
                             {mgr.churnRatePct}% ({mgr.churnCountPeriod})
                           </strong>
                         </div>
-                        <div className="bg-white rounded-2xl p-2.5 border border-slate-200/60">
-                          <span className="text-[10px] text-slate-400 block">Dette Licenciés</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowFiredLossModal(true)}
+                          className="bg-white hover:bg-rose-50/60 rounded-2xl p-2.5 border border-slate-200/60 hover:border-rose-200 transition-colors cursor-pointer"
+                        >
+                          <span className="text-[10px] text-slate-400 block">{ui.firedDebtLabel}</span>
                           <strong className="text-xs font-mono font-black text-rose-600">
                             -{mgr.lostDebtAllTimeMAD.toLocaleString()}
                           </strong>
-                        </div>
+                        </button>
                         <div className="bg-white rounded-2xl p-2.5 border border-slate-200/60">
-                          <span className="text-[10px] text-slate-400 block">Maint. / Chauf.</span>
+                          <span className="text-[10px] text-slate-400 block">{ui.maintDriverLabel}</span>
                           <strong className="text-xs font-mono font-black text-slate-800">
-                            {mgr.avgMaintenanceDays}j / {mgr.avgDriverTenureDays}j
+                            {mgr.avgMaintenanceDays}{ui.dayShort} / {mgr.avgDriverTenureDays}{ui.dayShort}
                           </strong>
                         </div>
                       </div>
@@ -2061,10 +2116,10 @@ export default function DashboardView() {
             <div className="xl:col-span-4 bg-white rounded-[28px] border border-slate-200/80 p-6 shadow-[0_2px_16px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between space-y-5">
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-rose-600 block">
-                  Coût d&apos;Exploitation & Pertes
+                  {ui.costOverline}
                 </span>
                 <h3 className="text-lg font-black text-slate-900 mt-0.5">
-                  Impact Financier Consolidé
+                  {ui.costTitle}
                 </h3>
                 <p className="text-3xl font-black font-mono tabular-nums text-slate-900 mt-3">
                   {(summary?.total_fleet_financial_impact_mad ?? 0).toLocaleString()}{" "}
@@ -2076,7 +2131,7 @@ export default function DashboardView() {
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
                     <span className="font-semibold text-slate-600">
-                      1. Inactivité Parc ({summary?.inactive_vehicles} véh. × 250 DH/j)
+                      {ui.cost1(summary?.inactive_vehicles ?? 0)}
                     </span>
                     <span className="font-mono tabular-nums font-bold text-slate-900">
                       {(summary?.total_opportunity_loss_mad ?? 0).toLocaleString()} DH
@@ -2089,9 +2144,13 @@ export default function DashboardView() {
 
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
-                    <span className="font-semibold text-slate-600">
-                      2. Créances Perdues Licenciés ({summary?.fired_with_debt_count_all_time ?? 0} cas)
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowFiredLossModal(true)}
+                      className="font-semibold text-slate-600 hover:text-rose-600 underline decoration-dotted underline-offset-2 cursor-pointer text-left"
+                    >
+                      {ui.cost2(summary?.fired_with_debt_count_all_time ?? 0)}
+                    </button>
                     <span className="font-mono tabular-nums font-bold text-rose-600">
                       {(summary?.lost_debt_fired_drivers_all_time_mad ?? 0).toLocaleString()} DH
                     </span>
@@ -2104,7 +2163,7 @@ export default function DashboardView() {
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
                     <span className="font-semibold text-slate-600">
-                      3. Dépenses Directes Garage & Police
+                      {ui.cost3}
                     </span>
                     <span className="font-mono tabular-nums font-bold text-indigo-700">
                       {(summary?.total_direct_expenses_mad ?? 0).toLocaleString()} DH
@@ -2117,9 +2176,9 @@ export default function DashboardView() {
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                <span>Burn-rate d&apos;inactivité actuel</span>
+                <span>{ui.burnRateLabel}</span>
                 <strong className="font-mono tabular-nums text-amber-700">
-                  -{(summary?.daily_opportunity_loss_burn_rate ?? 0).toLocaleString()} MAD / jour
+                  -{(summary?.daily_opportunity_loss_burn_rate ?? 0).toLocaleString()} {ui.madPerDay}
                 </strong>
               </div>
             </div>
@@ -2134,17 +2193,17 @@ export default function DashboardView() {
                 </span>
                 <div>
                   <h2 className="text-lg font-black text-slate-900">
-                    Alertes Rouges Recouvrement — Chauffeurs à 3+ Jours Sans Paiement
+                    {ui.redAlertsTitle}
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Prévention proactive avant immobilisation ou licenciement avec perte sèche.
+                    {ui.redAlertsSub}
                   </p>
                 </div>
               </div>
 
               <div className="bg-slate-50 border border-slate-200/70 px-4 py-2 rounded-2xl text-right shrink-0">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                  Encaissé Aujourd&apos;hui
+                  {ui.collectedToday}
                 </span>
                 <span className="text-sm font-black font-mono tabular-nums text-emerald-600">
                   {dailyCollectionsSummary?.totalClearedTodayMAD?.toLocaleString() || 0} /{" "}
@@ -2175,14 +2234,14 @@ export default function DashboardView() {
                       </div>
 
                       <span className="text-[11px] font-bold bg-rose-600 text-white px-2.5 py-0.5 rounded-full shrink-0">
-                        {driver.consecutiveUnpaidDays || 3}j impayés
+                        {driver.consecutiveUnpaidDays || 3}{ui.unpaidDaysSuffix}
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between pt-3 border-t border-slate-200/70">
                       <div>
                         <span className="text-[10px] font-semibold uppercase text-slate-400 block">
-                          Arriérés cumulés
+                          {ui.cumulArrears}
                         </span>
                         <strong className="text-sm font-black font-mono tabular-nums text-rose-600">
                           {driver.currentArrearsMAD.toLocaleString()} MAD
@@ -2206,7 +2265,7 @@ export default function DashboardView() {
                         className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
-                        <span>Relancer WhatsApp</span>
+                        <span>{ui.relaunchWhatsApp}</span>
                       </button>
                     </div>
                   </div>
@@ -2216,7 +2275,7 @@ export default function DashboardView() {
               <div className="p-4 bg-emerald-50/70 rounded-2xl border border-emerald-200/80 flex items-center gap-3 text-xs font-medium text-emerald-900">
                 <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                 <span>
-                  Aucun chauffeur en dépassement critique (3+ jours sans paiement). Les encaissements sont réguliers.
+                  {ui.noRedDrivers}
                 </span>
               </div>
             )}
@@ -2231,10 +2290,10 @@ export default function DashboardView() {
                 </span>
                 <div>
                   <h2 className="text-lg font-black text-slate-900">
-                    Registre d&apos;Audit — Chauffeurs Sortants / Licenciés & Créances Perdues
+                    {ui.churnLedgerTitle}
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Historique détaillé de chaque départ chauffeur et du montant exact non recouvré lors de la récupération du véhicule.
+                    {ui.churnLedgerSub}
                   </p>
                 </div>
               </div>
@@ -2247,7 +2306,7 @@ export default function DashboardView() {
                     churnScopeFilter === "ALL" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600"
                   }`}
                 >
-                  Tous ({churnedDriversLedger.length})
+                  {ui.filterAll} ({churnedDriversLedger.length})
                 </button>
                 <button
                   type="button"
@@ -2256,7 +2315,7 @@ export default function DashboardView() {
                     churnScopeFilter === "PERIOD" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600"
                   }`}
                 >
-                  Période ({summary?.churn_count_in_period ?? 0})
+                  {ui.filterPeriod} ({summary?.churn_count_in_period ?? 0})
                 </button>
                 <button
                   type="button"
@@ -2267,7 +2326,7 @@ export default function DashboardView() {
                       : "text-rose-700 hover:bg-rose-50"
                   }`}
                 >
-                  Avec Dette ({summary?.fired_with_debt_count_all_time ?? 0})
+                  {ui.filterWithDebt} ({summary?.fired_with_debt_count_all_time ?? 0})
                 </button>
               </div>
             </div>
@@ -2276,22 +2335,22 @@ export default function DashboardView() {
               <table className="w-full text-left text-xs text-slate-700">
                 <thead className="bg-slate-50 uppercase text-[10px] tracking-wider text-slate-500 border-b border-slate-200/80 font-bold sticky top-0">
                   <tr>
-                    <th className="py-3.5 px-4">Date Sortie</th>
-                    <th className="py-3.5 px-4">Chauffeur</th>
-                    <th className="py-3.5 px-4">Immatriculation</th>
-                    <th className="py-3.5 px-4">Portefeuille</th>
-                    <th className="py-3.5 px-4">Motif / Rapport</th>
-                    <th className="py-3.5 px-4 text-center">Impayés (J)</th>
-                    <th className="py-3.5 px-4 text-right">Dette Brute</th>
-                    <th className="py-3.5 px-4 text-right">Caution (-1 000)</th>
-                    <th className="py-3.5 px-4 text-right">Perte Nette</th>
+                    <th className="py-3.5 px-4">{ui.colExitDate}</th>
+                    <th className="py-3.5 px-4">{ui.colDriver}</th>
+                    <th className="py-3.5 px-4">{ui.colPlate}</th>
+                    <th className="py-3.5 px-4">{ui.colPortfolio}</th>
+                    <th className="py-3.5 px-4">{ui.colReason}</th>
+                    <th className="py-3.5 px-4 text-center">{ui.colUnpaidDays}</th>
+                    <th className="py-3.5 px-4 text-right">{ui.colGrossDebt}</th>
+                    <th className="py-3.5 px-4 text-right">{ui.colCaution}</th>
+                    <th className="py-3.5 px-4 text-right">{ui.colNetLoss}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredChurnLedger.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="py-10 text-center text-slate-400">
-                        Aucun enregistrement pour ce filtre.
+                        {ui.noChurnEntries}
                       </td>
                     </tr>
                   ) : (
@@ -2321,12 +2380,12 @@ export default function DashboardView() {
                           </span>
                         </td>
                         <td className="py-3 px-4 max-w-md text-slate-600 leading-snug">
-                          {item.reason}
+                          {trExecText(item.reason, execLang)}
                         </td>
                         <td className="py-3 px-4 text-center font-mono tabular-nums">
                           {item.unpaid_days > 0 ? (
                             <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold">
-                              {item.unpaid_days}j
+                              {item.unpaid_days}{ui.dayShort}
                             </span>
                           ) : (
                             <span className="text-slate-300">—</span>
@@ -2369,10 +2428,10 @@ export default function DashboardView() {
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400 block">
-                Inventaire Analytique par Actif
+                {ui.chapEOverline}
               </span>
               <h2 className="text-lg font-black text-slate-900">
-                Parc GoCab — Durée d&apos;Affectation, Coûts & Statuts ({filteredVehicles.length} véhicules)
+                {ui.chapETitle(filteredVehicles.length)}
               </h2>
             </div>
 
@@ -2381,7 +2440,7 @@ export default function DashboardView() {
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
                 <input
                   type="text"
-                  placeholder="Rechercher plaque, chauffeur, gestionnaire..."
+                  placeholder={ui.searchVehiclesPlaceholder}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-slate-400 transition-all"
@@ -2393,13 +2452,13 @@ export default function DashboardView() {
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-700 focus:outline-none focus:bg-white"
               >
-                <option value="ALL">Tous les statuts ({vehicles.length})</option>
-                <option value="ACTIVE">En Service ({summary?.active_vehicles ?? 0})</option>
-                <option value="AVAILABLE">Disponibles ({summary?.available_vehicles ?? 0})</option>
-                <option value="MISSING_DOCS">Documents Manquants ({summary?.missing_docs_vehicles ?? 0})</option>
-                <option value="GARAGE">En Maintenance ({summary?.in_repair_vehicles ?? 0})</option>
-                <option value="POLICE">Police / Fourrière ({summary?.police_impounded_vehicles ?? 0})</option>
-                <option value="INACTIVE">Tous les Inactifs ({summary?.inactive_vehicles ?? 0})</option>
+                <option value="ALL">{ui.statusAll} ({vehicles.length})</option>
+                <option value="ACTIVE">{ui.statusActive} ({summary?.active_vehicles ?? 0})</option>
+                <option value="AVAILABLE">{ui.statusAvailable} ({summary?.available_vehicles ?? 0})</option>
+                <option value="MISSING_DOCS">{ui.statusMissingDocs} ({summary?.missing_docs_vehicles ?? 0})</option>
+                <option value="GARAGE">{ui.statusGarage} ({summary?.in_repair_vehicles ?? 0})</option>
+                <option value="POLICE">{ui.statusPolice} ({summary?.police_impounded_vehicles ?? 0})</option>
+                <option value="INACTIVE">{ui.statusInactive} ({summary?.inactive_vehicles ?? 0})</option>
               </select>
             </div>
           </div>
@@ -2408,21 +2467,21 @@ export default function DashboardView() {
             <table className="w-full text-left text-xs text-slate-600">
               <thead className="bg-slate-50 uppercase text-[10px] tracking-wider text-slate-500 border-b border-slate-200/80 font-bold">
                 <tr>
-                  <th className="py-3.5 px-5">Véhicule</th>
-                  <th className="py-3.5 px-4">Chauffeur & Portefeuille</th>
-                  <th className="py-3.5 px-4">Statut</th>
-                  <th className="py-3.5 px-4 text-center">Ancienneté / Arrêt</th>
-                  <th className="py-3.5 px-4 text-right">Perte Inactivité</th>
-                  <th className="py-3.5 px-4 text-right">Frais Directs</th>
-                  <th className="py-3.5 px-4 text-right text-slate-900">Coût Total</th>
-                  <th className="py-3.5 px-5 text-right">Action</th>
+                  <th className="py-3.5 px-5">{ui.colVehicle}</th>
+                  <th className="py-3.5 px-4">{ui.colDriverPortfolio}</th>
+                  <th className="py-3.5 px-4">{ui.colStatus}</th>
+                  <th className="py-3.5 px-4 text-center">{ui.colTenureDowntime}</th>
+                  <th className="py-3.5 px-4 text-right">{ui.colOppLoss}</th>
+                  <th className="py-3.5 px-4 text-right">{ui.colDirectExp}</th>
+                  <th className="py-3.5 px-4 text-right text-slate-900">{ui.colTotalCost}</th>
+                  <th className="py-3.5 px-5 text-right">{ui.colAction}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredVehicles.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-12 text-center text-slate-400">
-                      Aucun véhicule ne correspond à votre recherche.
+                      {ui.noVehiclesMatch}
                     </td>
                   </tr>
                 ) : (
@@ -2448,18 +2507,18 @@ export default function DashboardView() {
                               </div>
                               {v.driver_arrears_mad > 0 && (
                                 <span className="text-[11px] text-rose-600 font-mono font-bold block">
-                                  Arriérés : {v.driver_arrears_mad.toLocaleString()} MAD
+                                  {ui.arrearsPrefix} {v.driver_arrears_mad.toLocaleString()} MAD
                                 </span>
                               )}
                               <span className="text-[11px] text-slate-400 block">
-                                Portefeuille : {v.fleet_manager || "Mohamed Aziz"}
+                                {ui.portfolioPrefix} {v.fleet_manager || "Mohamed Aziz"}
                               </span>
                             </div>
                           ) : (
                             <div className="space-y-0.5">
-                              <span className="text-slate-400 italic block">Aucun chauffeur</span>
+                              <span className="text-slate-400 italic block">{ui.noDriver}</span>
                               <span className="text-[11px] text-slate-400 block">
-                                Portefeuille : {v.fleet_manager || "Mohamed Aziz"}
+                                {ui.portfolioPrefix} {v.fleet_manager || "Mohamed Aziz"}
                               </span>
                             </div>
                           )}
@@ -2492,20 +2551,20 @@ export default function DashboardView() {
                               }`}
                             />
                             {v.status === "missing_document"
-                              ? "Docs Manquants"
+                              ? ui.missingDocs
                               : isActif
-                              ? "En Service"
-                              : v.status}
+                              ? ui.inService
+                              : trExecText(v.status, execLang)}
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-center font-mono tabular-nums whitespace-nowrap">
                           {isActif ? (
                             <span className="px-2.5 py-1 bg-indigo-50 text-indigo-700 rounded-lg font-bold text-[11px]">
-                              {v.driver_tenure_days || 1} j (même chauf.)
+                              {ui.sameDriverDays(v.driver_tenure_days || 1)}
                             </span>
                           ) : (
                             <span className="px-2.5 py-1 bg-amber-50 text-amber-800 rounded-lg font-bold text-[11px]">
-                              {v.inactive_days} j d&apos;arrêt
+                              {ui.downtimeDays(v.inactive_days)}
                             </span>
                           )}
                         </td>
@@ -2520,7 +2579,7 @@ export default function DashboardView() {
                             : "—"}
                           {v.expense_count > 0 && (
                             <span className="block text-[10px] text-slate-400">
-                              {v.expense_count} pièce(s)
+                              {ui.partsCount(v.expense_count)}
                             </span>
                           )}
                         </td>
@@ -2536,7 +2595,7 @@ export default function DashboardView() {
                             }}
                             className="px-3 py-1.5 bg-slate-100 hover:bg-[#1E3A5F] text-slate-700 hover:text-white rounded-xl text-[11px] font-bold transition-all cursor-pointer"
                           >
-                            + Frais
+                            {ui.addExpenseBtn}
                           </button>
                         </td>
                       </tr>
@@ -2567,6 +2626,140 @@ export default function DashboardView() {
         onClose={() => setIsWhatsAppModalOpen(false)}
         target={directWhatsAppTarget}
       />
+
+      {/* Pertes Licenciés Detail Modal */}
+      {showFiredLossModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          onClick={() => setShowFiredLossModal(false)}
+        >
+          <div
+            className="bg-white rounded-[28px] border border-slate-200 shadow-2xl max-w-5xl w-full max-h-[88vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-5 border-b border-slate-100 flex items-start justify-between gap-4 bg-gradient-to-r from-slate-900 to-[#1E3A5F] text-white">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-rose-300 block">
+                  {ui.chipFiredLosses}
+                </span>
+                <h3 className="text-lg font-black mt-0.5">{ui.firedLossModalTitle}</h3>
+                <p className="text-xs text-slate-300 mt-1">{ui.firedLossModalSub}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFiredLossModal(false)}
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer"
+              >
+                {ui.closeBtn}
+              </button>
+            </div>
+
+            {/* Summary KPI Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-5 bg-slate-50 border-b border-slate-100">
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  {ui.totalGrossDebt}
+                </span>
+                <strong className="text-lg font-black font-mono tabular-nums text-slate-900 mt-0.5 block">
+                  -{firedLossTotals.gross.toLocaleString()} MAD
+                </strong>
+              </div>
+              <div className="bg-white rounded-2xl border border-emerald-200/80 p-3.5">
+                <span className="text-[10px] font-bold uppercase text-emerald-600 block">
+                  {ui.totalCautionRetained}
+                </span>
+                <strong className="text-lg font-black font-mono tabular-nums text-emerald-700 mt-0.5 block">
+                  +{firedLossTotals.caution.toLocaleString()} MAD
+                </strong>
+              </div>
+              <div className="bg-white rounded-2xl border border-rose-200/80 p-3.5">
+                <span className="text-[10px] font-bold uppercase text-rose-600 block">
+                  {ui.totalNetLoss}
+                </span>
+                <strong className="text-lg font-black font-mono tabular-nums text-rose-600 mt-0.5 block">
+                  -{(summary?.lost_debt_fired_drivers_all_time_mad ?? firedLossTotals.net).toLocaleString()} MAD
+                </strong>
+              </div>
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-1">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  {ui.byManagerLabel}
+                </span>
+                <div className="flex items-center justify-between text-xs font-mono">
+                  <span className="text-slate-600 font-sans font-semibold">Aziz:</span>
+                  <strong className="text-rose-600">
+                    -{(portfolioComparison?.aziz.lostDebtAllTimeMAD ?? 0).toLocaleString()} MAD
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between text-xs font-mono">
+                  <span className="text-slate-600 font-sans font-semibold">Mehdi:</span>
+                  <strong className="text-rose-600">
+                    -{(portfolioComparison?.mehdi.lostDebtAllTimeMAD ?? 0).toLocaleString()} MAD
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Detailed Table */}
+            <div className="overflow-auto flex-1 p-5">
+              <table className="w-full text-left text-xs text-slate-700 border border-slate-100 rounded-2xl overflow-hidden">
+                <thead className="bg-slate-50 uppercase text-[10px] tracking-wider text-slate-500 border-b border-slate-200 font-bold sticky top-0">
+                  <tr>
+                    <th className="py-3 px-4">{ui.colExitDate}</th>
+                    <th className="py-3 px-4">{ui.colDriver}</th>
+                    <th className="py-3 px-4">{ui.colPlate}</th>
+                    <th className="py-3 px-4">{ui.colPortfolio}</th>
+                    <th className="py-3 px-4">{ui.colReason}</th>
+                    <th className="py-3 px-4 text-right">{ui.colGrossDebt}</th>
+                    <th className="py-3 px-4 text-right">{ui.colCaution}</th>
+                    <th className="py-3 px-4 text-right">{ui.colNetLoss}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {firedWithDebtList.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center text-slate-400">
+                        {ui.noChurnEntries}
+                      </td>
+                    </tr>
+                  ) : (
+                    firedWithDebtList.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                          {new Date(item.churned_at).toLocaleDateString("fr-FR")}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <div className="font-bold text-slate-900">{item.driver_name}</div>
+                          <div className="text-[11px] font-mono text-slate-400">{item.driver_phone}</div>
+                        </td>
+                        <td className="py-2.5 px-4 font-mono font-bold text-slate-800 whitespace-nowrap">
+                          {item.plate_number}
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap text-slate-600 font-semibold">
+                          {item.manager || "Mohamed Aziz"}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-500 max-w-[200px] truncate">
+                          {trExecText(item.reason, execLang)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          -{(item.gross_debt_mad ?? item.lost_debt_mad).toLocaleString()} MAD
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-emerald-700 font-semibold whitespace-nowrap">
+                          {(item.caution_deducted_mad ?? 0) > 0
+                            ? `+${(item.caution_deducted_mad ?? 0).toLocaleString()} MAD`
+                            : "—"}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-black text-rose-600 whitespace-nowrap">
+                          -{item.lost_debt_mad.toLocaleString()} MAD
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
