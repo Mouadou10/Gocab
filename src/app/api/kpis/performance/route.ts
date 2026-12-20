@@ -789,6 +789,8 @@ export async function GET(request: NextRequest) {
           id: true,
           plate_number: true,
           assigned_collector: true,
+          assigned_driver_name: true,
+          historical_driver_name: true,
           status: true,
           total_downtime_days: true,
           updated_at: true,
@@ -1084,13 +1086,36 @@ export async function GET(request: NextRequest) {
           ? Number((vidangeHours.reduce((a, b) => a + b, 0) / vidangeHours.length).toFixed(1))
           : 0.8;
 
-      // 4. Monthly Churn Rate per assigned vehicles
+      // 4. Monthly Churn Rate per assigned vehicles (strictly exclude still-active drivers & maintenance transitions)
+      const normName = (s?: string | null) => (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+      const activeNamesSet = new Set<string>();
+      const maintPlateDrivers = new Set<string>();
+      allFleetVehicles.forEach((v) => {
+        const st = (v.status || "").toLowerCase();
+        const isActif = ["actif", "in service", "en service", "working"].includes(st);
+        const isMaint = ["in garage", "maintenance", "accident", "missing_document", "police_immobilization"].includes(st);
+        const n1 = normName(v.assigned_driver_name);
+        const n2 = normName(v.historical_driver_name);
+        if (isActif && n1) activeNamesSet.add(n1);
+        if (isMaint) {
+          if (n1) maintPlateDrivers.add(`${n1}|${v.plate_number}`);
+          if (n2) maintPlateDrivers.add(`${n2}|${v.plate_number}`);
+        }
+      });
+
       const mgrChurnEvents = churnEvents.filter((c) => {
         const col = vehicleCollectorMap.get(c.vehicle_id) || plateCollectorMap.get(c.plate_number) || "unassigned";
-        return isMgr(col);
+        if (!isMgr(col)) return false;
+        const dName = normName(c.driver_name);
+        if (!dName || activeNamesSet.has(dName)) return false;
+        if (maintPlateDrivers.has(`${dName}|${c.plate_number}`)) return false;
+        return true;
       });
       const churnCount = mgrChurnEvents.length;
-      const totalDrivers = Math.max(vehiclesCount, 1);
+      const activeMgrVehiclesCount = mgrVehicles.filter((v) =>
+        ["actif", "in service", "en service", "working"].includes((v.status || "").toLowerCase())
+      ).length;
+      const totalDrivers = Math.max(activeMgrVehiclesCount, 1);
       const monthsInPeriod = moroccanDaysInfo.totalCalendarDays > 31 ? moroccanDaysInfo.totalCalendarDays / 30 : 1;
       const monthlyChurnRate =
         totalDrivers > 0 ? Number((((churnCount / monthsInPeriod) / totalDrivers) * 100).toFixed(1)) : 0;

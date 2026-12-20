@@ -757,9 +757,64 @@ export async function GET(request: NextRequest) {
       (a, b) => new Date(b.churned_at).getTime() - new Date(a.churned_at).getTime()
     );
 
-    const churnInPeriodList = enrichedChurnLedger.filter((c) => c.in_selected_period);
+    // Strict Churn Verification:
+    // 1. Exclude drivers still belonging to our active driver list (assigned to an Actif vehicle)
+    // 2. Exclude drivers whose car simply moved to Maintenance/Garage/Accident/Docs/Police (not replaced & not archived)
+    // 3. Exclude cases where the car came back from Maintenance to the SAME previous driver
+    const stillActiveDriverNames = new Set<string>();
+    for (const v of activeVehicles) {
+      const n1 = normalizeDriverName(v.assigned_driver_name);
+      const n2 = normalizeDriverName(v.driverProfile?.fullName);
+      if (n1) stillActiveDriverNames.add(n1);
+      if (n2) stillActiveDriverNames.add(n2);
+    }
+    for (const d of drivers) {
+      if (!d.is_archived && d.assignedVehicleId) {
+        const veh = vehicleById.get(d.assignedVehicleId);
+        if (veh && isActifStatus(veh.status)) {
+          const n = normalizeDriverName(d.fullName);
+          if (n) stillActiveDriverNames.add(n);
+        }
+      }
+    }
+
+    const maintenanceDriverPlates = new Set<string>();
+    for (const v of [...inRepairVehicles, ...missingDocVehicles, ...policeImpoundedVehicles]) {
+      const n1 = normalizeDriverName(v.assigned_driver_name);
+      const n2 = normalizeDriverName(v.historical_driver_name);
+      if (n1) maintenanceDriverPlates.add(`${n1}|${v.plate_number}`);
+      if (n2) maintenanceDriverPlates.add(`${n2}|${v.plate_number}`);
+    }
+
+    const verifiedChurnLedger = enrichedChurnLedger.filter((c) => {
+      const dName = normalizeDriverName(c.driver_name);
+      if (!dName) return false;
+      // Still driving an active vehicle in our driver list -> NOT churn
+      if (stillActiveDriverNames.has(dName)) return false;
+
+      // Car is currently in maintenance with this same driver and driver is not archived -> NOT churn
+      const matchedDriver =
+        driverByName.get(dName) ||
+        (c.driver_phone && c.driver_phone !== "N/A" ? driverByPhone.get(c.driver_phone.trim()) : undefined);
+      if (
+        maintenanceDriverPlates.has(`${dName}|${c.plate_number}`) &&
+        !matchedDriver?.is_archived
+      ) {
+        return false;
+      }
+
+      // Car returned from maintenance to the SAME previous driver -> NOT churn
+      const veh = vehicleById.get(c.vehicle_id);
+      if (veh && isActifStatus(veh.status) && normalizeDriverName(veh.assigned_driver_name) === dName) {
+        return false;
+      }
+
+      return true;
+    });
+
+    const churnInPeriodList = verifiedChurnLedger.filter((c) => c.in_selected_period);
     const churnCountInPeriod = churnInPeriodList.length;
-    const churnCountAllTime = enrichedChurnLedger.length;
+    const churnCountAllTime = verifiedChurnLedger.length;
 
     const totalDriversPool = Math.max(totalActiveCount, 1);
     const periodChurnRatePct = Number(((churnCountInPeriod / totalDriversPool) * 100).toFixed(1));
@@ -767,9 +822,9 @@ export async function GET(request: NextRequest) {
     const monthlyChurnRatePct = Number((((churnCountInPeriod / monthsInPeriod) / totalDriversPool) * 100).toFixed(1));
 
     const lostDebtInPeriodMAD = churnInPeriodList.reduce((s, c) => s + c.lost_debt_mad, 0);
-    const lostDebtAllTimeMAD = enrichedChurnLedger.reduce((s, c) => s + c.lost_debt_mad, 0);
+    const lostDebtAllTimeMAD = verifiedChurnLedger.reduce((s, c) => s + c.lost_debt_mad, 0);
     const firedWithDebtCountInPeriod = churnInPeriodList.filter((c) => c.lost_debt_mad > 0).length;
-    const firedWithDebtCountAllTime = enrichedChurnLedger.filter((c) => c.lost_debt_mad > 0).length;
+    const firedWithDebtCountAllTime = verifiedChurnLedger.filter((c) => c.lost_debt_mad > 0).length;
     const avgLostDebtPerFiredDriverMAD =
       firedWithDebtCountAllTime > 0
         ? Math.round(lostDebtAllTimeMAD / firedWithDebtCountAllTime)
@@ -879,9 +934,11 @@ export async function GET(request: NextRequest) {
       const debtPct = expMAD > 0 ? Number((100 - colRatePct).toFixed(1)) : 0;
 
       const mgrChurnsPeriod = churnInPeriodList.filter((c) => c.managerKey === mgrKey);
-      const mgrChurnsAll = enrichedChurnLedger.filter((c) => c.managerKey === mgrKey);
-      const mgrChurnRatePct =
-        totalV > 0 ? Number((((mgrChurnsPeriod.length / monthsInPeriod) / totalV) * 100).toFixed(1)) : 0;
+      const mgrChurnsAll = verifiedChurnLedger.filter((c) => c.managerKey === mgrKey);
+      const mgrChurnPool = Math.max(activeV, 1);
+      const mgrChurnRatePct = Number(
+        (((mgrChurnsPeriod.length / monthsInPeriod) / mgrChurnPool) * 100).toFixed(1)
+      );
       const mgrLostDebtPeriodMAD = mgrChurnsPeriod.reduce((s, c) => s + c.lost_debt_mad, 0);
       const mgrLostDebtAllMAD = mgrChurnsAll.reduce((s, c) => s + c.lost_debt_mad, 0);
 
@@ -1598,7 +1655,7 @@ export async function GET(request: NextRequest) {
         history: historyList,
       },
       portfolioComparison,
-      churnedDriversLedger: enrichedChurnLedger,
+      churnedDriversLedger: verifiedChurnLedger,
       agentTargets,
       vehicles: vehiclesFinancial,
     };

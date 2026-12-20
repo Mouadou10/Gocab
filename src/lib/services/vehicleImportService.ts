@@ -429,8 +429,14 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
 
     const ticketsToCreate: any[] = [];
     const driverAssignmentAuditLogs: Prisma.AuditLogCreateManyInput[] = [];
+    const churnEventsToCreate: Prisma.ChurnEventCreateManyInput[] = [];
     const normPersonName = (s?: string | null) =>
       (s || "").toLowerCase().replace(/[^a-z0-9]/g, "").trim();
+    const activeDriversInCsv = new Set(
+      validRows
+        .filter((it) => it.status === "Actif" && it.driverName)
+        .map((it) => normPersonName(it.driverName))
+    );
     const ticketsToUpdate = new Map<string, any>();
     const ticketIdsToResolve = new Set<string>();
 
@@ -531,8 +537,9 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             item.status === "Available" && !item.driverName
               ? null
               : item.driverName || existing.assigned_driver_name;
+          const isNonActif = newStatus !== "Actif";
           const newHistoricalDriverName =
-            item.status === "Available" && !item.driverName && existing.assigned_driver_name
+            isNonActif && existing.assigned_driver_name
               ? existing.assigned_driver_name
               : existing.historical_driver_name;
           const isMehdiVehicle = isMehdiPlate(item.plate_number) || (item.manager && item.manager.toLowerCase().includes("mehdi"));
@@ -598,6 +605,29 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
                   : "CSV_NEW_ASSIGNMENT",
               }),
             });
+
+            // Churn check: only log churn if the previous driver was replaced by a DIFFERENT driver
+            // AND that previous driver is no longer driving any Actif vehicle in our fleet.
+            // Never log churn when a car simply goes to maintenance or when the same driver returns.
+            const replacedName =
+              prevDriverNorm && prevDriverNorm !== newDriverNorm
+                ? existing.assigned_driver_name
+                : prevHistNorm && prevHistNorm !== newDriverNorm
+                ? existing.historical_driver_name
+                : null;
+            const replacedNorm = normPersonName(replacedName);
+            if (replacedName && replacedNorm && !activeDriversInCsv.has(replacedNorm)) {
+              churnEventsToCreate.push({
+                vehicle_id: existing.id,
+                plate_number: item.plate_number,
+                driver_name: replacedName,
+                driver_phone: existing.assigned_driver_phone || existing.historical_driver_phone || "N/A",
+                reason: isReactivatedWithNewDriver
+                  ? `Remplacement après immobilisation/maintenance par ${newAssignedDriverName}`
+                  : `Changement de chauffeur sur véhicule (${newAssignedDriverName})`,
+                churned_at: new Date(),
+              });
+            }
           }
 
           vehicleUpdates.set(existing.id, updateData);
@@ -1167,6 +1197,25 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       for (let i = 0; i < driverAssignmentAuditLogs.length; i += 50) {
         const chunk = driverAssignmentAuditLogs.slice(i, i + 50);
         await prisma.auditLog.createMany({ data: chunk }).catch(() => {});
+      }
+    }
+
+    if (churnEventsToCreate.length > 0) {
+      const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
+      const recentChurns = await prisma.churnEvent
+        .findMany({
+          where: { churned_at: { gte: fourteenDaysAgo } },
+          select: { plate_number: true, driver_name: true },
+        })
+        .catch(() => []);
+      const recentKeys = new Set(
+        recentChurns.map((c) => `${normPersonName(c.driver_name)}|${c.plate_number}`)
+      );
+      const dedupedChurns = churnEventsToCreate.filter(
+        (c) => !recentKeys.has(`${normPersonName(c.driver_name)}|${c.plate_number}`)
+      );
+      if (dedupedChurns.length > 0) {
+        await prisma.churnEvent.createMany({ data: dedupedChurns }).catch(() => {});
       }
     }
 
