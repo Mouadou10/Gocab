@@ -1,14 +1,19 @@
 /**
- * Shared GoCab Cash Collection Logic (Single Source of Truth)
+ * Shared GoCab Cash Collection Logic (Single Source of Truth — Option 2 + Positive/Negative Separation)
  *
- * Rules:
- * 1. Real Collection (Daily & Range):
- *    Every day, real collection = max(0, eveningBalance - morningBalance)
- *    (or stored clearedMAD). Total in range = sum of daily collections.
- * 2. Target:
- *    - Single Day: Morning CSV negative balance (|min(0, morningBalance)|) if available,
- *      else 300 MAD (Mon-Sat).
- *    - Range / Multi-Day: Sum across all drivers of (days worked with car Mon-Sat × 300 MAD/day, 6D/week).
+ * 1. Target (Single Day & Range — Weekly 1,800 vs Daily 300 aware):
+ *    - Day 1 Opening Arrears: |min(0, firstMorningBalance)| (if 0 and working day: +300 Daily or +1800 Mon Weekly).
+ *    - Day 2..N New Charges:
+ *        * DAILY: +300 MAD per working day (Mon–Sat).
+ *        * WEEKLY: +1,800 MAD on each new Monday (0 on Tue–Sat, already charged Monday).
+ *
+ * 2. Collection Separation:
+ *    - Main Collection (morningBalance <= 0, 0 included):
+ *        Counts negative -> 0, negative -> positive, and 0 -> positive (e.g. 0 -> 1000 = +1000).
+ *    - Positive-Start Collection (morningBalance >= 1):
+ *        Tracked apart in positiveStartBalanceMAD & positiveStartCollectedMAD.
+ *    - Consolidated Total:
+ *        consolidatedCollectedMAD = totalCollectedMAD + positiveStartCollectedMAD.
  */
 
 export function computePositiveCollectionDelta(
@@ -42,23 +47,152 @@ export interface DriverLike {
   contractType?: string | null;
 }
 
-/**
- * Computes Cash Collection totals:
- * - Single day: Morning negative balance target + real (evening - morning) collected.
- * - Range: Target = sum of (days driver worked with car Mon-Sat * 300 MAD);
- *          Collected = sum of daily (evening - morning > 0) across the range.
- */
+export function computeDriverRangeTargetAndCollection<T extends LedgerRowLike>(params: {
+  rows: T[];
+  contractType?: string | null;
+  isMultiDay: boolean;
+}) {
+  const { rows, contractType, isMultiDay } = params;
+  const contract = (contractType || "DAILY").toUpperCase();
+
+  if (rows.length === 0) {
+    return {
+      targetMAD: 0,
+      mainCollectedMAD: 0,
+      positiveStartBalanceMAD: 0,
+      positiveStartCollectedMAD: 0,
+      hasPositiveStart: false,
+    };
+  }
+
+  const sorted = [...rows].sort(
+    (a, b) => new Date(a.paymentDate).getTime() - new Date(b.paymentDate).getTime()
+  );
+
+  const rowDelta = (r: T) =>
+    r.morningBalance !== null &&
+    r.morningBalance !== undefined &&
+    r.eveningBalance !== null &&
+    r.eveningBalance !== undefined
+      ? computePositiveCollectionDelta(r.morningBalance, r.eveningBalance, Number(r.clearedMAD) || 0)
+      : Number(r.clearedMAD) ||
+        (Number(r.calculatedDelta) && Number(r.calculatedDelta) > 0 ? Number(r.calculatedDelta) : 0);
+
+  if (!isMultiDay) {
+    const r = sorted[0];
+    const mb = Number(r.morningBalance) || 0;
+    const dow = new Date(r.paymentDate).getUTCDay();
+    const delta = rowDelta(r);
+
+    if (mb > 0) {
+      return {
+        targetMAD: 0,
+        mainCollectedMAD: 0,
+        positiveStartBalanceMAD: mb,
+        positiveStartCollectedMAD: delta,
+        hasPositiveStart: true,
+      };
+    }
+
+    const dayFallback =
+      contract === "WEEKLY"
+        ? dow === 1
+          ? 1800
+          : 0
+        : dow >= 1 && dow <= 6
+        ? Number(r.expectedMAD) || 300
+        : 0;
+
+    return {
+      targetMAD: mb < 0 ? Math.abs(mb) : dayFallback,
+      mainCollectedMAD: delta,
+      positiveStartBalanceMAD: 0,
+      positiveStartCollectedMAD: 0,
+      hasPositiveStart: false,
+    };
+  }
+
+  // Multi-day / Range mode (Option 2):
+  let targetMAD = 0;
+  let mainCollectedMAD = 0;
+  let positiveStartBalanceMAD = 0;
+  let positiveStartCollectedMAD = 0;
+  let hasPositiveStart = false;
+
+  const firstRow = sorted[0];
+  const firstDateKey = toUtcDateKey(firstRow.paymentDate);
+  const firstMb = Number(firstRow.morningBalance) || 0;
+  const firstDow = new Date(firstRow.paymentDate).getUTCDay();
+
+  if (firstMb > 0) {
+    hasPositiveStart = true;
+    positiveStartBalanceMAD = firstMb;
+  } else if (firstMb < 0) {
+    // Opening arrears / Monday charge already reflected in Day 1 morningBalance
+    targetMAD += Math.abs(firstMb);
+  } else {
+    // Day 1 morningBalance === 0
+    if (contract === "WEEKLY") {
+      if (firstDow === 1) targetMAD += 1800;
+    } else if (firstDow >= 1 && firstDow <= 6) {
+      targetMAD += Number(firstRow.expectedMAD) || 300;
+    }
+  }
+
+  const seenDates = new Set<string>();
+  for (const r of sorted) {
+    const dKey = toUtcDateKey(r.paymentDate);
+    const dow = new Date(r.paymentDate).getUTCDay();
+    const rowMb = Number(r.morningBalance) || 0;
+    const delta = rowDelta(r);
+
+    // Collection separation:
+    // - morningBalance <= 0 (including 0): Main Collection
+    // - morningBalance >= 1 (> 0): Positive-Start Collection (kept apart)
+    if (rowMb > 0) {
+      hasPositiveStart = true;
+      positiveStartCollectedMAD += delta;
+    } else {
+      mainCollectedMAD += delta;
+    }
+
+    if (!seenDates.has(dKey)) {
+      seenDates.add(dKey);
+      if (dKey !== firstDateKey) {
+        // Subsequent working days in range:
+        // - DAILY: +300 MAD/day (Mon-Sat)
+        // - WEEKLY: +1800 MAD only on a new Monday (0 on Tue-Sat)
+        if (contract === "WEEKLY") {
+          if (dow === 1) targetMAD += 1800;
+        } else if (dow >= 1 && dow <= 6) {
+          targetMAD += Number(r.expectedMAD) || 300;
+        }
+      }
+    }
+  }
+
+  return {
+    targetMAD: Math.round(targetMAD),
+    mainCollectedMAD: Math.round(mainCollectedMAD),
+    positiveStartBalanceMAD: Math.round(positiveStartBalanceMAD),
+    positiveStartCollectedMAD: Math.round(positiveStartCollectedMAD),
+    hasPositiveStart,
+  };
+}
+
 export function computeWeeklyCollectionMetrics<T extends LedgerRowLike>(params: {
   ledgers: T[];
   driversById: Map<string, DriverLike>;
   isMultiDay: boolean;
 }) {
-  const { ledgers, isMultiDay } = params;
+  const { ledgers, driversById, isMultiDay } = params;
 
   let totalTargetMAD = 0;
   let totalCollectedMAD = 0;
+  let positiveStartBalanceMAD = 0;
+  let positiveStartCollectedMAD = 0;
+  let positiveStartDriversCount = 0;
 
-  // Group ledgers by driverId
   const byDriver = new Map<string, T[]>();
   for (const row of ledgers) {
     const arr = byDriver.get(row.driverId) || [];
@@ -66,61 +200,29 @@ export function computeWeeklyCollectionMetrics<T extends LedgerRowLike>(params: 
     byDriver.set(row.driverId, arr);
   }
 
-  for (const [, rows] of byDriver.entries()) {
-    if (!isMultiDay) {
-      const r = rows[0];
-      const mb = Number(r.morningBalance) || 0;
-      const dayOfWeek = new Date(r.paymentDate).getUTCDay();
-      const target =
-        mb < 0
-          ? Math.abs(mb)
-          : dayOfWeek >= 1 && dayOfWeek <= 6
-          ? Number(r.expectedMAD) || 300
-          : 0;
-
-      const delta =
-        r.morningBalance !== null &&
-        r.morningBalance !== undefined &&
-        r.eveningBalance !== null &&
-        r.eveningBalance !== undefined
-          ? computePositiveCollectionDelta(r.morningBalance, r.eveningBalance, Number(r.clearedMAD) || 0)
-          : Number(r.clearedMAD) ||
-            (Number(r.calculatedDelta) && Number(r.calculatedDelta) > 0 ? Number(r.calculatedDelta) : 0);
-
-      totalTargetMAD += target;
-      totalCollectedMAD += delta;
-    } else {
-      const workedDates = new Set<string>();
-      for (const r of rows) {
-        const dKey = toUtcDateKey(r.paymentDate);
-        const dayOfWeek = new Date(r.paymentDate).getUTCDay();
-        if (dayOfWeek >= 1 && dayOfWeek <= 6) {
-          workedDates.add(dKey);
-        }
-
-        const delta =
-          r.morningBalance !== null &&
-          r.morningBalance !== undefined &&
-          r.eveningBalance !== null &&
-          r.eveningBalance !== undefined
-            ? computePositiveCollectionDelta(r.morningBalance, r.eveningBalance, Number(r.clearedMAD) || 0)
-            : Number(r.clearedMAD) ||
-              (Number(r.calculatedDelta) && Number(r.calculatedDelta) > 0 ? Number(r.calculatedDelta) : 0);
-
-        totalCollectedMAD += delta;
-      }
-
-      // Target = how many days driver worked with the car (Mon-Sat, 6D/week) × 300 MAD
-      totalTargetMAD += workedDates.size * 300;
-    }
+  for (const [driverId, rows] of byDriver.entries()) {
+    const driver = driversById.get(driverId);
+    const res = computeDriverRangeTargetAndCollection({
+      rows,
+      contractType: driver?.contractType,
+      isMultiDay,
+    });
+    totalTargetMAD += res.targetMAD;
+    totalCollectedMAD += res.mainCollectedMAD;
+    positiveStartBalanceMAD += res.positiveStartBalanceMAD;
+    positiveStartCollectedMAD += res.positiveStartCollectedMAD;
+    if (res.hasPositiveStart) positiveStartDriversCount++;
   }
+
+  const consolidatedCollectedMAD = Math.round(totalCollectedMAD + positiveStartCollectedMAD);
 
   return {
     totalTargetMAD: Math.round(totalTargetMAD),
     totalCollectedMAD: Math.round(totalCollectedMAD),
-    positiveStartBalanceMAD: 0,
-    positiveStartCollectedMAD: 0,
-    positiveStartDriversCount: 0,
+    positiveStartBalanceMAD: Math.round(positiveStartBalanceMAD),
+    positiveStartCollectedMAD: Math.round(positiveStartCollectedMAD),
+    positiveStartDriversCount,
+    consolidatedCollectedMAD,
     excludedDriversCount: 0,
     excludedDriverIds: new Set<string>(),
   };

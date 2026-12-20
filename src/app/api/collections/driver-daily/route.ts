@@ -19,7 +19,11 @@ import { touchSyncState, getSyncState } from "@/lib/sync";
 import { invalidateDriverCache } from "@/lib/driverCache";
 import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
 import { isMehdiPlate, resolveVehicleFleetManager, resolveDriverFleetManager } from "@/lib/fleet-managers";
-import { computePositiveCollectionDelta, computeWeeklyCollectionMetrics } from "@/lib/collection-logic";
+import {
+  computePositiveCollectionDelta,
+  computeDriverRangeTargetAndCollection,
+  computeWeeklyCollectionMetrics,
+} from "@/lib/collection-logic";
 
 const gDriverDailyCache = globalThis as unknown as {
   __driverDailyCache?: Map<string, { payload: any; syncTs: number; expiresAt: number }>;
@@ -293,29 +297,16 @@ export async function GET(request: NextRequest) {
       }, 0);
       const isPaidToday = expectedTodayMAD > 0 ? clearedTodayMAD >= expectedTodayMAD : clearedTodayMAD > 0;
 
-      // Target:
-      // - Single day: Morning CSV negative balance (or 300 MAD Mon-Sat)
-      // - Range: number of days driver worked with the car (Mon-Sat, 6D/week) × 300 MAD
-      const workedDaysInRange = new Set(
-        driver.payments
-          .filter((p) => {
-            const dow = new Date(p.paymentDate).getUTCDay();
-            return dow >= 1 && dow <= 6;
-          })
-          .map((p) => new Date(p.paymentDate).toISOString().split("T")[0])
-      ).size;
+      // Option 2 Target & Main vs Positive-Start Separation:
+      const driverColRes = computeDriverRangeTargetAndCollection({
+        rows: driver.payments,
+        contractType: contract,
+        isMultiDay: isRange,
+      });
 
-      let morningDebt = 0;
-      if (!isRange) {
-        if (hasMorningCsv) {
-          const todayPayment = driver.payments[0];
-          if (todayPayment?.morningBalance !== null && todayPayment?.morningBalance !== undefined) {
-            morningDebt = Math.abs(Math.min(0, todayPayment.morningBalance));
-          }
-        }
-      } else {
-        morningDebt = workedDaysInRange > 0 ? workedDaysInRange * 300 : expectedTodayMAD;
-      }
+      const morningDebt = driver.payments.length > 0 ? driverColRes.targetMAD : expectedTodayMAD;
+      const mainClearedForDriver =
+        driver.payments.length > 0 ? driverColRes.mainCollectedMAD : clearedTodayMAD;
 
       // Current arrears: reflects latest balance (evening if uploaded, morning if uploaded, else driver profile)
       let currentArrears = driver.currentArrearsMAD;
@@ -333,7 +324,7 @@ export async function GET(request: NextRequest) {
 
       totalMorningTargetMAD += morningDebt;
       totalExpectedContractMAD += isRange ? morningDebt : expectedTodayMAD;
-      totalClearedTodayMAD += clearedTodayMAD;
+      totalClearedTodayMAD += mainClearedForDriver;
       totalArrearsAllMAD += currentArrears;
 
       // 3rd Day Red Rule: Evaluated when morning or evening CSV has been uploaded
@@ -434,7 +425,9 @@ export async function GET(request: NextRequest) {
         redFlagReason,
         expectedTodayMAD: isRange ? morningDebt : expectedTodayMAD,
         morningTargetMAD: morningDebt,
-        clearedTodayMAD,
+        clearedTodayMAD: mainClearedForDriver,
+        positiveStartBalanceMAD: driverColRes.positiveStartBalanceMAD,
+        positiveStartCollectedMAD: driverColRes.positiveStartCollectedMAD,
         isPaidToday,
         isExcludedFromMainCollection: false,
         morningBalance: (latestPayment?.morningBalance ?? firstPayment?.morningBalance) ?? null,
@@ -603,6 +596,11 @@ export async function GET(request: NextRequest) {
         totalExpectedTodayMAD: effectiveTargetMAD,
         totalMorningTargetMAD: effectiveTargetMAD,
         totalClearedTodayMAD: subClearedTodayMAD,
+        positiveStartBalanceMAD: weeklyCollectionSummary.positiveStartBalanceMAD,
+        positiveStartCollectedMAD: weeklyCollectionSummary.positiveStartCollectedMAD,
+        positiveStartDriversCount: weeklyCollectionSummary.positiveStartDriversCount,
+        consolidatedCollectedMAD:
+          subClearedTodayMAD + weeklyCollectionSummary.positiveStartCollectedMAD,
         remainingToCollectMAD,
         totalArrearsAllMAD: subArrearsAllMAD,
         unassignedArrearsMAD,

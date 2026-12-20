@@ -1624,6 +1624,7 @@ export async function GET(request: NextRequest) {
         positive_start_balance_mad: globalColMetrics.positiveStartBalanceMAD,
         positive_start_collected_mad: globalColMetrics.positiveStartCollectedMAD,
         positive_start_drivers_count: globalColMetrics.positiveStartDriversCount,
+        consolidated_collected_mad: globalColMetrics.consolidatedCollectedMAD,
         total_driver_arrears_mad: Math.round(activeDriverArrearsMAD),
         total_debt_exposure_mad: Math.round(totalDebtExposureMAD),
         bad_debt_share_pct: badDebtShareOfExposurePct,
