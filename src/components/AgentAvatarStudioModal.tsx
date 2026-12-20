@@ -30,20 +30,31 @@ import {
   AvatarTrait,
   AVATAR_PRESETS,
   DEFAULT_AVATAR_CONFIG,
+  AGENT_COLOR_PALETTE,
   EYE_COLORS,
   HAIR_COLORS,
   HIGHLIGHT_COLORS,
   OUTFIT_COLORS,
   SKIN_TONE_GRID,
   TRAIT_METADATA,
+  validateUniqueAgentColor,
 } from "@/lib/agent-avatar";
 
 type StudioTab = "PRESETS" | "SKIN" | "HAIR" | "FACE" | "EYES" | "OUTFIT" | "ACCESSORIES";
+
+export interface TakenAgentColor {
+  id: string;
+  name: string;
+  email: string;
+  color: string;
+}
 
 interface AgentAvatarStudioModalProps {
   isOpen: boolean;
   forced?: boolean; // True on first login until agent saves an avatar
   initialConfig?: AgentAvatarConfig | null;
+  defaultSignatureColor?: string;
+  takenColors?: TakenAgentColor[];
   agentName?: string;
   agentRole?: string;
   onClose?: () => void;
@@ -54,12 +65,18 @@ export default function AgentAvatarStudioModal({
   isOpen,
   forced = false,
   initialConfig,
+  defaultSignatureColor,
+  takenColors = [],
   agentName = "Agent GoCab",
   agentRole = "CRM",
   onClose,
   onSaved,
 }: AgentAvatarStudioModalProps) {
-  const [config, setConfig] = useState<AgentAvatarConfig>(initialConfig || DEFAULT_AVATAR_CONFIG);
+  const [config, setConfig] = useState<AgentAvatarConfig>(() => ({
+    ...DEFAULT_AVATAR_CONFIG,
+    ...(defaultSignatureColor ? { signatureColor: defaultSignatureColor } : {}),
+    ...(initialConfig || {}),
+  }));
   const [activeTab, setActiveTab] = useState<StudioTab>("SKIN");
   const [isSaving, setIsSaving] = useState(false);
   const [look, setLook] = useState({ x: 0, y: 0 });
@@ -67,9 +84,15 @@ export default function AgentAvatarStudioModal({
 
   useEffect(() => {
     if (initialConfig) {
-      setConfig({ ...DEFAULT_AVATAR_CONFIG, ...initialConfig });
+      setConfig({
+        ...DEFAULT_AVATAR_CONFIG,
+        ...(defaultSignatureColor ? { signatureColor: defaultSignatureColor } : {}),
+        ...initialConfig,
+      });
+    } else if (defaultSignatureColor) {
+      setConfig((prev) => ({ ...prev, signatureColor: defaultSignatureColor }));
     }
-  }, [initialConfig]);
+  }, [initialConfig, defaultSignatureColor]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -90,6 +113,10 @@ export default function AgentAvatarStudioModal({
 
   const traitKeys = Object.keys(TRAIT_METADATA) as AvatarTrait[];
   const currentTrait = TRAIT_METADATA[config.trait] || TRAIT_METADATA.PERFECTIONIST;
+  const colorValidation = validateUniqueAgentColor(
+    config.signatureColor,
+    takenColors.map((t) => ({ name: t.name, color: t.color }))
+  );
 
   const handleRandomize = () => {
     const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
@@ -123,6 +150,12 @@ export default function AgentAvatarStudioModal({
   };
 
   const handleSave = async () => {
+    if (!colorValidation.ok) {
+      toast.error(
+        `Couleur trop proche de ${colorValidation.conflictName}. Choisissez une couleur plus distincte.`
+      );
+      return;
+    }
     try {
       setIsSaving(true);
       const res = await fetch("/api/auth/avatar", {
@@ -207,7 +240,7 @@ export default function AgentAvatarStudioModal({
         <button
           type="button"
           onClick={handleSave}
-          disabled={isSaving}
+          disabled={isSaving || !colorValidation.ok}
           className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-sky-500 hover:bg-sky-400 text-white font-extrabold text-xs shadow-lg shadow-sky-900/30 transition-all cursor-pointer disabled:opacity-60"
         >
           <Check className="w-4 h-4 stroke-[2.5]" />
@@ -343,6 +376,76 @@ export default function AgentAvatarStudioModal({
               maxLength={40}
               className="w-full bg-white/10 border border-white/15 rounded-xl px-3 py-1.5 text-xs font-semibold text-white placeholder:text-white/40 focus:outline-none focus:border-sky-300"
             />
+          </div>
+
+          {/* Unique Chat Signature Color Picker */}
+          <div className="rounded-2xl bg-black/25 backdrop-blur-xl border border-white/15 p-3.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-white/75">
+                Couleur Unique Chat
+              </span>
+              <span
+                className="w-4 h-4 rounded-full border border-white/60"
+                style={{ backgroundColor: config.signatureColor }}
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {AGENT_COLOR_PALETTE.map((swatch) => {
+                const check = validateUniqueAgentColor(
+                  swatch.hex,
+                  takenColors.map((t) => ({ name: t.name, color: t.color }))
+                );
+                const isSelected =
+                  config.signatureColor.toUpperCase() === swatch.hex.toUpperCase();
+                return (
+                  <button
+                    key={swatch.hex}
+                    type="button"
+                    disabled={!check.ok}
+                    onClick={() => setConfig((c) => ({ ...c, signatureColor: swatch.hex }))}
+                    className={`relative w-6 h-6 rounded-full border transition-all ${
+                      isSelected
+                        ? "ring-2 ring-white scale-110 border-white cursor-pointer"
+                        : check.ok
+                        ? "border-white/40 hover:scale-110 cursor-pointer"
+                        : "border-white/15 opacity-30 cursor-not-allowed"
+                    }`}
+                    style={{ backgroundColor: swatch.hex }}
+                    title={
+                      check.ok
+                        ? swatch.label
+                        : `Indisponible — trop proche de ${check.conflictName}`
+                    }
+                  />
+                );
+              })}
+
+              <label
+                className="w-6 h-6 rounded-full border border-white/50 bg-white/15 hover:bg-white/25 flex items-center justify-center text-[10px] font-bold cursor-pointer"
+                title="Couleur personnalisée"
+              >
+                +
+                <input
+                  type="color"
+                  value={config.signatureColor}
+                  onChange={(e) =>
+                    setConfig((c) => ({ ...c, signatureColor: e.target.value.toUpperCase() }))
+                  }
+                  className="sr-only"
+                />
+              </label>
+            </div>
+
+            {!colorValidation.ok ? (
+              <p className="text-[10px] font-bold text-rose-300 leading-tight">
+                ⚠️ Trop proche de {colorValidation.conflictName}. Choisissez une couleur plus distincte.
+              </p>
+            ) : (
+              <p className="text-[10px] text-emerald-200/90 leading-tight">
+                ✓ Couleur unique vérifiée (aucun conflit avec l&apos;équipe)
+              </p>
+            )}
           </div>
         </aside>
 

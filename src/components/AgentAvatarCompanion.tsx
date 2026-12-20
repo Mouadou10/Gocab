@@ -5,7 +5,7 @@ import { useSession } from "next-auth/react";
 import { usePathname } from "next/navigation";
 import { Sparkles, X } from "lucide-react";
 import AgentAvatarRenderer from "@/components/AgentAvatarRenderer";
-import AgentAvatarStudioModal from "@/components/AgentAvatarStudioModal";
+import AgentAvatarStudioModal, { TakenAgentColor } from "@/components/AgentAvatarStudioModal";
 import {
   AgentAvatarConfig,
   DEFAULT_AVATAR_CONFIG,
@@ -33,6 +33,8 @@ export default function AgentAvatarCompanion() {
   const [isForcedSetup, setIsForcedSetup] = useState(false);
   const [agentName, setAgentName] = useState("Agent");
   const [agentRole, setAgentRole] = useState("CRM");
+  const [defaultSignatureColor, setDefaultSignatureColor] = useState<string | undefined>(undefined);
+  const [takenColors, setTakenColors] = useState<TakenAgentColor[]>([]);
 
   // Mouse tracking state
   const [look, setLook] = useState({ x: 0, y: 0 });
@@ -73,6 +75,8 @@ export default function AgentAvatarCompanion() {
 
         setAgentName(data.userName || session.user.name || "Agent");
         setAgentRole(data.userRole || session.user.role || "CRM");
+        if (data.defaultSignatureColor) setDefaultSignatureColor(data.defaultSignatureColor);
+        if (Array.isArray(data.takenColors)) setTakenColors(data.takenColors);
 
         if (data.hasAvatar && data.avatarConfig) {
           setAvatarConfig(data.avatarConfig);
@@ -208,6 +212,8 @@ export default function AgentAvatarCompanion() {
         isOpen={isStudioOpen}
         forced={isForcedSetup}
         initialConfig={avatarConfig || DEFAULT_AVATAR_CONFIG}
+        defaultSignatureColor={defaultSignatureColor}
+        takenColors={takenColors}
         agentName={agentName}
         agentRole={agentRole}
         onClose={isForcedSetup ? undefined : () => setIsStudioOpen(false)}

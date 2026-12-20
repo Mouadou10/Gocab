@@ -2,9 +2,28 @@ import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { touchSyncState } from "@/lib/sync";
-import { AgentAvatarConfig, DEFAULT_AVATAR_CONFIG } from "@/lib/agent-avatar";
+import {
+  AgentAvatarConfig,
+  DEFAULT_AVATAR_CONFIG,
+  getDefaultSignatureColorForAgent,
+  validateUniqueAgentColor,
+} from "@/lib/agent-avatar";
 
 export const dynamic = "force-dynamic";
+
+function resolveUserSignatureColor(
+  email: string,
+  name: string,
+  rawAvatarConfig: string | null
+): string {
+  if (rawAvatarConfig) {
+    try {
+      const parsed = JSON.parse(rawAvatarConfig);
+      if (parsed?.signatureColor) return String(parsed.signatureColor);
+    } catch {}
+  }
+  return getDefaultSignatureColorForAgent(email, name);
+}
 
 export async function GET() {
   try {
@@ -13,24 +32,43 @@ export async function GET() {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const email = session.user.email?.toLowerCase();
-    const user = await prisma.user.findFirst({
-      where: session.user.id
-        ? { OR: [{ id: session.user.id }, ...(email ? [{ email }] : [])] }
-        : { email },
+    const email = (session.user.email || "").toLowerCase();
+    const allUsers = await prisma.user.findMany({
+      where: { isActive: true },
       select: {
         id: true,
         name: true,
         fullName: true,
+        email: true,
         role: true,
         avatarConfig: true,
       },
     });
 
+    const user = allUsers.find(
+      (u) => (session.user.id && u.id === session.user.id) || (email && u.email.toLowerCase() === email)
+    );
+
+    const takenColors = allUsers
+      .filter((u) => !user || u.id !== user.id)
+      .map((u) => ({
+        id: u.id,
+        name: u.fullName || u.name || u.email,
+        email: u.email.toLowerCase(),
+        color: resolveUserSignatureColor(u.email, u.fullName || u.name, u.avatarConfig),
+      }));
+
+    const defaultColor = getDefaultSignatureColorForAgent(
+      email || user?.email,
+      user?.fullName || user?.name || session.user.name
+    );
+
     if (!user) {
       return NextResponse.json({
         hasAvatar: false,
         avatarConfig: null,
+        defaultSignatureColor: defaultColor,
+        takenColors,
         userName: session.user.name || "Agent",
         userRole: session.user.role || "AGENT",
       });
@@ -39,7 +77,12 @@ export async function GET() {
     let parsed: AgentAvatarConfig | null = null;
     if (user.avatarConfig) {
       try {
-        parsed = { ...DEFAULT_AVATAR_CONFIG, ...JSON.parse(user.avatarConfig) };
+        const raw = JSON.parse(user.avatarConfig);
+        parsed = {
+          ...DEFAULT_AVATAR_CONFIG,
+          ...raw,
+          signatureColor: raw?.signatureColor || defaultColor,
+        };
       } catch {
         parsed = null;
       }
@@ -48,6 +91,8 @@ export async function GET() {
     return NextResponse.json({
       hasAvatar: Boolean(parsed),
       avatarConfig: parsed,
+      defaultSignatureColor: defaultColor,
+      takenColors,
       userName: user.fullName || user.name || session.user.name || "Agent",
       userRole: user.role || session.user.role || "AGENT",
     });
@@ -70,19 +115,45 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid avatarConfig payload" }, { status: 400 });
     }
 
+    const email = (session.user.email || "").toLowerCase();
+    const allUsers = await prisma.user.findMany({
+      where: { isActive: true },
+      select: { id: true, email: true, name: true, fullName: true, avatarConfig: true },
+    });
+
+    const existing = allUsers.find(
+      (u) => (session.user.id && u.id === session.user.id) || (email && u.email.toLowerCase() === email)
+    );
+
+    const candidateColor =
+      rawConfig.signatureColor ||
+      getDefaultSignatureColorForAgent(email, session.user.name);
+
+    const otherAgentColors = allUsers
+      .filter((u) => !existing || u.id !== existing.id)
+      .map((u) => ({
+        name: u.fullName || u.name || u.email,
+        color: resolveUserSignatureColor(u.email, u.fullName || u.name, u.avatarConfig),
+      }));
+
+    const colorCheck = validateUniqueAgentColor(candidateColor, otherAgentColors);
+    if (!colorCheck.ok) {
+      return NextResponse.json(
+        {
+          error: `Couleur trop proche ou déjà utilisée par ${colorCheck.conflictName}. Choisissez une couleur plus distincte.`,
+          conflictName: colorCheck.conflictName,
+          conflictColor: colorCheck.conflictColor,
+        },
+        { status: 409 }
+      );
+    }
+
     const sanitized: AgentAvatarConfig = {
       ...DEFAULT_AVATAR_CONFIG,
       ...rawConfig,
+      signatureColor: candidateColor,
       updatedAt: new Date().toISOString(),
     };
-
-    const email = session.user.email?.toLowerCase() || "";
-    const existing = await prisma.user.findFirst({
-      where: session.user.id
-        ? { OR: [{ id: session.user.id }, ...(email ? [{ email }] : [])] }
-        : { email },
-      select: { id: true },
-    });
 
     if (existing) {
       await prisma.user.update({

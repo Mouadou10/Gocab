@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/api-auth";
 import { isMehdiPlate } from "@/lib/fleet-managers";
+import { getDefaultSignatureColorForAgent } from "@/lib/agent-avatar";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,7 @@ export async function GET(request: Request) {
           fullName: true,
           email: true,
           role: true,
+          avatarConfig: true,
         },
         orderBy: { name: "asc" },
       }),
@@ -68,12 +70,26 @@ export async function GET(request: Request) {
 
     const members = users
       .filter((u) => includeSelf || u.email.toLowerCase() !== myEmail)
-      .map((u) => ({
-        id: u.id,
-        name: u.fullName || u.name || u.email,
-        email: u.email.toLowerCase(),
-        role: u.role,
-      }));
+      .map((u) => {
+        let parsedAvatar: any = null;
+        if (u.avatarConfig) {
+          try {
+            parsedAvatar = JSON.parse(u.avatarConfig);
+          } catch {}
+        }
+        const fullName = u.fullName || u.name || u.email;
+        const signatureColor =
+          parsedAvatar?.signatureColor ||
+          getDefaultSignatureColorForAgent(u.email, fullName);
+        return {
+          id: u.id,
+          name: fullName,
+          email: u.email.toLowerCase(),
+          role: u.role,
+          avatarConfig: parsedAvatar,
+          signatureColor,
+        };
+      });
 
     // Enforce Fleet Manager portfolio scoping: Mehdi sees only Mehdi's cars; Aziz sees only Aziz's cars.
     // Salma, Field Supervisors, OPS_MANAGER & ADMIN see all vehicles.

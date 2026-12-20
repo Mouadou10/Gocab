@@ -33,6 +33,8 @@ import { useLiveSync } from "@/context/LiveSyncContext";
 import NewTicketChatModal from "./NewTicketChatModal";
 import BonDeCommandeModal from "./BonDeCommandeModal";
 import GarageIcon from "./icons/GarageIcon";
+import AgentAvatarBadge from "./AgentAvatarBadge";
+import type { AgentAvatarConfig } from "@/lib/agent-avatar";
 import {
   initChatAudioUnlock,
   isChatSoundMuted,
@@ -263,7 +265,14 @@ export default function TicketChatMessenger({
 
   // Team picker, New Ticket modal & Add Colleague
   const [teamMembers, setTeamMembers] = useState<
-    { id: string; name: string; email: string; role: string }[]
+    {
+      id: string;
+      name: string;
+      email: string;
+      role: string;
+      avatarConfig?: AgentAvatarConfig | null;
+      signatureColor?: string;
+    }[]
   >([]);
   const [showNewTeamChat, setShowNewTeamChat] = useState(false);
   const [creatingTeamChat, setCreatingTeamChat] = useState(false);
@@ -530,14 +539,28 @@ export default function TicketChatMessenger({
     (userEmailLower === (activeThread.initiated_by_email || "").toLowerCase() || isAdmin);
 
   useEffect(() => {
-    if ((!showNewTeamChat && !showAddColleague) || teamMembers.length > 0) return;
     fetch("/api/ticket-chats/team?includeSelf=1", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.members) setTeamMembers(d.members);
       })
       .catch(() => {});
-  }, [showNewTeamChat, showAddColleague, teamMembers.length]);
+  }, []);
+
+  const findMemberProfile = useCallback(
+    (emailOrName?: string | null) => {
+      const key = (emailOrName || "").trim().toLowerCase();
+      if (!key) return undefined;
+      return teamMembers.find(
+        (m) =>
+          m.email.toLowerCase() === key ||
+          m.name.toLowerCase() === key ||
+          m.name.toLowerCase().includes(key) ||
+          key.includes(m.name.toLowerCase())
+      );
+    },
+    [teamMembers]
+  );
 
   // Aggregate photos & documents for the Right Inspector Panel
   const { mediaItems, docItems } = useMemo(() => {
@@ -953,17 +976,23 @@ export default function TicketChatMessenger({
             : "bg-white hover:bg-[#F8F9FB] text-slate-800"
         }`}
       >
-        <div
-          className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center font-bold text-xs ${
-            unread > 0
-              ? "bg-white/20 text-white"
-              : isTeam
-              ? avatarColorFor(peerName)
-              : badge.bg
-          }`}
-        >
-          {isTeam ? initialsOf(peerName) : badge.code}
-        </div>
+        {isTeam ? (
+          <AgentAvatarBadge
+            name={peerName}
+            email={findMemberProfile(peerName)?.email}
+            avatarConfig={findMemberProfile(peerName)?.avatarConfig}
+            signatureColor={findMemberProfile(peerName)?.signatureColor}
+            size={36}
+          />
+        ) : (
+          <div
+            className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center font-bold text-xs ${
+              unread > 0 ? "bg-white/20 text-white" : badge.bg
+            }`}
+          >
+            {badge.code}
+          </div>
+        )}
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-1.5">
             <span
@@ -1114,9 +1143,18 @@ export default function TicketChatMessenger({
                           onClick={() => handleStartDirectTeamChat(m)}
                           className="w-full text-left px-3.5 py-2.5 hover:bg-slate-50 flex items-center justify-between gap-2 text-xs"
                         >
-                          <div className="min-w-0">
-                            <div className="font-semibold text-slate-900 truncate">{m.name}</div>
-                            <div className="text-[10px] text-slate-500 truncate">{m.email}</div>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <AgentAvatarBadge
+                              name={m.name}
+                              email={m.email}
+                              avatarConfig={m.avatarConfig}
+                              signatureColor={m.signatureColor}
+                              size={30}
+                            />
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 truncate">{m.name}</div>
+                              <div className="text-[10px] text-slate-500 truncate">{m.email}</div>
+                            </div>
                           </div>
                           <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
                             {m.role}
@@ -1257,17 +1295,29 @@ export default function TicketChatMessenger({
               {/* Center Conversation Header */}
               <div className="px-4 py-3 bg-white border-b border-[#ECEFF4] flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center font-bold text-xs ${
-                      isTeamChatActive
-                        ? avatarColorFor(getTeamChatPeerName(activeThread, userEmailLower))
-                        : serviceBadgeMonogram(activeThread.ticket_type).bg
-                    }`}
-                  >
-                    {isTeamChatActive
-                      ? initialsOf(getTeamChatPeerName(activeThread, userEmailLower))
-                      : serviceBadgeMonogram(activeThread.ticket_type).code}
-                  </div>
+                  {isTeamChatActive ? (
+                    <AgentAvatarBadge
+                      name={getTeamChatPeerName(activeThread, userEmailLower)}
+                      email={findMemberProfile(getTeamChatPeerName(activeThread, userEmailLower))?.email}
+                      avatarConfig={
+                        findMemberProfile(getTeamChatPeerName(activeThread, userEmailLower))
+                          ?.avatarConfig
+                      }
+                      signatureColor={
+                        findMemberProfile(getTeamChatPeerName(activeThread, userEmailLower))
+                          ?.signatureColor
+                      }
+                      size={36}
+                    />
+                  ) : (
+                    <div
+                      className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center font-bold text-xs ${
+                        serviceBadgeMonogram(activeThread.ticket_type).bg
+                      }`}
+                    >
+                      {serviceBadgeMonogram(activeThread.ticket_type).code}
+                    </div>
+                  )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-bold text-slate-900 truncate">
@@ -1554,13 +1604,13 @@ export default function TicketChatMessenger({
                       className={`flex items-end gap-2.5 ${isMine ? "justify-end" : "justify-start"}`}
                     >
                       {!isMine && (
-                        <div
-                          className={`w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-[10px] font-bold ${avatarColorFor(
-                            m.sender_name
-                          )}`}
-                        >
-                          {initialsOf(m.sender_name)}
-                        </div>
+                        <AgentAvatarBadge
+                          name={m.sender_name}
+                          email={m.sender_email}
+                          avatarConfig={findMemberProfile(m.sender_email || m.sender_name)?.avatarConfig}
+                          signatureColor={findMemberProfile(m.sender_email || m.sender_name)?.signatureColor}
+                          size={28}
+                        />
                       )}
 
                       <div className={`max-w-[76%] flex flex-col ${isMine ? "items-end" : "items-start"}`}>
@@ -2040,13 +2090,13 @@ export default function TicketChatMessenger({
                       ]
                   ).map((p) => (
                     <div key={p.email} className="flex items-center gap-2.5">
-                      <div
-                        className={`w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-[10px] font-bold ${avatarColorFor(
-                          p.name
-                        )}`}
-                      >
-                        {initialsOf(p.name)}
-                      </div>
+                      <AgentAvatarBadge
+                        name={p.name}
+                        email={p.email}
+                        avatarConfig={findMemberProfile(p.email || p.name)?.avatarConfig}
+                        signatureColor={findMemberProfile(p.email || p.name)?.signatureColor}
+                        size={28}
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-semibold text-slate-900 truncate">
                           {p.name}

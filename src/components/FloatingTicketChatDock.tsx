@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { useLiveSync } from "@/context/LiveSyncContext";
 import NewTicketChatModal from "./NewTicketChatModal";
+import AgentAvatarBadge from "./AgentAvatarBadge";
+import type { AgentAvatarConfig } from "@/lib/agent-avatar";
 import {
   initChatAudioUnlock,
   isChatSoundMuted,
@@ -125,7 +127,16 @@ export default function FloatingTicketChatDock({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Admin-only Direct Team Chat picker + Universal New Ticket Chat + Add Colleague
-  const [teamMembers, setTeamMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
+  const [teamMembers, setTeamMembers] = useState<
+    {
+      id: string;
+      name: string;
+      email: string;
+      role: string;
+      avatarConfig?: AgentAvatarConfig | null;
+      signatureColor?: string;
+    }[]
+  >([]);
   const [showTeamPicker, setShowTeamPicker] = useState(false);
   const [creatingTeamChat, setCreatingTeamChat] = useState(false);
   const [showNewTicketModal, setShowNewTicketModal] = useState(false);
@@ -724,14 +735,13 @@ export default function FloatingTicketChatDock({
   ].includes(currentUserRole.toUpperCase());
 
   useEffect(() => {
-    if ((!isTrayOpen && !addColleagueTabId) || teamMembers.length > 0) return;
     fetch("/api/ticket-chats/team?includeSelf=1", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.members) setTeamMembers(d.members);
       })
       .catch(() => {});
-  }, [isTrayOpen, addColleagueTabId, teamMembers.length]);
+  }, []);
 
   const handleAddColleagueToTab = async (
     ticketId: string,
@@ -826,12 +836,33 @@ export default function FloatingTicketChatDock({
               }`}
               onClick={() => toggleMinimizeTab(tab.id)}
             >
-              <span className={`w-2 h-2 rounded-full ${statusDotColor(thread.chat_status)}`} />
-              <span className="font-mono font-bold text-xs">
-                {thread.ticket_type === "TEAM_CHAT"
-                  ? `💬 ${getTeamChatPeerName(thread, userEmailLower)}`
-                  : thread.plate_number}
-              </span>
+              {thread.ticket_type === "TEAM_CHAT" ? (
+                (() => {
+                  const peer = getTeamChatPeerName(thread, userEmailLower);
+                  const prof = teamMembers.find(
+                    (m) =>
+                      m.name.toLowerCase() === peer.toLowerCase() ||
+                      m.name.toLowerCase().includes(peer.toLowerCase())
+                  );
+                  return (
+                    <span className="inline-flex items-center gap-1.5 font-mono font-bold text-xs">
+                      <AgentAvatarBadge
+                        name={peer}
+                        email={prof?.email}
+                        avatarConfig={prof?.avatarConfig}
+                        signatureColor={prof?.signatureColor}
+                        size={20}
+                      />
+                      <span>{peer}</span>
+                    </span>
+                  );
+                })()
+              ) : (
+                <>
+                  <span className={`w-2 h-2 rounded-full ${statusDotColor(thread.chat_status)}`} />
+                  <span className="font-mono font-bold text-xs">{thread.plate_number}</span>
+                </>
+              )}
               {thread.ticket_type !== "TEAM_CHAT" && (
                 <span
                   className={`text-[11px] truncate max-w-[90px] ${
