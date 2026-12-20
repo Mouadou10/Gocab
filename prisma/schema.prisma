@@ -281,9 +281,10 @@ model User {
   role          String   // LEAD_ACQUISITION_JR | ONBOARDING_SPECIALIST | FLEET_PERF_MANAGER | FIELD_SUPERVISOR | FINANCE_OFFICER | OPS_MANAGER | ADMIN
   region        String   @default("CASABLANCA") // e.g. CASABLANCA, RABAT
   assignedCars  Int      @default(0)
-  passwordHash        String?  // bcrypt hash â€” set during seed, changeable via admin panel
+  passwordHash        String?  // bcrypt hash — set during seed, changeable via admin panel
   mustChangePassword  Boolean  @default(false)
   isActive            Boolean  @default(true)
+  avatarConfig        String?  // JSON-serialized custom agent avatar configuration (inZOI-style studio)
   created_at          DateTime @default(now())
 
   tickets       SupportTicket[]

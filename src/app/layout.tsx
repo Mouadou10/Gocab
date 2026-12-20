@@ -6,6 +6,7 @@ import SessionProviderWrapper from "@/components/SessionProviderWrapper";
 import { LanguageProvider } from "@/context/LanguageContext";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { LiveSyncProvider } from "@/context/LiveSyncContext";
+import AgentAvatarCompanion from "@/components/AgentAvatarCompanion";
 import "@/lib/dom-patch";
 import "./globals.css";
 
@@ -93,6 +94,7 @@ export default function RootLayout({
             <LiveSyncProvider>
               <LanguageProvider>
                 {children}
+                <AgentAvatarCompanion />
                 <Toaster 
                   position="bottom-right"
                   toastOptions={{
