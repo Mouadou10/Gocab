@@ -28,9 +28,25 @@ const SERVER_VERSION =
 const globalForSync = globalThis as unknown as {
   syncCache?: SyncState;
   syncCacheExpiresAt?: number;
+  syncInFlightPromise?: Promise<SyncState>;
 };
 
 const SYNC_SETTING_KEY = "data_sync_state";
+const SYNC_COALESCE_TTL_MS = 2500;
+
+/**
+ * Returns the cached SyncState immediately without hitting Turso if still fresh.
+ */
+export function getCachedSyncStateFast(): SyncState | null {
+  if (
+    globalForSync.syncCache &&
+    globalForSync.syncCacheExpiresAt &&
+    globalForSync.syncCacheExpiresAt > Date.now()
+  ) {
+    return globalForSync.syncCache;
+  }
+  return null;
+}
 
 /**
  * Retrieves the current synchronization timestamps for all monitored entities.
@@ -39,6 +55,10 @@ export async function getSyncState(): Promise<SyncState> {
   const now = Date.now();
   if (globalForSync.syncCache && globalForSync.syncCacheExpiresAt && globalForSync.syncCacheExpiresAt > now) {
     return globalForSync.syncCache;
+  }
+
+  if (globalForSync.syncInFlightPromise) {
+    return globalForSync.syncInFlightPromise;
   }
 
   const fallback: SyncState = globalForSync.syncCache || {
@@ -51,37 +71,41 @@ export async function getSyncState(): Promise<SyncState> {
     updatedAt: SERVER_START_TIME,
   };
 
-  try {
-    const record = await prisma.setting.findUnique({
-      where: { key: SYNC_SETTING_KEY },
-    });
+  globalForSync.syncInFlightPromise = (async () => {
+    try {
+      const record = await prisma.setting.findUnique({
+        where: { key: SYNC_SETTING_KEY },
+      });
 
-    if (record?.value) {
-      const parsed = JSON.parse(record.value);
-      const forceRefreshAt = Number(parsed.forceRefreshAt) || 0;
-      const state: SyncState = {
-        leads: Number(parsed.leads) || fallback.leads,
-        tickets: Number(parsed.tickets) || fallback.tickets,
-        settings: Number(parsed.settings) || fallback.settings,
-        collections: Number(parsed.collections) || fallback.collections,
-        // version is ALWAYS the raw server version — never decorated with a -force- suffix.
-        // The force-refresh signal is conveyed by forceRefreshAt alone.
-        // Keeping version stable prevents infinite reload loops after a hard reload.
-        version: SERVER_VERSION,
-        forceRefreshAt,
-        updatedAt: Number(parsed.updatedAt) || Date.now(),
-      };
-      globalForSync.syncCache = state;
-      // Short 400ms coalesce window so rapid concurrent reads share 1 lookup
-      // while cross-container WAL updates reflect in <0.5s
-      globalForSync.syncCacheExpiresAt = Date.now() + 400;
-      return state;
+      if (record?.value) {
+        const parsed = JSON.parse(record.value);
+        const forceRefreshAt = Number(parsed.forceRefreshAt) || 0;
+        const state: SyncState = {
+          leads: Number(parsed.leads) || fallback.leads,
+          tickets: Number(parsed.tickets) || fallback.tickets,
+          settings: Number(parsed.settings) || fallback.settings,
+          collections: Number(parsed.collections) || fallback.collections,
+          // version is ALWAYS the raw server version — never decorated with a -force- suffix.
+          // The force-refresh signal is conveyed by forceRefreshAt alone.
+          // Keeping version stable prevents infinite reload loops after a hard reload.
+          version: SERVER_VERSION,
+          forceRefreshAt,
+          updatedAt: Number(parsed.updatedAt) || Date.now(),
+        };
+        globalForSync.syncCache = state;
+        globalForSync.syncCacheExpiresAt = Date.now() + SYNC_COALESCE_TTL_MS;
+        return state;
+      }
+    } catch (err) {
+      console.warn("getSyncState Turso read fallback:", err);
     }
-  } catch (err) {
-    console.warn("getSyncState Turso read fallback:", err);
-  }
 
-  return fallback;
+    return fallback;
+  })().finally(() => {
+    globalForSync.syncInFlightPromise = undefined;
+  });
+
+  return globalForSync.syncInFlightPromise;
 }
 
 /**
@@ -105,7 +129,7 @@ export async function forceGlobalSessionRefresh(): Promise<SyncState> {
   };
 
   globalForSync.syncCache = nextState;
-  globalForSync.syncCacheExpiresAt = Date.now() + 400;
+  globalForSync.syncCacheExpiresAt = Date.now() + SYNC_COALESCE_TTL_MS;
 
   await prisma.setting.upsert({
     where: { key: SYNC_SETTING_KEY },
@@ -139,7 +163,7 @@ export async function touchSyncState(
   };
 
   globalForSync.syncCache = nextState;
-  globalForSync.syncCacheExpiresAt = Date.now() + 400;
+  globalForSync.syncCacheExpiresAt = Date.now() + SYNC_COALESCE_TTL_MS;
 
   // Persist sync state setting in background (non-blocking for sub-50ms API responses)
   void prisma.setting

@@ -45,20 +45,17 @@ export { matchNationalBlacklist };
  * Used across vehicles, accident claims, tickets, field missions, WhatsApp,
  * and onboarding leads to guarantee immediate warning on blacklisted candidates.
  */
-export async function getActiveRedFlagsLookup(): Promise<RedFlagsLookup> {
-  const flaggedDrivers = await prisma.driverProfile.findMany({
-    where: { isRedFlagged: true, is_archived: false },
-    select: {
-      id: true,
-      fullName: true,
-      phoneSanitized: true,
-      cinNumber: true,
-      redFlagReason: true,
-      redFlaggedAt: true,
-      redFlaggedBy: true,
-    },
-  });
-
+export function buildRedFlagsLookupFromDrivers(
+  flaggedDrivers: Array<{
+    id: string;
+    fullName: string;
+    phoneSanitized: string;
+    cinNumber: string;
+    redFlagReason?: string | null;
+    redFlaggedAt?: Date | null;
+    redFlaggedBy?: string | null;
+  }>
+): RedFlagsLookup {
   const byId = new Map<string, RedFlagInfo>();
   const byPhone = new Map<string, RedFlagInfo>();
   const byName = new Map<string, RedFlagInfo>();
@@ -166,4 +163,21 @@ export async function getActiveRedFlagsLookup(): Promise<RedFlagsLookup> {
   };
 
   return { byId, byPhone, byName, byCin, checkDriver };
+}
+
+export async function getActiveRedFlagsLookup(): Promise<RedFlagsLookup> {
+  const flaggedDrivers = await prisma.driverProfile.findMany({
+    where: { isRedFlagged: true, is_archived: false },
+    select: {
+      id: true,
+      fullName: true,
+      phoneSanitized: true,
+      cinNumber: true,
+      redFlagReason: true,
+      redFlaggedAt: true,
+      redFlaggedBy: true,
+    },
+  });
+
+  return buildRedFlagsLookupFromDrivers(flaggedDrivers);
 }

@@ -15,9 +15,9 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, flushDatabaseSync } from "@/lib/prisma";
-import { touchSyncState, getSyncState } from "@/lib/sync";
+import { touchSyncState, getSyncState, getCachedSyncStateFast } from "@/lib/sync";
 import { invalidateDriverCache } from "@/lib/driverCache";
-import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
+import { buildRedFlagsLookupFromDrivers } from "@/lib/services/redFlagService";
 import { isMehdiPlate, resolveVehicleFleetManager, resolveDriverFleetManager } from "@/lib/fleet-managers";
 import {
   computePositiveCollectionDelta,
@@ -44,15 +44,18 @@ export async function GET(request: NextRequest) {
     }
 
     const managerQueryParam = searchParams.get("manager") || "ALL";
-    const syncState = await getSyncState();
     const cacheKey = `${startDateStr}|${endDateStr}|${managerQueryParam}`;
     if (!gDriverDailyCache.__driverDailyCache) {
       gDriverDailyCache.__driverDailyCache = new Map();
     }
+
+    // Fast cache path (0 DB round-trips) when sync state is already warm
+    const fastSync = getCachedSyncStateFast();
     const cachedDaily = gDriverDailyCache.__driverDailyCache.get(cacheKey);
     if (
+      fastSync &&
       cachedDaily &&
-      cachedDaily.syncTs === syncState.collections &&
+      cachedDaily.syncTs === fastSync.collections &&
       cachedDaily.expiresAt > Date.now()
     ) {
       return NextResponse.json(cachedDaily.payload);
@@ -79,59 +82,101 @@ export async function GET(request: NextRequest) {
     }
     const daysCount = daysInRange.length;
 
-    // Fetch all drivers with assigned vehicle OR payment ledger in date range
-    const [drivers, allVehicles, redFlagsLookup] = await Promise.all([
-      prisma.driverProfile.findMany({
-        where: {
-          is_archived: false,
-          OR: [
-            { assignedVehicleId: { not: null } },
-            {
-              payments: {
-                some: {
-                  paymentDate: {
-                    gte: startOfRange,
-                    lte: endOfRange,
-                  },
-                },
-              },
+    // Single parallel Turso round-trip (eliminates sequential waterfall)
+    const [syncState, allDrivers, rangePayments, allVehicles, allComments, unassignedDebtAgg] =
+      await Promise.all([
+        getSyncState(),
+        prisma.driverProfile.findMany({
+          where: { is_archived: false },
+          select: {
+            id: true,
+            fullName: true,
+            phoneSanitized: true,
+            cinNumber: true,
+            contractType: true,
+            assignedVehicleId: true,
+            currentArrearsMAD: true,
+            consecutiveUnpaidDays: true,
+            isRedFlagged: true,
+            redFlagReason: true,
+            redFlaggedAt: true,
+            redFlaggedBy: true,
+          },
+          orderBy: { fullName: "asc" },
+        }),
+        prisma.paymentLedger.findMany({
+          where: {
+            paymentDate: {
+              gte: startOfRange,
+              lte: endOfRange,
             },
-          ],
-        },
-        include: {
-          assignedVehicle: {
-            omit: { documents: true },
           },
-          payments: {
-            where: {
-              paymentDate: {
-                gte: startOfRange,
-                lte: endOfRange,
-              },
-            },
-            orderBy: { paymentDate: "asc" },
+          orderBy: { paymentDate: "asc" },
+        }),
+        prisma.vehicle.findMany({
+          where: { is_archived: false },
+          select: {
+            id: true,
+            plate_number: true,
+            make_model: true,
+            status: true,
+            assigned_driver_name: true,
+            assigned_driver_phone: true,
+            assigned_supervisor: true,
+            assigned_collector: true,
           },
-          comments: {
-            orderBy: { createdAt: "desc" },
-          },
-        },
-        orderBy: { fullName: "asc" },
-      }),
-      prisma.vehicle.findMany({
-        where: { is_archived: false },
-        select: {
-          id: true,
-          plate_number: true,
-          make_model: true,
-          status: true,
-          assigned_driver_name: true,
-          assigned_driver_phone: true,
-          assigned_supervisor: true,
-          assigned_collector: true,
-        },
-      }),
-      getActiveRedFlagsLookup(),
-    ]);
+        }),
+        prisma.driverComment.findMany({
+          orderBy: { createdAt: "desc" },
+          take: 400,
+        }),
+        prisma.driverProfile.aggregate({
+          where: { assignedVehicleId: null },
+          _sum: { currentArrearsMAD: true },
+          _count: { id: true },
+        }),
+      ]);
+
+    // Check cache again against resolved syncState (in case fastSync was cold)
+    if (
+      cachedDaily &&
+      cachedDaily.syncTs === syncState.collections &&
+      cachedDaily.expiresAt > Date.now()
+    ) {
+      return NextResponse.json(cachedDaily.payload);
+    }
+
+    const vehicleById = new Map<string, typeof allVehicles[0]>();
+    for (const v of allVehicles) {
+      vehicleById.set(v.id, v);
+    }
+
+    const paymentsByDriver = new Map<string, typeof rangePayments>();
+    for (const p of rangePayments) {
+      const list = paymentsByDriver.get(p.driverId);
+      if (list) list.push(p);
+      else paymentsByDriver.set(p.driverId, [p]);
+    }
+
+    const commentsByDriver = new Map<string, typeof allComments>();
+    for (const c of allComments) {
+      const list = commentsByDriver.get(c.driverId);
+      if (list) list.push(c);
+      else commentsByDriver.set(c.driverId, [c]);
+    }
+
+    const drivers = allDrivers
+      .filter((d) => Boolean(d.assignedVehicleId) || (paymentsByDriver.get(d.id)?.length ?? 0) > 0)
+      .map((d) => ({
+        ...d,
+        assignedVehicle: d.assignedVehicleId ? vehicleById.get(d.assignedVehicleId) || null : null,
+        payments: paymentsByDriver.get(d.id) || [],
+        comments: commentsByDriver.get(d.id) || [],
+      }));
+
+    const redFlagsLookup = buildRedFlagsLookupFromDrivers(
+      allDrivers.filter((d) => d.isRedFlagged)
+    );
 
     // Build fallback lookup maps for vehicles by driver phone and name
     const alreadyAssignedVehicleIds = new Set<string>();
@@ -214,11 +259,6 @@ export async function GET(request: NextRequest) {
               assigned_supervisor: fbV.assigned_supervisor,
               assigned_collector: fbV.assigned_collector,
             };
-            // Self-heal in background
-            prisma.driverProfile.updateMany({
-              where: { id: driver.id, assignedVehicleId: null },
-              data: { assignedVehicleId: fbV.id },
-            }).catch(() => {});
           }
         }
       }
@@ -349,38 +389,8 @@ export async function GET(request: NextRequest) {
 
       if (isMehdiVehicle) {
         manager = "Mehdi Elyattouti";
-        if (
-          resolvedVehicle?.id &&
-          ((resolvedVehicle.assigned_collector || "").toLowerCase() !== "mehdi elyattouti" ||
-            (resolvedVehicle.assigned_supervisor || "").toLowerCase() !== "mehdi elyattouti")
-        ) {
-          prisma.vehicle
-            .update({
-              where: { id: resolvedVehicle.id },
-              data: {
-                assigned_collector: "mehdi elyattouti",
-                assigned_supervisor: "mehdi elyattouti",
-              },
-            })
-            .catch(() => {});
-        }
       } else {
         manager = "Mohamed Aziz";
-        if (
-          resolvedVehicle?.id &&
-          ((resolvedVehicle.assigned_collector || "").toLowerCase() !== "mohamed aziz" ||
-            (resolvedVehicle.assigned_supervisor || "").toLowerCase() !== "mohamed aziz")
-        ) {
-          prisma.vehicle
-            .update({
-              where: { id: resolvedVehicle.id },
-              data: {
-                assigned_collector: "Mohamed Aziz",
-                assigned_supervisor: "Mohamed Aziz",
-              },
-            })
-            .catch(() => {});
-        }
       }
 
       // Comments for this driver (linked to specific date + full history)
@@ -573,12 +583,7 @@ export async function GET(request: NextRequest) {
     const collectionPercentage =
       effectiveTargetMAD > 0 ? (subClearedTodayMAD / effectiveTargetMAD) * 100 : 0;
 
-    // Aggregation of unassigned drivers debt for complete cross-system transparency
-    const unassignedDebtAgg = await prisma.driverProfile.aggregate({
-      where: { assignedVehicleId: null },
-      _sum: { currentArrearsMAD: true },
-      _count: { id: true },
-    });
+    // Aggregation of unassigned drivers debt (already fetched in parallel above)
     const unassignedArrearsMAD = unassignedDebtAgg._sum.currentArrearsMAD || 0;
     const unassignedCount = unassignedDebtAgg._count.id || 0;
     const globalSystemArrearsMAD = subArrearsAllMAD + unassignedArrearsMAD;
@@ -636,7 +641,7 @@ export async function GET(request: NextRequest) {
     gDriverDailyCache.__driverDailyCache.set(cacheKey, {
       payload: responsePayload,
       syncTs: syncState.collections,
-      expiresAt: Date.now() + 20_000,
+      expiresAt: Date.now() + 45_000,
     });
 
     return NextResponse.json(responsePayload);

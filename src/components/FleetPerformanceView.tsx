@@ -395,7 +395,10 @@ export default function FleetPerformanceView({
 
   useEffect(() => {
     fetchWhatsAppSupportChats();
-    const t = setInterval(fetchWhatsAppSupportChats, 8000);
+    const t = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      fetchWhatsAppSupportChats();
+    }, 30000);
     return () => clearInterval(t);
   }, [fetchWhatsAppSupportChats]);
 
@@ -489,11 +492,46 @@ export default function FleetPerformanceView({
     }
   }
 
+  const fetchAbortRef = useRef<AbortController | null>(null);
+
   const fetchDriverCollections = useCallback(async () => {
+    // Abort any previous in-flight request to avoid race conditions / stale flashes
+    if (fetchAbortRef.current) {
+      fetchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+
+    // Instant SWR hydration from sessionStorage while fresh data loads
+    const swrKey = `gocab_collections_swr_${startDate}_${endDate}_${selectedManager}`;
+    if (typeof window !== "undefined") {
+      try {
+        const rawSwr = sessionStorage.getItem(swrKey);
+        if (rawSwr) {
+          const cached = JSON.parse(rawSwr);
+          if (Array.isArray(cached?.drivers) && cached.drivers.length > 0) {
+            setDrivers(cached.drivers);
+            if (cached.summary) setSummary(cached.summary);
+            if (cached.portfolios) setPortfolios(cached.portfolios);
+            if (cached.managers) setAvailableManagers(cached.managers);
+            const initInputs: Record<string, number> = {};
+            for (const d of cached.drivers) {
+              initInputs[d.id] =
+                d.clearedTodayMAD !== undefined && d.clearedTodayMAD !== null ? d.clearedTodayMAD : 0;
+            }
+            setPaymentInputs(initInputs);
+          }
+        }
+      } catch {}
+    }
+
     setIsLoading(true);
     try {
       const managerQuery = selectedManager !== "ALL" ? `&manager=${encodeURIComponent(selectedManager)}` : "";
-      const res = await fetch(`/api/collections/driver-daily?startDate=${startDate}&endDate=${endDate}${managerQuery}`);
+      const res = await fetch(
+        `/api/collections/driver-daily?startDate=${startDate}&endDate=${endDate}${managerQuery}`,
+        { signal: controller.signal }
+      );
       const data = await res.json();
 
       if (data.drivers) {
@@ -781,6 +819,21 @@ export default function FleetPerformanceView({
           setAvailableManagers(data.managers);
         }
 
+        // Persist resolved payload in sessionStorage SWR cache for instant reloads
+        if (typeof window !== "undefined") {
+          try {
+            sessionStorage.setItem(
+              swrKey,
+              JSON.stringify({
+                drivers: effDrivers,
+                summary: effSummary,
+                portfolios: effPortfolios,
+                managers: data.managers,
+              })
+            );
+          } catch {}
+        }
+
         // Pre-populate input values with cleared amounts
         const initialInputs: Record<string, number> = {};
         for (const d of data.drivers) {
@@ -789,44 +842,29 @@ export default function FleetPerformanceView({
         }
         setPaymentInputs(initialInputs);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.name === "AbortError") return;
       console.error("Failed to load driver collections:", err);
       toast.error("Erreur de chargement des encaissements");
     } finally {
-      setIsLoading(false);
+      if (fetchAbortRef.current === controller) {
+        setIsLoading(false);
+      }
     }
   }, [startDate, endDate, selectedManager]);
 
   useEffect(() => {
     fetchDriverCollections();
+    return () => {
+      if (fetchAbortRef.current) {
+        fetchAbortRef.current.abort();
+      }
+    };
   }, [fetchDriverCollections]);
 
   // Connect to global live sync for instant cross-tab / cross-device collections update
   useLiveSync("collections", fetchDriverCollections);
   useLiveSync("all", fetchDriverCollections);
-
-  // Live sync: auto-refresh when a CSV is uploaded in any session (poll every 6s)
-  const lastCollectionsTs = useRef<number>(0);
-  useEffect(() => {
-    const pollSync = async () => {
-      try {
-        const ts = lastCollectionsTs.current;
-        const res = await fetch(`/api/system/sync-status?collections=${ts}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data.collections && data.collections > lastCollectionsTs.current) {
-          if (ts > 0) {
-            // New CSV uploaded — refresh the collections data
-            fetchDriverCollections();
-          }
-          lastCollectionsTs.current = data.collections;
-        }
-      } catch {}
-    };
-    pollSync();
-    const interval = setInterval(pollSync, 6000);
-    return () => clearInterval(interval);
-  }, [fetchDriverCollections]);
 
   // Handle Recording / Saving a Driver's Payment for the day
   async function handleSavePayment(driver: DriverDailyItem) {
@@ -2389,7 +2427,24 @@ export default function FleetPerformanceView({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {sortedDrivers.length === 0 ? (
+              {isLoading && sortedDrivers.length === 0 ? (
+                Array.from({ length: 6 }).map((_, idx) => (
+                  <tr key={`skeleton-${idx}`} className="animate-pulse">
+                    <td colSpan={8} className="py-3.5 px-4">
+                      <div className="flex items-center gap-4">
+                        <div className="h-4 w-4 rounded bg-slate-200 shrink-0" />
+                        <div className="h-4 w-40 rounded bg-slate-200" />
+                        <div className="h-4 w-24 rounded bg-slate-100" />
+                        <div className="h-4 w-20 rounded bg-slate-100 ml-auto" />
+                        <div className="h-4 w-20 rounded bg-slate-200" />
+                        <div className="h-4 w-16 rounded bg-slate-100" />
+                        <div className="h-4 w-24 rounded bg-slate-200" />
+                        <div className="h-7 w-20 rounded-lg bg-slate-100" />
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              ) : sortedDrivers.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-gray-400">
                     Aucun chauffeur trouvé pour ces critères.
