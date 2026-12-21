@@ -5,9 +5,10 @@
  * SSE real-time stream, summary heartbeat, and single-thread fetch.
  *
  * Rules:
- * - Oversight roles (ADMIN, OPS_MANAGER, mouad.koudia@gocab.io) can view all threads.
+ * - Global oversight is exclusively reserved for mouad.koudia@gocab.io.
  * - If participants_json contains at least one participant, ONLY those participants
- *   (plus the initiator) can see/receive the conversation.
+ *   (plus the initiator — and for TEAM_CHAT, the assigned coordinator/recipient)
+ *   can see/receive the conversation.
  * - Otherwise (e.g. TEAM_CHAT or legacy tickets without participants_json), ONLY
  *   the initiator and assigned coordinator can see/receive the conversation.
  */
@@ -22,14 +23,9 @@ export function canUserAccessTicketChat(params: {
   };
 }): boolean {
   const email = (params.viewerEmail || "").trim().toLowerCase();
-  const role = (params.viewerRole || "").trim().toUpperCase();
   if (!email) return false;
 
-  if (
-    role === "ADMIN" ||
-    role === "OPS_MANAGER" ||
-    email === "mouad.koudia@gocab.io"
-  ) {
+  if (email === "mouad.koudia@gocab.io") {
     return true;
   }
 
@@ -52,7 +48,15 @@ export function canUserAccessTicketChat(params: {
     const isExplicitParticipant = participants.some(
       (p) => String(p?.email || "").trim().toLowerCase() === email
     );
-    return isExplicitParticipant || (Boolean(initiatorEmail) && email === initiatorEmail);
+    const isTeamCoordinator =
+      params.ticket.ticket_type === "TEAM_CHAT" &&
+      Boolean(coordinatorEmail) &&
+      email === coordinatorEmail;
+    return (
+      isExplicitParticipant ||
+      (Boolean(initiatorEmail) && email === initiatorEmail) ||
+      isTeamCoordinator
+    );
   }
 
   return (

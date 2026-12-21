@@ -336,6 +336,27 @@ export async function PATCH(
         } catch {}
       }
 
+      if (currentList.length === 0) {
+        const initEmail = (ticket.initiated_by_email || "").trim().toLowerCase();
+        if (initEmail) {
+          currentList.push({
+            email: initEmail,
+            name: ticket.initiated_by_name || initEmail,
+            role: initEmail === "mouad.koudia@gocab.io" ? "OPS_MANAGER" : "FLEET_PERF_MANAGER",
+          });
+        }
+        if (ticket.ticket_type === "TEAM_CHAT") {
+          const coordEmail = (ticket.assigned_coordinator_email || "").trim().toLowerCase();
+          if (coordEmail && !currentList.some((p) => p.email.toLowerCase() === coordEmail)) {
+            currentList.push({
+              email: coordEmail,
+              name: ticket.driver_name || coordEmail,
+              role: "TEAM",
+            });
+          }
+        }
+      }
+
       if (!currentList.some((p) => p.email.toLowerCase() === colleagueEmail)) {
         currentList.push({
           email: colleagueEmail,
