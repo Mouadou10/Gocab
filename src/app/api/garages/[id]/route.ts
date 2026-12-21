@@ -5,6 +5,35 @@ import { requireAuth } from "@/lib/api-auth";
 
 export const dynamic = "force-dynamic";
 
+function parseContactPhones(raw?: string | null): string[] {
+  if (!raw) return [];
+  return Array.from(
+    new Set(
+      String(raw)
+        .split(/[\/,;\n]+/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
+function normalizePhonesInput(contact_phones: unknown, contact_phone: unknown): string {
+  if (Array.isArray(contact_phones)) {
+    const cleaned = Array.from(
+      new Set(
+        contact_phones
+          .map((p) => String(p || "").trim())
+          .filter(Boolean)
+      )
+    );
+    if (cleaned.length > 0) return cleaned.join(" / ");
+  }
+  const fallback = parseContactPhones(
+    typeof contact_phone === "string" ? contact_phone : ""
+  );
+  return fallback.join(" / ");
+}
+
 function serializeGarage(g: any) {
   let serviceTypes: string[] = [];
   let defaultPrices: Record<string, number> = {};
@@ -23,6 +52,7 @@ function serializeGarage(g: any) {
     maps_url: g.maps_url || "",
     contact_name: g.contact_name,
     contact_phone: g.contact_phone,
+    contact_phones: parseContactPhones(g.contact_phone),
     default_prices: defaultPrices && typeof defaultPrices === "object" ? defaultPrices : {},
     notes: g.notes || "",
     is_active: g.is_active,
@@ -49,7 +79,9 @@ export async function PATCH(
     if (body.address !== undefined) data.address = String(body.address).trim();
     if (body.maps_url !== undefined) data.maps_url = body.maps_url ? String(body.maps_url).trim() : null;
     if (body.contact_name !== undefined) data.contact_name = String(body.contact_name).trim();
-    if (body.contact_phone !== undefined) data.contact_phone = String(body.contact_phone).trim();
+    if (body.contact_phones !== undefined || body.contact_phone !== undefined) {
+      data.contact_phone = normalizePhonesInput(body.contact_phones, body.contact_phone);
+    }
     if (body.notes !== undefined) data.notes = body.notes ? String(body.notes).trim() : null;
     if (typeof body.is_active === "boolean") data.is_active = body.is_active;
     if (Array.isArray(body.service_types)) {

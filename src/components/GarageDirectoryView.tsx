@@ -25,6 +25,7 @@ export interface ServiceGarageItem {
   maps_url: string;
   contact_name: string;
   contact_phone: string;
+  contact_phones?: string[];
   default_prices: Record<string, number>;
   notes: string;
   is_active: boolean;
@@ -52,7 +53,7 @@ export default function GarageDirectoryView() {
   const [address, setAddress] = useState("");
   const [mapsUrl, setMapsUrl] = useState("");
   const [contactName, setContactName] = useState("");
-  const [contactPhone, setContactPhone] = useState("");
+  const [contactPhones, setContactPhones] = useState<string[]>([""]);
   const [notes, setNotes] = useState("");
   const [selectedServices, setSelectedServices] = useState<string[]>(["Vidange"]);
 
@@ -83,7 +84,7 @@ export default function GarageDirectoryView() {
     setAddress("");
     setMapsUrl("");
     setContactName("");
-    setContactPhone("");
+    setContactPhones([""]);
     setNotes("");
     setSelectedServices(["Vidange"]);
   };
@@ -95,11 +96,29 @@ export default function GarageDirectoryView() {
     setAddress(g.address);
     setMapsUrl(g.maps_url || "");
     setContactName(g.contact_name);
-    setContactPhone(g.contact_phone);
+    const parsedPhones = g.contact_phones?.length
+      ? g.contact_phones
+      : (g.contact_phone || "")
+          .split(/\s*\/\s*/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+    setContactPhones(parsedPhones.length ? parsedPhones : [""]);
     setNotes(g.notes || "");
     setSelectedServices(g.service_types?.length ? g.service_types : ["Vidange"]);
     setErrorMsg(null);
     setSuccessMsg(null);
+  };
+
+  const updatePhoneAt = (idx: number, val: string) => {
+    setContactPhones((prev) => prev.map((p, i) => (i === idx ? val : p)));
+  };
+
+  const addPhoneField = () => {
+    setContactPhones((prev) => [...prev, ""]);
+  };
+
+  const removePhoneAt = (idx: number) => {
+    setContactPhones((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)));
   };
 
   const toggleService = (key: string) => {
@@ -112,8 +131,11 @@ export default function GarageDirectoryView() {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
-    if (!name.trim() || !address.trim() || !contactName.trim() || !contactPhone.trim()) {
-      setErrorMsg("Veuillez renseigner le nom, l'adresse, la personne à contacter et le téléphone.");
+    const cleanPhones = Array.from(
+      new Set(contactPhones.map((p) => p.trim()).filter(Boolean))
+    );
+    if (!name.trim() || !address.trim() || !contactName.trim() || cleanPhones.length === 0) {
+      setErrorMsg("Veuillez renseigner le nom, l'adresse, la personne à contacter et au moins un téléphone.");
       return;
     }
 
@@ -123,7 +145,8 @@ export default function GarageDirectoryView() {
       address: address.trim(),
       maps_url: mapsUrl.trim(),
       contact_name: contactName.trim(),
-      contact_phone: contactPhone.trim(),
+      contact_phone: cleanPhones.join(" / "),
+      contact_phones: cleanPhones,
       notes: notes.trim(),
       service_types: selectedServices.length ? selectedServices : ["Vidange"],
       default_prices: {},
@@ -268,25 +291,56 @@ export default function GarageDirectoryView() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Ville</label>
-                <input
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder="Casablanca"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900"
-                />
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Ville</label>
+              <input
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder="Casablanca"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block font-semibold text-slate-700">
+                  Téléphone(s) Garage *
+                </label>
+                <button
+                  type="button"
+                  onClick={addPhoneField}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold text-[11px] transition cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  Ajouter un numéro
+                </button>
               </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Téléphone Garage *</label>
-                <input
-                  value={contactPhone}
-                  onChange={(e) => setContactPhone(e.target.value)}
-                  required
-                  placeholder="+212 661-..."
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-slate-900"
-                />
+              <div className="space-y-2">
+                {contactPhones.map((phoneVal, idx) => (
+                  <div key={idx} className="flex items-center gap-1.5">
+                    <input
+                      value={phoneVal}
+                      onChange={(e) => updatePhoneAt(idx, e.target.value)}
+                      required={idx === 0}
+                      placeholder={
+                        idx === 0
+                          ? "+212 661-..."
+                          : "Autre numéro (ex: +212 6...)"
+                      }
+                      className="flex-1 rounded-xl border border-slate-200 px-3 py-2 font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    {contactPhones.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removePhoneAt(idx)}
+                        title="Supprimer ce numéro"
+                        className="p-2 rounded-xl border border-slate-200 hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -434,17 +488,31 @@ export default function GarageDirectoryView() {
                       <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       <span className="font-medium text-slate-800">{g.contact_name}</span>
                     </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-mono text-slate-700">
-                        <Phone className="w-3.5 h-3.5 text-slate-400" />
-                        {g.contact_phone}
-                      </span>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-slate-700">
+                        <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        {(g.contact_phones?.length
+                          ? g.contact_phones
+                          : (g.contact_phone || "")
+                              .split(/\s*\/\s*/)
+                              .map((p) => p.trim())
+                              .filter(Boolean)
+                        ).map((ph, idx) => (
+                          <a
+                            key={`${ph}-${idx}`}
+                            href={`tel:${ph.replace(/\s+/g, "")}`}
+                            className="hover:text-indigo-600 hover:underline whitespace-nowrap"
+                          >
+                            {ph}
+                          </a>
+                        ))}
+                      </div>
                       {g.maps_url && (
                         <a
                           href={g.maps_url}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium"
+                          className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium shrink-0"
                         >
                           Maps <ExternalLink className="w-3 h-3" />
                         </a>
