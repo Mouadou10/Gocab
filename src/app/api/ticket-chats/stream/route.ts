@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/api-auth";
+import { canUserAccessTicketChat } from "@/lib/ticket-chat-access";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -15,12 +16,6 @@ export async function GET(request: Request) {
 
   const viewerEmail = (authResult.user.email || "").toLowerCase();
   const viewerRole = (authResult.user.role || "").toUpperCase();
-  const canViewFleetChats = [
-    "ADMIN",
-    "OPS_MANAGER",
-    "FLEET_PERF_MANAGER",
-    "FIELD_SUPERVISOR",
-  ].includes(viewerRole);
 
   const { searchParams } = new URL(request.url);
   const sinceParam = searchParams.get("since");
@@ -87,30 +82,15 @@ export async function GET(request: Request) {
             const t = m.ticket;
             if (!t) continue;
 
-            // Enforce exact same privacy rules as GET /api/ticket-chats
-            let isExplicitParticipant = false;
-            if (t.participants_json) {
-              try {
-                const parsed = JSON.parse(t.participants_json);
-                if (Array.isArray(parsed)) {
-                  isExplicitParticipant = parsed.some(
-                    (p: any) => String(p?.email || "").toLowerCase() === viewerEmail
-                  );
-                }
-              } catch {}
-            }
-
-            if (!isExplicitParticipant) {
-              if (t.ticket_type === "TEAM_CHAT") {
-                const allowed =
-                  viewerRole === "ADMIN" ||
-                  viewerEmail === "mouad.koudia@gocab.io" ||
-                  (t.assigned_coordinator_email || "").toLowerCase() === viewerEmail ||
-                  (t.initiated_by_email || "").toLowerCase() === viewerEmail;
-                if (!allowed) continue;
-              } else if (!canViewFleetChats) {
-                continue;
-              }
+            // Enforce exact same strict participant rules as GET /api/ticket-chats
+            if (
+              !canUserAccessTicketChat({
+                viewerEmail,
+                viewerRole,
+                ticket: t,
+              })
+            ) {
+              continue;
             }
 
             let metadata: any = null;

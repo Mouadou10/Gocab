@@ -4,6 +4,7 @@ import { prisma, flushDatabaseSync } from "@/lib/prisma";
 import { touchSyncState } from "@/lib/sync";
 import { requireAuth } from "@/lib/api-auth";
 import { resolveVehicleFleetManager } from "@/lib/fleet-managers";
+import { canUserAccessTicketChat } from "@/lib/ticket-chat-access";
 
 export const dynamic = "force-dynamic";
 
@@ -139,12 +140,37 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const summaryMode = (searchParams.get("summary") || "").trim().toLowerCase();
 
+    const viewerEmail = (authResult.user.email || "").toLowerCase();
+    const viewerRole = (authResult.user.role || "").toUpperCase();
+
     // Ultra-fast ~20ms heartbeat for near-instant message delivery detection
     if (summaryMode === "latest") {
-      const latestMsg = await prisma.ticketChatMessage.findFirst({
+      const recentMsgs = await prisma.ticketChatMessage.findMany({
         orderBy: { created_at: "desc" },
-        select: { id: true, ticket_id: true, created_at: true },
+        take: 20,
+        select: {
+          id: true,
+          ticket_id: true,
+          created_at: true,
+          ticket: {
+            select: {
+              ticket_type: true,
+              participants_json: true,
+              initiated_by_email: true,
+              assigned_coordinator_email: true,
+            },
+          },
+        },
       });
+      const latestMsg = recentMsgs.find(
+        (m) =>
+          m.ticket &&
+          canUserAccessTicketChat({
+            viewerEmail,
+            viewerRole,
+            ticket: m.ticket,
+          })
+      );
       return NextResponse.json(
         {
           success: true,
@@ -179,31 +205,14 @@ export async function GET(request: Request) {
       orderBy: { updated_at: "desc" },
     });
 
-    const viewerEmail = (authResult.user.email || "").toLowerCase();
-    const viewerRole = (authResult.user.role || "").toUpperCase();
-    const canViewFleetChats = [
-      "ADMIN",
-      "OPS_MANAGER",
-      "FLEET_PERF_MANAGER",
-      "FIELD_SUPERVISOR",
-    ].includes(viewerRole);
-
-    // Privacy filter:
-    // - TEAM_CHAT threads are private between Admin/Mouad, the selected team member, and any explicitly added colleague.
-    // - Fleet ticket chats are visible to fleet/field/ops roles OR anyone explicitly listed in participants_json.
-    const tickets = ticketsRaw.filter((t) => {
-      const participants = parseParticipants(t.participants_json);
-      const isParticipant = participants.some((p) => p.email.toLowerCase() === viewerEmail);
-      if (isParticipant) return true;
-      if (t.ticket_type === "TEAM_CHAT") {
-        if (viewerRole === "ADMIN" || viewerEmail === "mouad.koudia@gocab.io") return true;
-        return (
-          (t.assigned_coordinator_email || "").toLowerCase() === viewerEmail ||
-          (t.initiated_by_email || "").toLowerCase() === viewerEmail
-        );
-      }
-      return canViewFleetChats;
-    });
+    // Strict privacy filter: only concerned participants (+ ADMIN / OPS_MANAGER oversight)
+    const tickets = ticketsRaw.filter((t) =>
+      canUserAccessTicketChat({
+        viewerEmail,
+        viewerRole,
+        ticket: t,
+      })
+    );
 
     const vehicleIds = Array.from(
       new Set(tickets.map((t) => t.vehicle_id).filter((id) => id && id !== "UNASSIGNED"))

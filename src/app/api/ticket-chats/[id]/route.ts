@@ -5,6 +5,7 @@ import { requireAuth } from "@/lib/api-auth";
 import { getNextBcRef, advanceBcCounter } from "@/lib/bc-counter";
 import { calculateBonDeCommandeTotals, BonDeCommandeData } from "@/lib/bonDeCommandeCatalog";
 import { syncExternalFactureToInvoice } from "@/lib/invoices";
+import { canUserAccessTicketChat } from "@/lib/ticket-chat-access";
 
 export const dynamic = "force-dynamic";
 
@@ -72,6 +73,19 @@ export async function GET(
 
     if (!ticket) {
       return NextResponse.json({ error: "Discussion introuvable" }, { status: 404 });
+    }
+
+    if (
+      !canUserAccessTicketChat({
+        viewerEmail: authResult.user.email || "",
+        viewerRole: authResult.user.role || "",
+        ticket,
+      })
+    ) {
+      return NextResponse.json(
+        { error: "Accès refusé à cette discussion" },
+        { status: 403 }
+      );
     }
 
     return NextResponse.json({
@@ -158,12 +172,28 @@ export async function POST(
       select: {
         id: true,
         chat_status: true,
+        ticket_type: true,
+        participants_json: true,
         initiated_by_email: true,
+        assigned_coordinator_email: true,
         started_at: true,
       },
     });
     if (!ticket) {
       return NextResponse.json({ error: "Discussion introuvable" }, { status: 404 });
+    }
+
+    if (
+      !canUserAccessTicketChat({
+        viewerEmail: authResult.user.email || "",
+        viewerRole: authResult.user.role || "",
+        ticket,
+      })
+    ) {
+      return NextResponse.json(
+        { error: "Accès refusé à cette discussion" },
+        { status: 403 }
+      );
     }
     if (ticket.chat_status === "COMPLETE") {
       return NextResponse.json(
@@ -270,6 +300,19 @@ export async function PATCH(
     const ticket = await prisma.maintenanceTicket.findUnique({ where: { id } });
     if (!ticket) {
       return NextResponse.json({ error: "Discussion introuvable" }, { status: 404 });
+    }
+
+    if (
+      !canUserAccessTicketChat({
+        viewerEmail: authResult.user.email || "",
+        viewerRole: authResult.user.role || "",
+        ticket,
+      })
+    ) {
+      return NextResponse.json(
+        { error: "Accès refusé à cette discussion" },
+        { status: 403 }
+      );
     }
 
     const userEmail = (authResult.user.email || "").toLowerCase();
