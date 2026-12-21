@@ -28,11 +28,11 @@ import {
   Globe,
   Sparkles,
   Receipt,
-  Activity,
 } from "lucide-react";
 import GoCabLogo from "./GoCabLogo";
 import GarageIcon from "./icons/GarageIcon";
 import WhatsAppIcon from "./icons/WhatsAppIcon";
+import InDriveIcon from "./icons/InDriveIcon";
 
 export type SidebarTabType =
   | "my-space"
@@ -354,7 +354,7 @@ export default function GlassySidebar({
       {
         id: "indrive-perf",
         label: "inDrive Perf",
-        icon: Activity,
+        icon: InDriveIcon,
       },
       {
         id: "invoices",
