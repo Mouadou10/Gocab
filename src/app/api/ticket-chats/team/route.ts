@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/api-auth";
-import { isMehdiPlate } from "@/lib/fleet-managers";
+import { resolveVehicleFleetManager } from "@/lib/fleet-managers";
 import { getDefaultSignatureColorForAgent } from "@/lib/agent-avatar";
 
 export const dynamic = "force-dynamic";
@@ -44,6 +44,8 @@ export async function GET(request: Request) {
               status: true,
               assigned_driver_name: true,
               assigned_driver_phone: true,
+              assigned_supervisor: true,
+              assigned_collector: true,
             },
             orderBy: { plate_number: "asc" },
           })
@@ -98,7 +100,7 @@ export async function GET(request: Request) {
 
     const enrichedVehicles = vehicles
       .map((v) => {
-        const mehdi = isMehdiPlate(v.plate_number);
+        const mehdi = resolveVehicleFleetManager(v) === "mehdi elyattouti";
         const insuranceStep = activeInsuranceByVehicleId.get(v.id) || null;
         return {
           id: v.id,

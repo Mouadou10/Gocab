@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma, flushDatabaseSync } from "@/lib/prisma";
 import { touchSyncState } from "@/lib/sync";
 import { requireAuth } from "@/lib/api-auth";
-import { isMehdiPlate } from "@/lib/fleet-managers";
+import { resolveVehicleFleetManager } from "@/lib/fleet-managers";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +54,8 @@ async function resolveAutoParticipants(params: {
   plateNumber: string;
   ticketType: string;
   initiator: ChatParticipant;
+  assignedSupervisor?: string | null;
+  assignedCollector?: string | null;
 }): Promise<ChatParticipant[]> {
   const activeUsers = await prisma.user.findMany({
     where: { isActive: true },
@@ -67,12 +69,18 @@ async function resolveAutoParticipants(params: {
     ])
   );
 
-  const fleetMgrEmail = isMehdiPlate(params.plateNumber)
+  const isMehdi =
+    resolveVehicleFleetManager({
+      plate_number: params.plateNumber,
+      assigned_collector: params.assignedCollector,
+      assigned_supervisor: params.assignedSupervisor,
+    }) === "mehdi elyattouti";
+  const fleetMgrEmail = isMehdi
     ? "mehdi.elyattouti@gocab.io"
     : "mohamed.aziz@gocab.io";
   const fleetMgr: ChatParticipant = byEmail.get(fleetMgrEmail) || {
     email: fleetMgrEmail,
-    name: isMehdiPlate(params.plateNumber) ? "Mehdi Elyattouti" : "Mohamed Aziz",
+    name: isMehdi ? "Mehdi Elyattouti" : "Mohamed Aziz",
     role: "FLEET_PERF_MANAGER",
   };
 
@@ -220,6 +228,8 @@ export async function GET(request: Request) {
               adBlueLevelPct: true,
               assigned_driver_name: true,
               assigned_driver_phone: true,
+              assigned_supervisor: true,
+              assigned_collector: true,
               insurance_expiry_date: true,
               vignette_expiry_date: true,
               technical_inspection_expiry: true,
@@ -294,9 +304,10 @@ export async function GET(request: Request) {
               vin: veh.vin || "",
               status: veh.status,
               hub_city: veh.hub_city || "Casablanca",
-              fleet_manager_name: isMehdiPlate(veh.plate_number)
-                ? "Mehdi Elyattouti"
-                : "Mohamed Aziz",
+              fleet_manager_name:
+                resolveVehicleFleetManager(veh) === "mehdi elyattouti"
+                  ? "Mehdi Elyattouti"
+                  : "Mohamed Aziz",
               insurance_expiry_date: veh.insurance_expiry_date || null,
               vignette_expiry_date: veh.vignette_expiry_date || null,
               technical_inspection_expiry: veh.technical_inspection_expiry || null,
@@ -515,6 +526,8 @@ export async function POST(request: Request) {
           lastVidangeOdoKM: true,
           assigned_driver_name: true,
           assigned_driver_phone: true,
+          assigned_supervisor: true,
+          assigned_collector: true,
           insurance_expiry_date: true,
           vignette_expiry_date: true,
           technical_inspection_expiry: true,
@@ -575,12 +588,18 @@ export async function POST(request: Request) {
         { email: u.email.toLowerCase(), name: u.fullName || u.name || u.email, role: u.role },
       ])
     );
-    const fleetMgrEmail = isMehdiPlate(resolvedPlate)
+    const isMehdi =
+      resolveVehicleFleetManager({
+        plate_number: resolvedPlate,
+        assigned_collector: vehicle?.assigned_collector,
+        assigned_supervisor: vehicle?.assigned_supervisor,
+      }) === "mehdi elyattouti";
+    const fleetMgrEmail = isMehdi
       ? "mehdi.elyattouti@gocab.io"
       : "mohamed.aziz@gocab.io";
     const fleetMgr: ChatParticipant = byEmail.get(fleetMgrEmail) || {
       email: fleetMgrEmail,
-      name: isMehdiPlate(resolvedPlate) ? "Mehdi Elyattouti" : "Mohamed Aziz",
+      name: isMehdi ? "Mehdi Elyattouti" : "Mohamed Aziz",
       role: "FLEET_PERF_MANAGER",
     };
     const salma: ChatParticipant = byEmail.get(DEFAULT_COORDINATOR_EMAIL) || {
