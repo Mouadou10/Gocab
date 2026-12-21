@@ -20,9 +20,11 @@ import {
   VolumeX,
   Plus,
   UserPlus,
+  MapPin,
 } from "lucide-react";
 import { useLiveSync } from "@/context/LiveSyncContext";
 import NewTicketChatModal from "./NewTicketChatModal";
+import BonDeCommandeModal from "./BonDeCommandeModal";
 import AgentAvatarBadge from "./AgentAvatarBadge";
 import type { AgentAvatarConfig } from "@/lib/agent-avatar";
 import {
@@ -119,8 +121,10 @@ export default function FloatingTicketChatDock({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [salmaPanelOpen, setSalmaPanelOpen] = useState<Record<string, boolean>>({});
   const [bcFormByThread, setBcFormByThread] = useState<
-    Record<string, { garageId: string; rdv: string; price: string }>
+    Record<string, { garageId: string; rdv: string }>
   >({});
+  const [confirmingLocationId, setConfirmingLocationId] = useState<string | null>(null);
+  const [bcModalThreadId, setBcModalThreadId] = useState<string | null>(null);
   const [submittingBcId, setSubmittingBcId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [waSendingKey, setWaSendingKey] = useState<string | null>(null);
@@ -539,11 +543,9 @@ export default function FloatingTicketChatDock({
     if (existing) return existing;
     const match =
       garages.find((g) => g.service_types.includes(thread.ticket_type)) || garages[0];
-    const defPrice = match?.default_prices?.[thread.ticket_type];
     return {
-      garageId: match?.id || "",
-      rdv: "Demain à 10h00",
-      price: defPrice !== undefined ? String(defPrice) : "450",
+      garageId: thread.garage_id || match?.id || "",
+      rdv: thread.rdv_datetime || "Demain à 10h00",
     };
   };
 
@@ -622,9 +624,39 @@ export default function FloatingTicketChatDock({
     }
   };
 
-  const handleConfirmBc = async (thread: TicketChatThread) => {
+  const handleConfirmLocation = async (thread: TicketChatThread) => {
     const form = getBcForm(thread);
-    if (!form.garageId || submittingBcId === thread.id) return;
+    if (!form.garageId || confirmingLocationId === thread.id) return;
+    setConfirmingLocationId(thread.id);
+    try {
+      const res = await fetch(`/api/ticket-chats/${thread.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CONFIRM_GARAGE_LOCATION",
+          garage_id: form.garageId,
+          rdv_datetime: form.rdv || "Aujourd'hui",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erreur confirmation localisation");
+      setSalmaPanelOpen((prev) => ({ ...prev, [thread.id]: false }));
+      await fetchThreads();
+      notifyMutation("tickets");
+      showToast(`Localisation RDV envoyée (${data.garage_name})`);
+    } catch (err: any) {
+      showToast(err?.message || "Erreur localisation");
+    } finally {
+      setConfirmingLocationId(null);
+    }
+  };
+
+  const handleSaveBcFromModal = async (
+    thread: TicketChatThread,
+    savedBc: BonDeCommandeData
+  ) => {
+    if (submittingBcId === thread.id) return;
+    const form = getBcForm(thread);
     setSubmittingBcId(thread.id);
     try {
       const res = await fetch(`/api/ticket-chats/${thread.id}`, {
@@ -632,17 +664,18 @@ export default function FloatingTicketChatDock({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "CONFIRM_BC_VALIDATE",
-          garage_id: form.garageId,
-          rdv_datetime: form.rdv || "Aujourd'hui",
-          price_ttc: Number(form.price) || 0,
+          garage_id: form.garageId || thread.garage_id || "",
+          rdv_datetime: form.rdv || savedBc.execution_delay || "Aujourd'hui",
+          price_ttc: Number(savedBc.total_ttc) || 0,
+          bon_de_commande: savedBc,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Erreur création BC");
-      setSalmaPanelOpen((prev) => ({ ...prev, [thread.id]: false }));
+      setBcModalThreadId(null);
       await fetchThreads();
       notifyMutation("all");
-      showToast(`BC ${data.bc_number} confirmé !`);
+      showToast(`BC ${data.bc_number} créé !`);
     } catch (err: any) {
       showToast(err?.message || "Erreur BC");
     } finally {
@@ -725,8 +758,10 @@ export default function FloatingTicketChatDock({
     currentUserRole.toUpperCase() === "ADMIN";
   const isAdmin =
     isStrictAdmin || currentUserRole.toUpperCase() === "OPS_MANAGER";
-  // Strictly restricted to Salma only
-  const isSalma = userEmailLower === "salma.abouri@gocab.io";
+  // Enabled for Salma and Mouad
+  const isSalma =
+    userEmailLower === "salma.abouri@gocab.io" ||
+    userEmailLower === "mouad.koudia@gocab.io";
   const isFleetRole = [
     "ADMIN",
     "OPS_MANAGER",
@@ -801,12 +836,20 @@ export default function FloatingTicketChatDock({
 
   const activeThreads = threads.filter((t) => t.chat_status !== "COMPLETE");
   const openCount = activeThreads.length;
+  const bcModalThread = bcModalThreadId
+    ? threads.find((t) => t.id === bcModalThreadId) || null
+    : null;
+  const bcModalForm = bcModalThread ? getBcForm(bcModalThread) : null;
+  const bcModalGarage = bcModalForm?.garageId
+    ? garages.find((g) => g.id === bcModalForm.garageId) || null
+    : null;
 
   // For non-fleet roles, only show the dock when Admin has started a direct chat with them
   if (!isFleetRole && threads.length === 0 && openTabs.length === 0) return null;
   if (hideLauncherWhenOnFullPage && openTabs.length === 0) return null;
 
   return (
+    <>
     <div className="fixed bottom-0 right-4 z-[70] flex items-end gap-2.5 pointer-events-none">
       {toastMsg && (
         <div className="fixed bottom-16 right-5 z-[95] bg-slate-900 text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow-xl border border-slate-700 pointer-events-auto">
@@ -895,7 +938,7 @@ export default function FloatingTicketChatDock({
         const bcForm = getBcForm(thread);
         const isTeamChat = thread.ticket_type === "TEAM_CHAT";
         const showSalmaAccordion =
-          !isTeamChat && isSalma && (thread.chat_status === "START" || thread.chat_status === "PENDING");
+          !isTeamChat && isSalma && thread.chat_status !== "COMPLETE";
 
         return (
           <div
@@ -1184,37 +1227,50 @@ export default function FloatingTicketChatDock({
               })}
             </div>
 
-            {/* Salma Compact RDV + BC Drawer inside Floating Chat */}
+            {/* Salma / Mouad Separated Actions: 1. Localisation · 2. Créer BC */}
             {showSalmaAccordion && (
-              <div className="border-t border-slate-200 bg-indigo-50/70">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSalmaPanelOpen((prev) => ({ ...prev, [thread.id]: !prev[thread.id] }))
-                  }
-                  className="w-full px-3 py-1.5 flex items-center justify-between text-[11px] font-bold text-indigo-900 hover:bg-indigo-100/60"
-                >
-                  <span>🔧 Salma : Sélectionner Garage &amp; Créer BC</span>
-                  {salmaPanelOpen[thread.id] ? (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  )}
-                </button>
+              <div className="border-t border-slate-200 bg-slate-50">
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSalmaPanelOpen((prev) => ({ ...prev, [thread.id]: !prev[thread.id] }))
+                    }
+                    className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      salmaPanelOpen[thread.id]
+                        ? "bg-[#EA6A2B] text-white border-[#EA6A2B]"
+                        : "bg-orange-50 hover:bg-[#EA6A2B] hover:text-white text-[#EA6A2B] border-orange-200"
+                    }`}
+                  >
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    <span>Localisation</span>
+                    {salmaPanelOpen[thread.id] ? (
+                      <ChevronDown className="w-3 h-3 shrink-0" />
+                    ) : (
+                      <ChevronUp className="w-3 h-3 shrink-0" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submittingBcId === thread.id}
+                    onClick={() => setBcModalThreadId(thread.id)}
+                    className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#1C2536] hover:bg-slate-800 disabled:opacity-60 text-white text-[11px] font-bold transition cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span>{thread.bon_de_commande ? "Nouveau BC" : "Créer BC"}</span>
+                  </button>
+                </div>
                 {salmaPanelOpen[thread.id] && (
-                  <div className="px-3 pb-2.5 space-y-1.5 text-[11px]">
+                  <div className="px-2.5 pb-2.5 pt-1 space-y-1.5 text-[11px] bg-orange-50/50 border-t border-orange-100">
                     <select
                       value={bcForm.garageId}
                       onChange={(e) => {
                         const gId = e.target.value;
-                        const g = garages.find((x) => x.id === gId);
-                        const p = g?.default_prices?.[thread.ticket_type];
                         setBcFormByThread((prev) => ({
                           ...prev,
                           [thread.id]: {
                             ...bcForm,
                             garageId: gId,
-                            price: p !== undefined ? String(p) : bcForm.price,
                           },
                         }));
                       }}
@@ -1226,40 +1282,26 @@ export default function FloatingTicketChatDock({
                         </option>
                       ))}
                     </select>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <input
-                        value={bcForm.rdv}
-                        onChange={(e) =>
-                          setBcFormByThread((prev) => ({
-                            ...prev,
-                            [thread.id]: { ...bcForm, rdv: e.target.value },
-                          }))
-                        }
-                        placeholder="Demain 10h"
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1"
-                      />
-                      <input
-                        type="number"
-                        value={bcForm.price}
-                        onChange={(e) =>
-                          setBcFormByThread((prev) => ({
-                            ...prev,
-                            [thread.id]: { ...bcForm, price: e.target.value },
-                          }))
-                        }
-                        placeholder="MAD TTC"
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono"
-                      />
-                    </div>
+                    <input
+                      value={bcForm.rdv}
+                      onChange={(e) =>
+                        setBcFormByThread((prev) => ({
+                          ...prev,
+                          [thread.id]: { ...bcForm, rdv: e.target.value },
+                        }))
+                      }
+                      placeholder="Demain 10h"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1"
+                    />
                     <button
                       type="button"
-                      disabled={submittingBcId === thread.id}
-                      onClick={() => handleConfirmBc(thread)}
-                      className="w-full py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold"
+                      disabled={confirmingLocationId === thread.id || !bcForm.garageId}
+                      onClick={() => handleConfirmLocation(thread)}
+                      className="w-full py-1.5 rounded-lg bg-[#EA6A2B] hover:bg-[#D95B1E] disabled:opacity-60 text-white font-bold cursor-pointer"
                     >
-                      {submittingBcId === thread.id
-                        ? "Création BC..."
-                        : "Confirmer RDV + BC & Valider"}
+                      {confirmingLocationId === thread.id
+                        ? "Envoi..."
+                        : "📍 Envoyer Localisation Garage"}
                     </button>
                   </div>
                 )}
@@ -1468,5 +1510,28 @@ export default function FloatingTicketChatDock({
         }}
       />
     </div>
+    {isSalma && bcModalThread && (
+      <BonDeCommandeModal
+        key={bcModalThread.id}
+        isOpen={Boolean(bcModalThread)}
+        onClose={() => setBcModalThreadId(null)}
+        initialData={{
+          supplier_name: bcModalGarage?.name || bcModalThread.garage_name || "Hard Auto Services",
+          vehicle_make_model: bcModalThread.make_model || "Dacia Logan",
+          vehicle_plate: bcModalThread.plate_number,
+          vehicle_mileage:
+            bcModalThread.current_mileage > 0
+              ? `${bcModalThread.current_mileage.toLocaleString("fr-FR")} Km`
+              : "",
+          vehicle_vin: bcModalThread.vehicle_info?.vin || "",
+          execution_delay: bcModalForm?.rdv || "Aujourd'hui",
+          observations: bcModalGarage
+            ? `RDV: ${bcModalForm?.rdv || "Aujourd'hui"} · Contact: ${bcModalGarage.contact_name} (${bcModalGarage.contact_phone})`
+            : "",
+        }}
+        onSave={(savedBc) => handleSaveBcFromModal(bcModalThread, savedBc)}
+      />
+    )}
+    </>
   );
 }

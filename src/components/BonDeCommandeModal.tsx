@@ -490,7 +490,7 @@ export default function BonDeCommandeModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto bg-black/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-[110] pointer-events-auto flex items-center justify-center p-2 sm:p-4 overflow-y-auto bg-black/60 backdrop-blur-xs">
       {/* Main Modal Container */}
       <div className="relative w-full max-w-4xl bg-gray-100 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[96vh] bg-white">
         {/* Modal Top Bar (Screen only) */}
