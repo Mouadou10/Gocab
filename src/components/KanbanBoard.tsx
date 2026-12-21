@@ -81,6 +81,7 @@ const TicketChatMessenger = dynamic(retryDynamicImport(() => import("./TicketCha
 const GarageDirectoryView = dynamic(retryDynamicImport(() => import("./GarageDirectoryView")), { loading: ViewLoadingSkeleton });
 const FloatingTicketChatDock = dynamic(retryDynamicImport(() => import("./FloatingTicketChatDock")));
 const FleetPerformanceView = dynamic(retryDynamicImport(() => import("./FleetPerformanceView")), { loading: ViewLoadingSkeleton });
+const InDrivePerfView = dynamic(retryDynamicImport(() => import("./InDrivePerfView")), { loading: ViewLoadingSkeleton });
 const InvoicesHubView = dynamic(retryDynamicImport(() => import("./InvoicesHubView")), { loading: ViewLoadingSkeleton });
 const FieldSupervisorView = dynamic(retryDynamicImport(() => import("./FieldSupervisorView")), { loading: ViewLoadingSkeleton });
 const FieldMissionsView = dynamic(retryDynamicImport(() => import("./FieldMissionsView")), { loading: ViewLoadingSkeleton });
@@ -166,7 +167,7 @@ const ROLE_COLORS: Record<string, string> = {
   ADMIN:                 "bg-red-100 text-red-700",
 };
 
-type TabType = "my-space" | "dashboard" | "kpi-dashboard" | "leads" | "training" | "zakaria-onboarding" | "drivers" | "flagged-drivers" | "fleet" | "vehicle-ops" | "tickets" | "ticket-chats" | "garages" | "performance" | "invoices" | "field" | "field-missions" | "insurance" | "whatsapp" | "settings";
+type TabType = "my-space" | "dashboard" | "kpi-dashboard" | "leads" | "training" | "zakaria-onboarding" | "drivers" | "flagged-drivers" | "fleet" | "vehicle-ops" | "tickets" | "ticket-chats" | "garages" | "performance" | "indrive-perf" | "invoices" | "field" | "field-missions" | "insurance" | "whatsapp" | "settings";
 
 // Default Landing Page for each role on initial login
 const ROLE_DEFAULT_LANDING_TAB: Record<string, TabType> = {
@@ -357,6 +358,12 @@ export default function KanbanBoard() {
       !allowedTabs.includes("garages")
     ) {
       allowedTabs = [...allowedTabs, "garages"];
+    }
+    if (
+      ["ADMIN", "OPS_MANAGER", "FLEET_PERF_MANAGER", "FIELD_SUPERVISOR"].includes(userRole) &&
+      !allowedTabs.includes("indrive-perf")
+    ) {
+      allowedTabs = [...allowedTabs, "indrive-perf"];
     }
   }
 
@@ -2064,6 +2071,7 @@ export default function KanbanBoard() {
       "ticket-chats": "Ticket Messenger (Immat)",
       garages: "Annuaire Garages (Salma)",
       performance: t.perf || "Encaissements & Perf",
+      "indrive-perf": "inDrive Performance",
       invoices:
         language === "ar"
           ? "الفواتير والمصاريف"
@@ -2477,6 +2485,8 @@ export default function KanbanBoard() {
               setFloatingChatOpenRequest({ ticketId, nonce: Date.now() });
             }}
           />
+        ) : activeTab === "indrive-perf" ? (
+          <InDrivePerfView />
         ) : activeTab === "invoices" ? (
           <InvoicesHubView />
         ) : activeTab === "field" ? (

@@ -693,4 +693,30 @@ model TicketChatMessage {
   @@index([ticket_id, created_at])
 }
 
+/// Daily driver performance metrics synced from inDrive Fleet Management (inFleet).
+model InDriveDailyPerf {
+  id              String   @id @default(uuid())
+  dateKey         String   // "YYYY-MM-DD"
+  driverName      String
+  phoneSanitized  String   // e.g. "+212668041663"
+  phoneKey        String   // last 9 digits for resilient matching
+  plateNumber     String?
+  vehicleModel    String?
+  driverProfileId String?
+  vehicleId       String?
+  fleetManager    String?  // "Mehdi Elyattouti" | "Mohamed Aziz" | "Ahmed Elkabba"
+  trips           Int      @default(0) // Completed rides
+  orders          Int      @default(0) // Total orders
+  gmvMad          Float    @default(0) // Gross GMV MAD
+  netGmvMad       Float    @default(0) // Net Income / Net GMV MAD
+  supplyMinutes   Int      @default(0) // Exact online supply minutes (e.g. 10h 31m -> 631)
+  distanceKm      Float    @default(0) // Distance in km
+  updatedAt       DateTime @updatedAt
+
+  @@unique([dateKey, phoneKey])
+  @@index([dateKey])
+  @@index([fleetManager])
+  @@index([phoneKey])
+}
+
 

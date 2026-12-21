@@ -28,6 +28,7 @@ import {
   Globe,
   Sparkles,
   Receipt,
+  Activity,
 } from "lucide-react";
 import GoCabLogo from "./GoCabLogo";
 import GarageIcon from "./icons/GarageIcon";
@@ -48,6 +49,7 @@ export type SidebarTabType =
   | "ticket-chats"
   | "garages"
   | "performance"
+  | "indrive-perf"
   | "invoices"
   | "field"
   | "field-missions"
@@ -252,6 +254,12 @@ export default function GlassySidebar({
         en: "Collections & Ledgers",
         ru: "Сборы и Балансы",
       },
+      "indrive-perf": {
+        fr: "Performance inDrive",
+        ar: "أداء إندرايف",
+        en: "inDrive Performance",
+        ru: "Эффективность inDrive",
+      },
       invoices: {
         fr: "Facturation & Dépenses",
         ar: "الفواتير والمصاريف",
@@ -342,6 +350,11 @@ export default function GlassySidebar({
         id: "performance",
         label: t.perf || "Encaissements & Perf",
         icon: Wallet,
+      },
+      {
+        id: "indrive-perf",
+        label: "inDrive Perf",
+        icon: Activity,
       },
       {
         id: "invoices",

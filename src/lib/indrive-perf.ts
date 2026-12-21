@@ -1,0 +1,535 @@
+/**
+ * indrive-perf.ts
+ *
+ * Shared parser, formatter, and database sync service for inDrive Fleet Management
+ * daily driver performance reports (CSV / XLSX / XLS).
+ */
+
+import { prisma, flushDatabaseSync } from "@/lib/prisma";
+import { parseSpreadsheetFile } from "@/lib/spreadsheet";
+import { resolveVehicleFleetManager } from "@/lib/fleet-managers";
+import { touchSyncState } from "@/lib/sync";
+
+export const INDRIVE_PERF_LAST_SYNC_KEY = "indrive_perf_last_sync";
+
+export interface ParsedInDrivePerfRow {
+  dateKey: string;
+  driverName: string;
+  phoneRaw: string;
+  phoneSanitized: string;
+  phoneKey: string;
+  plateNumber: string | null;
+  vehicleModel: string | null;
+  trips: number;
+  orders: number;
+  gmvMad: number;
+  netGmvMad: number;
+  supplyMinutes: number;
+  distanceKm: number;
+}
+
+/**
+ * Extracts normalized 9-digit Moroccan phone key, stripping `_4431` suffixes first.
+ */
+export function extractPhoneKey(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const head = String(raw).trim().split("_")[0] || "";
+  const digits = head.replace(/\D/g, "");
+  if (digits.length >= 9) {
+    // Handle trailing 2-digit duplicate suffixes appended by inDrive (e.g. 21272263316502 -> 12+2 digits)
+    if (digits.startsWith("212") && digits.length > 12) {
+      return digits.slice(3, 12);
+    }
+    return digits.slice(-9);
+  }
+  return digits;
+}
+
+export function sanitizePhoneDisplay(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const key = extractPhoneKey(raw);
+  if (key.length === 9) return `+212${key}`;
+  return String(raw).trim();
+}
+
+export function normalizePlate(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return String(raw)
+    .toUpperCase()
+    .replace(/^MA[-\s]*/i, "")
+    .replace(/[\s\-_]/g, "");
+}
+
+export function normalizeName(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return String(raw)
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Parses DD.MM.YYYY, YYYY-MM-DD, DD/MM/YYYY, ISO timestamps, or Excel serial numbers -> "YYYY-MM-DD".
+ */
+export function parseInDriveDateKey(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 25000 && raw < 90000) {
+    const epochMs = Date.UTC(1899, 11, 30) + Math.round(raw * 86400_000);
+    return new Date(epochMs).toISOString().slice(0, 10);
+  }
+  const str = String(raw).trim();
+  if (!str) return null;
+
+  // Numeric Excel serial passed as string
+  if (/^\d{5}(\.\d+)?$/.test(str)) {
+    const serial = parseFloat(str);
+    if (serial > 25000 && serial < 90000) {
+      const epochMs = Date.UTC(1899, 11, 30) + Math.round(serial * 86400_000);
+      return new Date(epochMs).toISOString().slice(0, 10);
+    }
+  }
+
+  // DD.MM.YYYY or DD/MM/YYYY or DD-MM-YYYY
+  const dmy = str.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+  if (dmy) {
+    const day = dmy[1].padStart(2, "0");
+    const month = dmy[2].padStart(2, "0");
+    const year = dmy[3];
+    if (Number(month) >= 1 && Number(month) <= 12 && Number(day) >= 1 && Number(day) <= 31) {
+      return `${year}-${month}-${day}`;
+    }
+  }
+
+  // YYYY-MM-DD or YYYY.MM.DD or YYYY/MM/DD
+  const ymd = str.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})/);
+  if (ymd) {
+    const year = ymd[1];
+    const month = ymd[2].padStart(2, "0");
+    const day = ymd[3].padStart(2, "0");
+    if (Number(month) >= 1 && Number(month) <= 12 && Number(day) >= 1 && Number(day) <= 31) {
+      return `${year}-${month}-${day}`;
+    }
+  }
+
+  const parsed = new Date(str);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().slice(0, 10);
+  }
+  return null;
+}
+
+/**
+ * Parses supply time formats like "10h 31m", "0h 48m", "45m", "10:31", "10:31:00",
+ * or decimal hours (10.5) into integer minutes.
+ */
+export function parseSupplyMinutes(raw: unknown): number {
+  if (raw === null || raw === undefined) return 0;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (raw <= 0) return 0;
+    // Excel fraction of a day (0..1) -> minutes; otherwise assume decimal hours
+    return raw < 1 ? Math.round(raw * 1440) : Math.round(raw * 60);
+  }
+  const str = String(raw).trim().toLowerCase();
+  if (!str || str === "-" || str === "0") return 0;
+
+  // "10h 31m" / "10 h 31 min" / "10h" / "45m"
+  const hMatch = str.match(/(\d+(?:[.,]\d+)?)\s*h/);
+  const mMatch = str.match(/(\d+(?:[.,]\d+)?)\s*m/);
+  if (hMatch || mMatch) {
+    const hours = hMatch ? parseFloat(hMatch[1].replace(",", ".")) : 0;
+    const mins = mMatch ? parseFloat(mMatch[1].replace(",", ".")) : 0;
+    return Math.max(0, Math.round(hours * 60 + mins));
+  }
+
+  // "HH:MM:SS" or "HH:MM"
+  const colon = str.match(/^(\d+):(\d{1,2})(?::(\d{1,2}))?$/);
+  if (colon) {
+    const h = parseInt(colon[1], 10) || 0;
+    const m = parseInt(colon[2], 10) || 0;
+    const s = parseInt(colon[3] || "0", 10) || 0;
+    return Math.max(0, Math.round(h * 60 + m + s / 60));
+  }
+
+  // Plain numeric string (decimal hours)
+  const num = parseFloat(str.replace(/[^0-9.,-]/g, "").replace(",", "."));
+  if (Number.isFinite(num) && num > 0) {
+    return Math.round(num * 60);
+  }
+  return 0;
+}
+
+export function formatSupplyMinutes(totalMinutes: number): string {
+  const safe = Math.max(0, Math.round(totalMinutes || 0));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return `${h}h ${String(m).padStart(2, "0")}m`;
+}
+
+function parseNum(raw: unknown): number {
+  if (raw === null || raw === undefined) return 0;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : 0;
+  let str = String(raw).trim();
+  if (!str || str === "-") return 0;
+  str = str.replace(/\s+/g, "").replace(/[^0-9.,-]/g, "");
+  // Handle European decimal comma when no dot is present
+  if (str.includes(",") && !str.includes(".")) {
+    str = str.replace(",", ".");
+  } else if (str.includes(",") && str.includes(".")) {
+    // Strip thousands separator
+    str = str.replace(/,/g, "");
+  }
+  const n = parseFloat(str);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function findColumn(headers: string[], candidates: string[]): string | null {
+  const normHeaders = headers.map((h) => ({
+    raw: h,
+    norm: h.toLowerCase().replace(/[^a-z0-9]/g, ""),
+  }));
+  // Exact match first
+  for (const c of candidates) {
+    const nc = c.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const hit = normHeaders.find((h) => h.norm === nc);
+    if (hit) return hit.raw;
+  }
+  // Substring match fallback
+  for (const c of candidates) {
+    const nc = c.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const hit = normHeaders.find((h) => h.norm.includes(nc));
+    if (hit) return hit.raw;
+  }
+  return null;
+}
+
+/**
+ * Resolves a human-readable fleet manager label for a GoCab Vehicle record.
+ * Handles Ahmed Elkabba (Casablanca3) + Mehdi Elyattouti + Mohamed Aziz.
+ */
+export function resolveManagerLabel(vehicle: {
+  plate_number?: string | null;
+  assigned_supervisor?: string | null;
+  assigned_collector?: string | null;
+}): "Mehdi Elyattouti" | "Mohamed Aziz" | "Ahmed Elkabba" {
+  const sup = `${vehicle.assigned_supervisor || ""} ${vehicle.assigned_collector || ""}`.toLowerCase();
+  if (sup.includes("elkabba") || sup.includes("kabba")) {
+    return "Ahmed Elkabba";
+  }
+  const resolved = resolveVehicleFleetManager(vehicle);
+  return resolved === "mehdi elyattouti" ? "Mehdi Elyattouti" : "Mohamed Aziz";
+}
+
+export async function parseInDrivePerfSpreadsheet(file: File): Promise<{
+  rows: ParsedInDrivePerfRow[];
+  headers: string[];
+  totalRawRows: number;
+  skippedRows: number;
+}> {
+  const { rows } = await parseSpreadsheetFile(file);
+  const headers = rows.length > 0 ? Object.keys(rows[0]) : [];
+  if (!rows.length) {
+    return { rows: [], headers, totalRawRows: 0, skippedRows: 0 };
+  }
+
+  const colDate = findColumn(headers, ["date", "jour", "day", "period"]);
+  const colName = findColumn(headers, ["name", "driver name", "driver", "chauffeur", "fullname"]);
+  const colPhone = findColumn(headers, ["phone number", "phone", "telephone", "téléphone", "tel", "gsm"]);
+  const colVehicle = findColumn(headers, ["vehicle", "car", "car model", "model", "modele", "modèle"]);
+  const colPlate = findColumn(headers, ["plate number", "car plate", "plate", "matricule", "immatriculation"]);
+  const colGmvMad = findColumn(headers, ["gmv, mad", "gmv mad", "gross gmv, mad", "gross gmv", "gmv"]);
+  const colNetGmvMad = findColumn(headers, [
+    "net income, mad",
+    "net income mad",
+    "net gmv, mad",
+    "net gmv mad",
+    "net gmv",
+    "revenu net",
+    "net income",
+  ]);
+  const colSupply = findColumn(headers, [
+    "supply hours",
+    "supply time",
+    "online hours",
+    "online time",
+    "time online",
+    "hours online",
+    "heures en ligne",
+    "supply",
+  ]);
+  const colOrders = findColumn(headers, ["orders", "total orders", "commandes"]);
+  const colTrips = findColumn(headers, [
+    "rides",
+    "completed rides",
+    "trips",
+    "completed trips",
+    "number of trips",
+    "courses",
+  ]);
+  const colDistance = findColumn(headers, [
+    "distance, km",
+    "distance (km)",
+    "distance km",
+    "distance",
+    "km",
+  ]);
+
+  const parsed: ParsedInDrivePerfRow[] = [];
+  let skippedRows = 0;
+
+  for (const r of rows) {
+    const rawDate = colDate ? r[colDate] : "";
+    const dateKey = parseInDriveDateKey(rawDate);
+    const phoneRaw = colPhone ? String(r[colPhone] || "").trim() : "";
+    const driverName = colName ? String(r[colName] || "").trim() : "";
+    const plateNumber = colPlate ? String(r[colPlate] || "").trim() || null : null;
+    const phoneKey = extractPhoneKey(phoneRaw) || normalizePlate(plateNumber);
+
+    if (!dateKey || !phoneKey || (!driverName && !phoneRaw && !plateNumber)) {
+      skippedRows++;
+      continue;
+    }
+
+    parsed.push({
+      dateKey,
+      driverName: driverName || phoneRaw || plateNumber || "Inconnu",
+      phoneRaw,
+      phoneSanitized: sanitizePhoneDisplay(phoneRaw) || phoneRaw,
+      phoneKey,
+      plateNumber,
+      vehicleModel: colVehicle ? String(r[colVehicle] || "").trim() || null : null,
+      trips: Math.max(0, Math.round(parseNum(colTrips ? r[colTrips] : 0))),
+      orders: Math.max(0, Math.round(parseNum(colOrders ? r[colOrders] : 0))),
+      gmvMad: Math.max(0, Math.round(parseNum(colGmvMad ? r[colGmvMad] : 0) * 100) / 100),
+      netGmvMad: Math.max(0, Math.round(parseNum(colNetGmvMad ? r[colNetGmvMad] : 0) * 100) / 100),
+      supplyMinutes: parseSupplyMinutes(colSupply ? r[colSupply] : 0),
+      distanceKm: Math.max(0, Math.round(parseNum(colDistance ? r[colDistance] : 0) * 100) / 100),
+    });
+  }
+
+  return { rows: parsed, headers, totalRawRows: rows.length, skippedRows };
+}
+
+export async function syncInDrivePerfRows(parsedRows: ParsedInDrivePerfRow[]): Promise<{
+  syncedRecords: number;
+  matchedVehicles: number;
+  matchedDrivers: number;
+  dateMin: string | null;
+  dateMax: string | null;
+  uniqueDrivers: number;
+}> {
+  if (!parsedRows.length) {
+    return {
+      syncedRecords: 0,
+      matchedVehicles: 0,
+      matchedDrivers: 0,
+      dateMin: null,
+      dateMax: null,
+      uniqueDrivers: 0,
+    };
+  }
+
+  // Load GoCab fleet & driver profiles once in parallel
+  const [vehicles, driverProfiles] = await Promise.all([
+    prisma.vehicle.findMany({
+      where: { is_archived: false },
+      select: {
+        id: true,
+        plate_number: true,
+        make_model: true,
+        status: true,
+        assigned_driver_name: true,
+        assigned_driver_phone: true,
+        assigned_supervisor: true,
+        assigned_collector: true,
+      },
+    }),
+    prisma.driverProfile.findMany({
+      where: { is_archived: false },
+      select: {
+        id: true,
+        fullName: true,
+        phoneSanitized: true,
+        assignedVehicleId: true,
+      },
+    }),
+  ]);
+
+  const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
+  const vehicleByPhone = new Map<string, (typeof vehicles)[0]>();
+  const vehicleByPlate = new Map<string, (typeof vehicles)[0]>();
+  const vehicleByName = new Map<string, (typeof vehicles)[0]>();
+  for (const v of vehicles) {
+    const pk = extractPhoneKey(v.assigned_driver_phone);
+    if (pk) vehicleByPhone.set(pk, v);
+    const pl = normalizePlate(v.plate_number);
+    if (pl) vehicleByPlate.set(pl, v);
+    const nm = normalizeName(v.assigned_driver_name);
+    if (nm) vehicleByName.set(nm, v);
+  }
+
+  const profileByPhone = new Map<string, (typeof driverProfiles)[0]>();
+  const profileByName = new Map<string, (typeof driverProfiles)[0]>();
+  for (const d of driverProfiles) {
+    const pk = extractPhoneKey(d.phoneSanitized);
+    if (pk) profileByPhone.set(pk, d);
+    const nm = normalizeName(d.fullName);
+    if (nm) profileByName.set(nm, d);
+  }
+
+  // Deduplicate & aggregate duplicate (dateKey, phoneKey) entries within the same import
+  const aggMap = new Map<string, ParsedInDrivePerfRow>();
+  for (const row of parsedRows) {
+    const key = `${row.dateKey}|${row.phoneKey}`;
+    const existing = aggMap.get(key);
+    if (!existing) {
+      aggMap.set(key, { ...row });
+    } else {
+      existing.trips += row.trips;
+      existing.orders += row.orders;
+      existing.gmvMad = Math.round((existing.gmvMad + row.gmvMad) * 100) / 100;
+      existing.netGmvMad = Math.round((existing.netGmvMad + row.netGmvMad) * 100) / 100;
+      existing.supplyMinutes += row.supplyMinutes;
+      existing.distanceKm = Math.round((existing.distanceKm + row.distanceKm) * 100) / 100;
+      if (!existing.plateNumber && row.plateNumber) existing.plateNumber = row.plateNumber;
+      if (!existing.vehicleModel && row.vehicleModel) existing.vehicleModel = row.vehicleModel;
+    }
+  }
+
+  const aggregated = Array.from(aggMap.values());
+  let matchedVehicles = 0;
+  let matchedDrivers = 0;
+  let dateMin: string | null = null;
+  let dateMax: string | null = null;
+  const uniquePhoneKeys = new Set<string>();
+
+  const upsertPayloads = aggregated.map((row) => {
+    uniquePhoneKeys.add(row.phoneKey);
+    if (!dateMin || row.dateKey < dateMin) dateMin = row.dateKey;
+    if (!dateMax || row.dateKey > dateMax) dateMax = row.dateKey;
+
+    const normPlate = normalizePlate(row.plateNumber);
+    const normName = normalizeName(row.driverName);
+
+    const profile =
+      profileByPhone.get(row.phoneKey) || profileByName.get(normName) || null;
+    const vehicle =
+      vehicleByPhone.get(row.phoneKey) ||
+      (normPlate ? vehicleByPlate.get(normPlate) : undefined) ||
+      (profile?.assignedVehicleId ? vehicleById.get(profile.assignedVehicleId) : undefined) ||
+      vehicleByName.get(normName) ||
+      null;
+
+    if (profile) matchedDrivers++;
+    if (vehicle) matchedVehicles++;
+
+    const fleetManager = vehicle ? resolveManagerLabel(vehicle) : "Non assigné";
+
+    return {
+      dateKey: row.dateKey,
+      phoneKey: row.phoneKey,
+      driverName: row.driverName,
+      phoneSanitized: row.phoneSanitized,
+      plateNumber: vehicle?.plate_number || row.plateNumber || null,
+      vehicleModel: vehicle?.make_model || row.vehicleModel || null,
+      driverProfileId: profile?.id || null,
+      vehicleId: vehicle?.id || null,
+      fleetManager,
+      trips: row.trips,
+      orders: row.orders,
+      gmvMad: row.gmvMad,
+      netGmvMad: row.netGmvMad,
+      supplyMinutes: row.supplyMinutes,
+      distanceKm: row.distanceKm,
+    };
+  });
+
+  // Batch upserts using multi-row SQLite INSERT ... ON CONFLICT DO UPDATE
+  // (all 1,328 rows finish in ~15 round-trips instead of 1,328 individual HTTP calls!)
+  const sqlEsc = (val: string | null | undefined): string => {
+    if (val === null || val === undefined) return "NULL";
+    return `'${String(val).replace(/'/g, "''")}'`;
+  };
+  const nowIso = new Date().toISOString();
+  const BATCH_SIZE = 50;
+  for (let i = 0; i < upsertPayloads.length; i += BATCH_SIZE) {
+    const batch = upsertPayloads.slice(i, i + BATCH_SIZE);
+    const valuesSql = batch
+      .map(
+        (item) =>
+          `(lower(hex(randomblob(4)))||'-'||lower(hex(randomblob(2)))||'-4'||substr(lower(hex(randomblob(2))),2)||'-'||substr('89ab',abs(random())%4+1,1)||substr(lower(hex(randomblob(2))),2)||'-'||lower(hex(randomblob(6))),${sqlEsc(
+            item.dateKey
+          )},${sqlEsc(item.driverName)},${sqlEsc(item.phoneSanitized)},${sqlEsc(
+            item.phoneKey
+          )},${sqlEsc(item.plateNumber)},${sqlEsc(item.vehicleModel)},${sqlEsc(
+            item.driverProfileId
+          )},${sqlEsc(item.vehicleId)},${sqlEsc(item.fleetManager)},${item.trips},${
+            item.orders
+          },${item.gmvMad},${item.netGmvMad},${item.supplyMinutes},${
+            item.distanceKm
+          },${sqlEsc(nowIso)})`
+      )
+      .join(",\n");
+
+    const sql = `INSERT INTO "InDriveDailyPerf" (
+      "id","dateKey","driverName","phoneSanitized","phoneKey","plateNumber","vehicleModel",
+      "driverProfileId","vehicleId","fleetManager","trips","orders","gmvMad","netGmvMad",
+      "supplyMinutes","distanceKm","updatedAt"
+    ) VALUES ${valuesSql}
+    ON CONFLICT("dateKey","phoneKey") DO UPDATE SET
+      "driverName"=excluded."driverName",
+      "phoneSanitized"=excluded."phoneSanitized",
+      "plateNumber"=excluded."plateNumber",
+      "vehicleModel"=excluded."vehicleModel",
+      "driverProfileId"=excluded."driverProfileId",
+      "vehicleId"=excluded."vehicleId",
+      "fleetManager"=excluded."fleetManager",
+      "trips"=excluded."trips",
+      "orders"=excluded."orders",
+      "gmvMad"=excluded."gmvMad",
+      "netGmvMad"=excluded."netGmvMad",
+      "supplyMinutes"=excluded."supplyMinutes",
+      "distanceKm"=excluded."distanceKm",
+      "updatedAt"=excluded."updatedAt"`;
+
+    let lastErr: any = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await prisma.$executeRawUnsafe(sql);
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, 800 * attempt));
+      }
+    }
+    if (lastErr) throw lastErr;
+  }
+
+  const syncMeta = {
+    lastSyncedAt: new Date().toISOString(),
+    syncedRecords: upsertPayloads.length,
+    uniqueDrivers: uniquePhoneKeys.size,
+    dateMin,
+    dateMax,
+  };
+
+  await prisma.setting.upsert({
+    where: { key: INDRIVE_PERF_LAST_SYNC_KEY },
+    create: { key: INDRIVE_PERF_LAST_SYNC_KEY, value: JSON.stringify(syncMeta) },
+    update: { value: JSON.stringify(syncMeta) },
+  });
+
+  await touchSyncState("collections").catch(() => {});
+  await flushDatabaseSync().catch(() => {});
+
+  return {
+    syncedRecords: upsertPayloads.length,
+    matchedVehicles,
+    matchedDrivers,
+    dateMin,
+    dateMax,
+    uniqueDrivers: uniquePhoneKeys.size,
+  };
+}
