@@ -18,12 +18,27 @@ async function main() {
 
   const ledgers = await prisma.paymentLedger.findMany({
     where: { paymentDate: { gte: startOfDay, lte: endOfDay } },
-    include: { driver: { select: { id: true, fullName: true, phoneSanitized: true } } },
+    include: {
+      driver: {
+        select: {
+          id: true,
+          fullName: true,
+          phoneSanitized: true,
+          assignedVehicleId: true,
+          is_archived: true,
+        },
+      },
+    },
   });
+
+  // Sort ascending so active assigned drivers always win in lookup maps
+  const ledgerPriority = (l: (typeof ledgers)[0]) =>
+    l.driver.is_archived ? 0 : l.driver.assignedVehicleId ? 2 : 1;
+  const sortedLedgers = [...ledgers].sort((a, b) => ledgerPriority(a) - ledgerPriority(b));
 
   const byName = new Map<string, (typeof ledgers)[0]>();
   const byPhone = new Map<string, (typeof ledgers)[0]>();
-  for (const l of ledgers) {
+  for (const l of sortedLedgers) {
     byName.set(l.driver.fullName.toLowerCase().replace(/\s+/g, " ").trim(), l);
     const p = (l.driver.phoneSanitized || "").replace(/\D/g, "").slice(-9);
     if (p) byPhone.set(p, l);

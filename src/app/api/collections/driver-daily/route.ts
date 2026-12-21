@@ -23,6 +23,7 @@ import {
   computePositiveCollectionDelta,
   computeDriverRangeTargetAndCollection,
   computeWeeklyCollectionMetrics,
+  isTransactionVerifiedRow,
 } from "@/lib/collection-logic";
 
 const gDriverDailyCache = globalThis as unknown as {
@@ -323,30 +324,30 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      // Check payments in range (count all positive increases: evening - morning > 0)
-      const clearedTodayMAD = driver.payments.reduce((sum, p) => {
-        if (
-          p.morningBalance !== null &&
-          p.morningBalance !== undefined &&
-          p.eveningBalance !== null &&
-          p.eveningBalance !== undefined
-        ) {
-          return sum + computePositiveCollectionDelta(p.morningBalance, p.eveningBalance, p.clearedMAD || 0);
-        }
-        return sum + (p.clearedMAD || 0);
-      }, 0);
-      const isPaidToday = expectedTodayMAD > 0 ? clearedTodayMAD >= expectedTodayMAD : clearedTodayMAD > 0;
-
-      // Option 2 Target & Main vs Positive-Start Separation:
+      // Option 2 Target & Main vs Positive-Start Separation (single source of truth):
       const driverColRes = computeDriverRangeTargetAndCollection({
         rows: driver.payments,
         contractType: contract,
         isMultiDay: isRange,
       });
 
-      const morningDebt = driver.payments.length > 0 ? driverColRes.targetMAD : expectedTodayMAD;
+      const actualPaidMAD =
+        driver.payments.length > 0
+          ? Math.round((driverColRes.mainCollectedMAD + driverColRes.positiveStartCollectedMAD) * 100) / 100
+          : 0;
       const mainClearedForDriver =
-        driver.payments.length > 0 ? driverColRes.mainCollectedMAD : clearedTodayMAD;
+        driver.payments.length > 0 ? driverColRes.mainCollectedMAD : 0;
+      const morningDebt = isRange
+        ? driver.payments.length > 0
+          ? driverColRes.targetMAD
+          : expectedTodayMAD
+        : hasMorningCsv
+        ? driver.payments.length > 0
+          ? driverColRes.targetMAD
+          : 0
+        : expectedTodayMAD;
+      const isPaidToday =
+        actualPaidMAD > 0 && (expectedTodayMAD > 0 ? actualPaidMAD >= expectedTodayMAD : true);
 
       // Current arrears: reflects latest balance (evening if uploaded, morning if uploaded, else driver profile)
       let currentArrears = driver.currentArrearsMAD;
@@ -430,8 +431,10 @@ export async function GET(request: NextRequest) {
         expectedTodayMAD: isRange ? morningDebt : expectedTodayMAD,
         morningTargetMAD: morningDebt,
         clearedTodayMAD: mainClearedForDriver,
+        paidAmountMAD: actualPaidMAD,
         positiveStartBalanceMAD: driverColRes.positiveStartBalanceMAD,
         positiveStartCollectedMAD: driverColRes.positiveStartCollectedMAD,
+        isTransactionVerified: driver.payments.some((p) => isTransactionVerifiedRow(p)),
         isPaidToday,
         isExcludedFromMainCollection: false,
         morningBalance: (latestPayment?.morningBalance ?? firstPayment?.morningBalance) ?? null,
@@ -512,6 +515,7 @@ export async function GET(request: NextRequest) {
       let posClrMAD = 0;
       let arrMAD = 0;
       let redCount = 0;
+      let paidDriversCount = 0;
       for (const d of subset) {
         if (!d.isExcludedFromMainCollection) {
           mDebt += d.morningTargetMAD ?? 0;
@@ -521,12 +525,14 @@ export async function GET(request: NextRequest) {
         posClrMAD += d.positiveStartCollectedMAD || 0;
         arrMAD += d.currentArrearsMAD || 0;
         if (d.isCriticalRed) redCount++;
+        if ((d.paidAmountMAD ?? 0) > 0) paidDriversCount++;
       }
-      // In range mode, target = sum of (days worked with car Mon-Sat * 300 MAD)
-      const effTarget = isRange ? expMAD : (hasMorningCsv && mDebt > 0 ? mDebt : expMAD);
+      // Single-day with morning CSV: strictly the sum of every driver's morning debt
+      const effTarget = isRange ? expMAD : hasMorningCsv ? mDebt : expMAD;
       return {
         vehicleCount: totalVehicles,
         driverCount: subset.length,
+        paidDriversCount,
         targetMAD: effTarget,
         clearedMAD: clrMAD,
         positiveStartCollectedMAD: Math.round(posClrMAD),
@@ -555,6 +561,10 @@ export async function GET(request: NextRequest) {
     let subMorningTargetMAD = 0;
     let subExpectedContractMAD = 0;
     let subClearedTodayMAD = 0;
+    let subPositiveStartBalanceMAD = 0;
+    let subPositiveStartCollectedMAD = 0;
+    let subPositiveStartDriversCount = 0;
+    let subPaidDriversCount = 0;
     let subArrearsAllMAD = 0;
     let subCriticalRedCount = 0;
 
@@ -564,16 +574,26 @@ export async function GET(request: NextRequest) {
         subExpectedContractMAD += d.expectedTodayMAD || 0;
         subClearedTodayMAD += d.clearedTodayMAD || 0;
       }
+      const posBal = d.positiveStartBalanceMAD || 0;
+      const posClr = d.positiveStartCollectedMAD || 0;
+      if (posBal > 0 || posClr > 0) {
+        subPositiveStartBalanceMAD += posBal;
+        subPositiveStartCollectedMAD += posClr;
+        subPositiveStartDriversCount++;
+      }
+      if ((d.paidAmountMAD ?? 0) > 0) {
+        subPaidDriversCount++;
+      }
       subArrearsAllMAD += d.currentArrearsMAD || 0;
       if (d.isCriticalRed) subCriticalRedCount++;
     }
 
-    // In range mode, target = sum of (days worked with car Mon-Sat * 300 MAD)
+    // Single-day with morning CSV: strictly the sum of every driver's morning debt
     const effectiveTargetMAD = isRange
       ? subExpectedContractMAD
-      : (hasMorningCsv && subMorningTargetMAD > 0
-        ? subMorningTargetMAD
-        : subExpectedContractMAD);
+      : hasMorningCsv
+      ? subMorningTargetMAD
+      : subExpectedContractMAD;
     const remainingToCollectMAD = Math.max(0, effectiveTargetMAD - subClearedTodayMAD);
     const target60PercentMAD = Math.round(effectiveTargetMAD * 0.6);
     const collectionPercentage =
@@ -601,11 +621,11 @@ export async function GET(request: NextRequest) {
         totalExpectedTodayMAD: effectiveTargetMAD,
         totalMorningTargetMAD: effectiveTargetMAD,
         totalClearedTodayMAD: subClearedTodayMAD,
-        positiveStartBalanceMAD: weeklyCollectionSummary.positiveStartBalanceMAD,
-        positiveStartCollectedMAD: weeklyCollectionSummary.positiveStartCollectedMAD,
-        positiveStartDriversCount: weeklyCollectionSummary.positiveStartDriversCount,
-        consolidatedCollectedMAD:
-          subClearedTodayMAD + weeklyCollectionSummary.positiveStartCollectedMAD,
+        paidDriversCount: subPaidDriversCount,
+        positiveStartBalanceMAD: Math.round(subPositiveStartBalanceMAD),
+        positiveStartCollectedMAD: Math.round(subPositiveStartCollectedMAD),
+        positiveStartDriversCount: subPositiveStartDriversCount,
+        consolidatedCollectedMAD: Math.round(subClearedTodayMAD + subPositiveStartCollectedMAD),
         remainingToCollectMAD,
         totalArrearsAllMAD: subArrearsAllMAD,
         unassignedArrearsMAD,

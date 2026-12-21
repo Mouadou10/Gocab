@@ -31,16 +31,64 @@ async function main() {
   const file = new File([buffer], "transactions.xlsx");
   const { rows } = await parseSpreadsheetFile(file);
 
-  const drivers = await prisma.driverProfile.findMany({
-    select: { id: true, fullName: true, phoneSanitized: true, contractType: true },
-  });
+  const startRange = new Date(`${fromDate}T00:00:00.000Z`);
+  const endRange = new Date(`${toDate}T23:59:59.999Z`);
 
+  const [drivers, existingLedgers] = await Promise.all([
+    prisma.driverProfile.findMany({
+      select: {
+        id: true,
+        fullName: true,
+        phoneSanitized: true,
+        contractType: true,
+        assignedVehicleId: true,
+        is_archived: true,
+      },
+    }),
+    prisma.paymentLedger.findMany({
+      where: { paymentDate: { gte: startRange, lte: endRange } },
+    }),
+  ]);
+
+  // Sort ascending by priority so the highest-priority profile ALWAYS wins in lookup maps:
+  //   0 = archived, 1 = active without vehicle, 2 = active with assigned vehicle
+  const driverPriority = (d: (typeof drivers)[0]) =>
+    d.is_archived ? 0 : d.assignedVehicleId ? 2 : 1;
+
+  const sortedDrivers = [...drivers].sort((a, b) => driverPriority(a) - driverPriority(b));
+  const driverById = new Map<string, (typeof drivers)[0]>();
   const byName = new Map<string, (typeof drivers)[0]>();
   const byPhone = new Map<string, (typeof drivers)[0]>();
-  for (const d of drivers) {
-    byName.set(d.fullName.toLowerCase().replace(/\s+/g, " ").trim(), d);
+  for (const d of sortedDrivers) {
+    driverById.set(d.id, d);
+    const normN = d.fullName.toLowerCase().replace(/\s+/g, " ").trim();
+    if (normN) byName.set(normN, d);
     const p = (d.phoneSanitized || "").replace(/\D/g, "").slice(-9);
     if (p) byPhone.set(p, d);
+  }
+
+  const ledgerByKey = new Map<string, (typeof existingLedgers)[0]>();
+  const ledgerDriverByNameDate = new Map<string, (typeof drivers)[0]>();
+  const ledgerDriverByPhoneDate = new Map<string, (typeof drivers)[0]>();
+  for (const l of existingLedgers) {
+    const dKey = new Date(l.paymentDate).toISOString().split("T")[0];
+    ledgerByKey.set(`${l.driverId}|${dKey}`, l);
+    const drv = driverById.get(l.driverId);
+    if (!drv) continue;
+    const normN = drv.fullName.toLowerCase().replace(/\s+/g, " ").trim();
+    const ph = (drv.phoneSanitized || "").replace(/\D/g, "").slice(-9);
+    if (normN) {
+      const prev = ledgerDriverByNameDate.get(`${normN}|${dKey}`);
+      if (!prev || driverPriority(drv) >= driverPriority(prev)) {
+        ledgerDriverByNameDate.set(`${normN}|${dKey}`, drv);
+      }
+    }
+    if (ph) {
+      const prev = ledgerDriverByPhoneDate.get(`${ph}|${dKey}`);
+      if (!prev || driverPriority(drv) >= driverPriority(prev)) {
+        ledgerDriverByPhoneDate.set(`${ph}|${dKey}`, drv);
+      }
+    }
   }
 
   // Group by driverId|dateKey
@@ -55,6 +103,7 @@ async function main() {
     lastBalance: number | null;
   };
   const aggMap = new Map<string, DayAgg>();
+  const datesWithTx = new Set<string>();
 
   const RENT_DEBIT_CATS = new Set(["rent_payment", "rent_leasing_payment", "leasing_payment"]);
 
@@ -62,6 +111,7 @@ async function main() {
     const createdAt = String(r["Created at"] || r["Created At"] || "").trim();
     const dateKey = createdAt.slice(0, 10);
     if (!dateKey || dateKey < fromDate || dateKey > toDate) continue;
+    datesWithTx.add(dateKey);
 
     const type = String(r["Type"] || "").toLowerCase().trim();
     const cat = String(r["Category"] || "").toLowerCase().trim();
@@ -71,9 +121,18 @@ async function main() {
       ? Number(String(r["Balance"]).replace(/[^0-9.-]/g, ""))
       : null;
     const driverName = String(r["Driver"] || "").replace(/\s+/g, " ").trim();
+    const normName = driverName.toLowerCase();
     const phone = String(r["Phone Number"] || "").replace(/\D/g, "").slice(-9);
 
-    const driver = byName.get(driverName.toLowerCase()) || (phone ? byPhone.get(phone) : undefined);
+    // Prefer active assigned driver; fallback to driver who already has a ledger on that date
+    const activeMatch = byName.get(normName) || (phone ? byPhone.get(phone) : undefined);
+    const ledgerMatch =
+      ledgerDriverByNameDate.get(`${normName}|${dateKey}`) ||
+      (phone ? ledgerDriverByPhoneDate.get(`${phone}|${dateKey}`) : undefined);
+    const driver =
+      activeMatch && driverPriority(activeMatch) === 2
+        ? activeMatch
+        : ledgerMatch || activeMatch;
     if (!driver) continue;
 
     const key = `${driver.id}|${dateKey}`;
@@ -107,63 +166,104 @@ async function main() {
     aggMap.set(key, entry);
   }
 
-  const startRange = new Date(`${fromDate}T00:00:00.000Z`);
-  const endRange = new Date(`${toDate}T23:59:59.999Z`);
-  const existingLedgers = await prisma.paymentLedger.findMany({
-    where: { paymentDate: { gte: startRange, lte: endRange } },
-  });
-
-  const ledgerByKey = new Map<string, (typeof existingLedgers)[0]>();
-  for (const l of existingLedgers) {
-    const dKey = new Date(l.paymentDate).toISOString().split("T")[0];
-    ledgerByKey.set(`${l.driverId}|${dKey}`, l);
-  }
-
   let updatedCount = 0;
   let createdCount = 0;
+  let reconciledZeroCount = 0;
   let totalCashinMAD = 0;
   let totalDebitRentMAD = 0;
   let totalBailMAD = 0;
+  const paidDriversByDate: Record<string, { paidDrivers: number; cashinMAD: number }> = {};
+
+  const writeTasks: Array<() => Promise<void>> = [];
 
   for (const agg of aggMap.values()) {
     totalCashinMAD += agg.cashinMAD;
     totalDebitRentMAD += agg.debitRentMAD;
     totalBailMAD += agg.bailMAD;
 
+    if (!paidDriversByDate[agg.dateKey]) {
+      paidDriversByDate[agg.dateKey] = { paidDrivers: 0, cashinMAD: 0 };
+    }
+    if (agg.cashinMAD > 0) {
+      paidDriversByDate[agg.dateKey].paidDrivers += 1;
+      paidDriversByDate[agg.dateKey].cashinMAD += Math.round(agg.cashinMAD);
+    }
+
     const existing = ledgerByKey.get(`${agg.driverId}|${agg.dateKey}`);
     if (existing) {
       const nextExpected = agg.debitRentMAD > 0 ? agg.debitRentMAD : existing.expectedMAD;
-      const nextEvening = agg.lastBalance !== null ? agg.lastBalance : existing.eveningBalance;
-      await prisma.paymentLedger.update({
-        where: { id: existing.id },
-        data: {
-          expectedMAD: nextExpected,
-          clearedMAD: agg.cashinMAD,
-          calculatedDelta: agg.cashinMAD,
-          eveningBalance: nextEvening,
-          notes: `Transactions Flotte (${agg.cashinCount} cashin = ${agg.cashinMAD} MAD${
-            agg.debitRentMAD > 0 ? `, loyer = ${agg.debitRentMAD} MAD` : ""
-          }${agg.bailMAD > 0 ? `, caution = ${agg.bailMAD} MAD` : ""})`,
-        },
+      // Preserve exact evening export balance if present; otherwise fill from transaction snapshot
+      const nextEvening =
+        existing.eveningBalance !== null && existing.eveningBalance !== undefined
+          ? existing.eveningBalance
+          : agg.lastBalance;
+      const nextNotes = `Transactions Flotte (${agg.cashinCount} cashin = ${agg.cashinMAD} MAD${
+        agg.debitRentMAD > 0 ? `, loyer = ${agg.debitRentMAD} MAD` : ""
+      }${agg.bailMAD > 0 ? `, caution = ${agg.bailMAD} MAD` : ""})`;
+      writeTasks.push(async () => {
+        await prisma.paymentLedger.update({
+          where: { id: existing.id },
+          data: {
+            expectedMAD: nextExpected,
+            clearedMAD: agg.cashinMAD,
+            calculatedDelta: agg.cashinMAD,
+            eveningBalance: nextEvening,
+            notes: nextNotes,
+          },
+        });
+        updatedCount++;
       });
-      updatedCount++;
     } else if (agg.cashinMAD > 0 || agg.debitRentMAD > 0) {
-      await prisma.paymentLedger.create({
-        data: {
-          driverId: agg.driverId,
-          paymentDate: new Date(`${agg.dateKey}T12:00:00.000Z`),
-          expectedMAD: agg.debitRentMAD > 0 ? agg.debitRentMAD : 300,
-          clearedMAD: agg.cashinMAD,
-          calculatedDelta: agg.cashinMAD,
-          arrearsMAD: agg.lastBalance !== null && agg.lastBalance < 0 ? Math.abs(agg.lastBalance) : 0,
-          morningBalance:
-            agg.lastBalance !== null ? agg.lastBalance - agg.cashinMAD + agg.debitRentMAD : null,
-          eveningBalance: agg.lastBalance,
-          notes: `Transactions Flotte (${agg.cashinCount} cashin = ${agg.cashinMAD} MAD)`,
-        },
+      writeTasks.push(async () => {
+        await prisma.paymentLedger.create({
+          data: {
+            driverId: agg.driverId,
+            paymentDate: new Date(`${agg.dateKey}T12:00:00.000Z`),
+            expectedMAD: agg.debitRentMAD > 0 ? agg.debitRentMAD : 300,
+            clearedMAD: agg.cashinMAD,
+            calculatedDelta: agg.cashinMAD,
+            arrearsMAD: agg.lastBalance !== null && agg.lastBalance < 0 ? Math.abs(agg.lastBalance) : 0,
+            morningBalance:
+              agg.lastBalance !== null ? agg.lastBalance - agg.cashinMAD + agg.debitRentMAD : null,
+            eveningBalance: agg.lastBalance,
+            notes: `Transactions Flotte (${agg.cashinCount} cashin = ${agg.cashinMAD} MAD)`,
+          },
+        });
+        createdCount++;
       });
-      createdCount++;
     }
+  }
+
+  // Reconcile unpaid drivers on every date covered by transactions export to exactly 0 cashin
+  const AUTO_NOTES_RE = /^(Solde initial|Rapprochement|Transactions Flotte|Recovered from|Ajusté via)/i;
+  for (const existing of existingLedgers) {
+    const dKey = new Date(existing.paymentDate).toISOString().split("T")[0];
+    if (!datesWithTx.has(dKey)) continue;
+    if (aggMap.has(`${existing.driverId}|${dKey}`)) continue;
+    if (existing.notes && !AUTO_NOTES_RE.test(existing.notes.trim())) continue;
+    if (
+      existing.clearedMAD !== 0 ||
+      existing.calculatedDelta !== 0 ||
+      existing.notes !== "Transactions Flotte (0 cashin = 0 MAD)"
+    ) {
+      writeTasks.push(async () => {
+        await prisma.paymentLedger.update({
+          where: { id: existing.id },
+          data: {
+            clearedMAD: 0,
+            calculatedDelta: 0,
+            notes: "Transactions Flotte (0 cashin = 0 MAD)",
+          },
+        });
+        reconciledZeroCount++;
+      });
+    }
+  }
+
+  // Execute with bounded concurrency (chunks of 10) for fast Turso sync
+  const CHUNK_SIZE = 10;
+  for (let i = 0; i < writeTasks.length; i += CHUNK_SIZE) {
+    await Promise.all(writeTasks.slice(i, i + CHUNK_SIZE).map((fn) => fn()));
   }
 
   await touchSyncState("collections");
@@ -178,9 +278,11 @@ async function main() {
         matchedDriverDays: aggMap.size,
         updatedCount,
         createdCount,
+        reconciledZeroCount,
         totalCashinMAD: Math.round(totalCashinMAD),
         totalDebitRentMAD: Math.round(totalDebitRentMAD),
         totalBailMAD: Math.round(totalBailMAD),
+        paidDriversByDate,
       },
       null,
       2

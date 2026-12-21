@@ -32,6 +32,15 @@ export function toUtcDateKey(date: Date | string): string {
   return d.toISOString().split("T")[0];
 }
 
+export function isTransactionVerifiedRow(row: { notes?: string | null }): boolean {
+  return (
+    typeof row.notes === "string" &&
+    /^(Transactions Flotte|Recovered from Fleet Transactions|Ajusté via Transactions Flotte)/i.test(
+      row.notes.trim()
+    )
+  );
+}
+
 export interface LedgerRowLike {
   driverId: string;
   paymentDate: Date | string;
@@ -40,6 +49,7 @@ export interface LedgerRowLike {
   morningBalance?: number | null;
   eveningBalance?: number | null;
   calculatedDelta?: number | null;
+  notes?: string | null;
 }
 
 export interface DriverLike {
@@ -69,22 +79,27 @@ export function computeDriverRangeTargetAndCollection<T extends LedgerRowLike>(p
     (a, b) => new Date(a.paymentDate).getTime() - new Date(b.paymentDate).getTime()
   );
 
-  const rowDelta = (r: T) =>
-    r.morningBalance !== null &&
-    r.morningBalance !== undefined &&
-    r.eveningBalance !== null &&
-    r.eveningBalance !== undefined
+  const rowDelta = (r: T) => {
+    if (isTransactionVerifiedRow(r)) {
+      return Math.max(0, Math.round((Number(r.clearedMAD) || 0) * 100) / 100);
+    }
+    return r.morningBalance !== null &&
+      r.morningBalance !== undefined &&
+      r.eveningBalance !== null &&
+      r.eveningBalance !== undefined
       ? computePositiveCollectionDelta(r.morningBalance, r.eveningBalance, Number(r.clearedMAD) || 0)
       : Number(r.clearedMAD) ||
-        (Number(r.calculatedDelta) && Number(r.calculatedDelta) > 0 ? Number(r.calculatedDelta) : 0);
+          (Number(r.calculatedDelta) && Number(r.calculatedDelta) > 0 ? Number(r.calculatedDelta) : 0);
+  };
 
   if (!isMultiDay) {
     const r = sorted[0];
-    const mb = Number(r.morningBalance) || 0;
+    const hasMorningBal = r.morningBalance !== null && r.morningBalance !== undefined;
+    const mb = hasMorningBal ? Number(r.morningBalance) : 0;
     const dow = new Date(r.paymentDate).getUTCDay();
     const delta = rowDelta(r);
 
-    if (mb > 0) {
+    if (hasMorningBal && mb > 0) {
       return {
         targetMAD: 0,
         mainCollectedMAD: 0,
@@ -104,7 +119,7 @@ export function computeDriverRangeTargetAndCollection<T extends LedgerRowLike>(p
         : 0;
 
     return {
-      targetMAD: mb < 0 ? Math.abs(mb) : dayFallback,
+      targetMAD: hasMorningBal ? (mb < 0 ? Math.abs(mb) : 0) : dayFallback,
       mainCollectedMAD: delta,
       positiveStartBalanceMAD: 0,
       positiveStartCollectedMAD: 0,
@@ -121,17 +136,21 @@ export function computeDriverRangeTargetAndCollection<T extends LedgerRowLike>(p
 
   const firstRow = sorted[0];
   const firstDateKey = toUtcDateKey(firstRow.paymentDate);
-  const firstMb = Number(firstRow.morningBalance) || 0;
+  const hasFirstMb = firstRow.morningBalance !== null && firstRow.morningBalance !== undefined;
+  const firstMb = hasFirstMb ? Number(firstRow.morningBalance) : 0;
   const firstDow = new Date(firstRow.paymentDate).getUTCDay();
 
-  if (firstMb > 0) {
-    hasPositiveStart = true;
-    positiveStartBalanceMAD = firstMb;
-  } else if (firstMb < 0) {
-    // Opening arrears / Monday charge already reflected in Day 1 morningBalance
-    targetMAD += Math.abs(firstMb);
+  if (hasFirstMb) {
+    if (firstMb > 0) {
+      hasPositiveStart = true;
+      positiveStartBalanceMAD = firstMb;
+    } else if (firstMb < 0) {
+      // Opening arrears / Monday charge already reflected in Day 1 morningBalance
+      targetMAD += Math.abs(firstMb);
+    }
+    // When firstMb === 0, opening debt is strictly 0 (no synthetic fallback added)
   } else {
-    // Day 1 morningBalance === 0
+    // Only use contract fallback when Day 1 morningBalance is completely missing
     if (contract === "WEEKLY") {
       if (firstDow === 1) targetMAD += 1800;
     } else if (firstDow >= 1 && firstDow <= 6) {

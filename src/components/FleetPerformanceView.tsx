@@ -76,7 +76,12 @@ interface DriverDailyItem {
   consecutiveUnpaidDays: number;
   isCriticalRed: boolean;
   expectedTodayMAD: number;
+  morningTargetMAD?: number;
   clearedTodayMAD: number;
+  paidAmountMAD?: number;
+  positiveStartBalanceMAD?: number;
+  positiveStartCollectedMAD?: number;
+  isTransactionVerified?: boolean;
   isPaidToday: boolean;
   morningBalance?: number | null;
   eveningBalance?: number | null;
@@ -100,6 +105,7 @@ interface ManagerInfo {
 interface PortfolioStats {
   vehicleCount: number;
   driverCount: number;
+  paidDriversCount?: number;
   targetMAD: number;
   clearedMAD: number;
   positiveStartCollectedMAD?: number;
@@ -120,6 +126,7 @@ interface PortfolioStats {
 
 interface DailySummary {
   totalDrivers: number;
+  paidDriversCount?: number;
   totalExpectedTodayMAD: number;
   totalMorningTargetMAD?: number;
   totalClearedTodayMAD: number;
@@ -503,7 +510,7 @@ export default function FleetPerformanceView({
     fetchAbortRef.current = controller;
 
     // Instant SWR hydration from sessionStorage while fresh data loads
-    const swrKey = `gocab_collections_swr_v2_${startDate}_${endDate}_${selectedManager}`;
+    const swrKey = `gocab_collections_swr_v3_${startDate}_${endDate}_${selectedManager}`;
     if (typeof window !== "undefined") {
       try {
         const rawSwr = sessionStorage.getItem(swrKey);
@@ -517,7 +524,11 @@ export default function FleetPerformanceView({
             const initInputs: Record<string, number> = {};
             for (const d of cached.drivers) {
               initInputs[d.id] =
-                d.clearedTodayMAD !== undefined && d.clearedTodayMAD !== null ? d.clearedTodayMAD : 0;
+                d.paidAmountMAD !== undefined && d.paidAmountMAD !== null
+                  ? d.paidAmountMAD
+                  : d.clearedTodayMAD !== undefined && d.clearedTodayMAD !== null
+                  ? d.clearedTodayMAD
+                  : 0;
             }
             setPaymentInputs(initInputs);
           }
@@ -542,9 +553,9 @@ export default function FleetPerformanceView({
         // Clean up any stale 67190 / 46930 / 68140 / 59790 entries from localStorage
         if (typeof window !== "undefined") {
           try {
-            const rawCache = localStorage.getItem(`gocab_collections_fullcache_v2_${endDate}`);
+            const rawCache = localStorage.getItem(`gocab_collections_fullcache_v3_${endDate}`);
             if (rawCache && (rawCache.includes("67190") || rawCache.includes("46930") || rawCache.includes("68140") || rawCache.includes("59790"))) {
-              localStorage.removeItem(`gocab_collections_fullcache_v2_${endDate}`);
+              localStorage.removeItem(`gocab_collections_fullcache_v3_${endDate}`);
             }
           } catch (e) {}
         }
@@ -552,7 +563,7 @@ export default function FleetPerformanceView({
         // Resilient client-side caching: only for single-day views! Range queries should not pollute or read single-day cache
         if (!isRangeMode && data.summary?.hasMorningCsv && !isStaleServerSeed && typeof window !== "undefined") {
           try {
-            localStorage.setItem(`gocab_collections_fullcache_v2_${endDate}`, JSON.stringify(data));
+            localStorage.setItem(`gocab_collections_fullcache_v3_${endDate}`, JSON.stringify(data));
           } catch (e) {}
         }
 
@@ -567,7 +578,7 @@ export default function FleetPerformanceView({
             let recovered = false;
             if (typeof window !== "undefined") {
               try {
-                const rawCache = localStorage.getItem(`gocab_collections_fullcache_v2_${endDate}`);
+                const rawCache = localStorage.getItem(`gocab_collections_fullcache_v3_${endDate}`);
                 if (rawCache) {
                   const cached = JSON.parse(rawCache);
                   if (cached?.summary?.totalMorningTargetMAD === 59790) {
@@ -834,11 +845,15 @@ export default function FleetPerformanceView({
           } catch {}
         }
 
-        // Pre-populate input values with cleared amounts
+        // Pre-populate input values with exact paid amounts (from transactions when synced)
         const initialInputs: Record<string, number> = {};
         for (const d of data.drivers) {
           initialInputs[d.id] =
-            d.clearedTodayMAD !== undefined && d.clearedTodayMAD !== null ? d.clearedTodayMAD : 0;
+            d.paidAmountMAD !== undefined && d.paidAmountMAD !== null
+              ? d.paidAmountMAD
+              : d.clearedTodayMAD !== undefined && d.clearedTodayMAD !== null
+              ? d.clearedTodayMAD
+              : 0;
         }
         setPaymentInputs(initialInputs);
       }
@@ -1072,12 +1087,21 @@ export default function FleetPerformanceView({
       const target = (p?.targetMAD !== undefined && p.targetMAD > 0)
         ? p.targetMAD
         : filteredDrivers.reduce((acc, d) => {
-            const mDebt = d.morningBalance !== null && d.morningBalance !== undefined ? Math.abs(Math.min(0, d.morningBalance)) : (d.expectedTodayMAD || 300);
+            const mDebt =
+              d.morningTargetMAD !== undefined
+                ? d.morningTargetMAD
+                : d.morningBalance !== null && d.morningBalance !== undefined
+                ? Math.abs(Math.min(0, d.morningBalance))
+                : 0;
             return acc + mDebt;
           }, 0);
       const cleared = p?.clearedMAD !== undefined
         ? p.clearedMAD
         : filteredDrivers.reduce((acc, d) => acc + (d.clearedTodayMAD || 0), 0);
+      const paidDriversCount =
+        p?.paidDriversCount !== undefined
+          ? p.paidDriversCount
+          : filteredDrivers.filter((d) => (d.paidAmountMAD ?? d.clearedTodayMAD ?? 0) > 0).length;
       const remaining = p?.remainingMAD !== undefined ? p.remainingMAD : Math.max(0, target - cleared);
       const arrears = p?.arrearsMAD !== undefined
         ? p.arrearsMAD
@@ -1093,6 +1117,7 @@ export default function FleetPerformanceView({
         managerName: "Mehdi Elyattouti",
         target,
         cleared,
+        paidDriversCount,
         positiveCollected: p?.positiveStartCollectedMAD ?? 0,
         consolidatedCollected: p?.consolidatedCollectedMAD ?? cleared,
         remaining,
@@ -1115,12 +1140,21 @@ export default function FleetPerformanceView({
       const target = (p?.targetMAD !== undefined && p.targetMAD > 0)
         ? p.targetMAD
         : filteredDrivers.reduce((acc, d) => {
-            const mDebt = d.morningBalance !== null && d.morningBalance !== undefined ? Math.abs(Math.min(0, d.morningBalance)) : (d.expectedTodayMAD || 300);
+            const mDebt =
+              d.morningTargetMAD !== undefined
+                ? d.morningTargetMAD
+                : d.morningBalance !== null && d.morningBalance !== undefined
+                ? Math.abs(Math.min(0, d.morningBalance))
+                : 0;
             return acc + mDebt;
           }, 0);
       const cleared = p?.clearedMAD !== undefined
         ? p.clearedMAD
         : filteredDrivers.reduce((acc, d) => acc + (d.clearedTodayMAD || 0), 0);
+      const paidDriversCount =
+        p?.paidDriversCount !== undefined
+          ? p.paidDriversCount
+          : filteredDrivers.filter((d) => (d.paidAmountMAD ?? d.clearedTodayMAD ?? 0) > 0).length;
       const remaining = p?.remainingMAD !== undefined ? p.remainingMAD : Math.max(0, target - cleared);
       const arrears = p?.arrearsMAD !== undefined
         ? p.arrearsMAD
@@ -1136,6 +1170,7 @@ export default function FleetPerformanceView({
         managerName: "Mohamed Aziz",
         target,
         cleared,
+        paidDriversCount,
         positiveCollected: p?.positiveStartCollectedMAD ?? 0,
         consolidatedCollected: p?.consolidatedCollectedMAD ?? cleared,
         remaining,
@@ -1155,6 +1190,10 @@ export default function FleetPerformanceView({
     // 3. Global Fleet Selected (ALL - 101 Vehicles)
     const target = summary?.totalMorningTargetMAD || summary?.totalExpectedTodayMAD || 0;
     const cleared = summary?.totalClearedTodayMAD || 0;
+    const paidDriversCount =
+      summary?.paidDriversCount !== undefined
+        ? summary.paidDriversCount
+        : filteredDrivers.filter((d) => (d.paidAmountMAD ?? d.clearedTodayMAD ?? 0) > 0).length;
     const remaining = summary?.remainingToCollectMAD ?? Math.max(0, target - cleared);
     const arrears = summary?.totalArrearsAllMAD || 0;
     const redCount = summary?.criticalRedCount || 0;
@@ -1166,6 +1205,7 @@ export default function FleetPerformanceView({
       managerName: "Flotte Complète",
       target,
       cleared,
+      paidDriversCount,
       positiveCollected: summary?.positiveStartCollectedMAD ?? 0,
       consolidatedCollected: summary?.consolidatedCollectedMAD ?? cleared,
       remaining,
@@ -1787,15 +1827,22 @@ export default function FleetPerformanceView({
                     : `${pct.toFixed(1)}% / 50–60% (Cibles: 85% · 95%)`}
                 </span>
               </div>
-              <p className="text-2xl font-black text-emerald-600 mt-1">
-                {cleared > 0 || hasCsv || isRangeMode ? (
-                  <>
-                    {cleared.toLocaleString()} <span className="text-xs font-normal text-gray-500">MAD</span>
-                  </>
-                ) : (
-                  <span className="text-gray-300 font-extrabold">—</span>
+              <div className="flex items-center justify-between gap-2 mt-1 flex-wrap">
+                <p className="text-2xl font-black text-emerald-600">
+                  {cleared > 0 || hasCsv || isRangeMode ? (
+                    <>
+                      {cleared.toLocaleString()} <span className="text-xs font-normal text-gray-500">MAD</span>
+                    </>
+                  ) : (
+                    <span className="text-gray-300 font-extrabold">—</span>
+                  )}
+                </p>
+                {(hasCsv || isRangeMode || activeKPIs.paidDriversCount > 0) && (
+                  <span className="text-3xs font-black px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                    ✓ {activeKPIs.paidDriversCount} {activeKPIs.paidDriversCount <= 1 ? "chauffeur payé" : "chauffeurs payés"}
+                  </span>
                 )}
-              </p>
+              </div>
               <div className="relative w-full h-2.5 bg-gray-100 rounded-full mt-2 overflow-hidden">
                 {/* 50%–60% Goal Zone Markers, 85% Weekly Target Marker & 95% Monthly Target Marker */}
                 <div className="absolute left-[50%] top-0 bottom-0 w-0.5 bg-amber-500 z-10" title="Seuil Min 50%" />
@@ -2458,6 +2505,8 @@ export default function FleetPerformanceView({
                   const currentInputValue =
                     paymentInputs[driver.id] !== undefined
                       ? paymentInputs[driver.id]
+                      : driver.paidAmountMAD !== undefined && driver.paidAmountMAD !== null
+                      ? driver.paidAmountMAD
                       : driver.clearedTodayMAD !== undefined && driver.clearedTodayMAD !== null
                       ? driver.clearedTodayMAD
                       : 0;
@@ -2596,30 +2645,37 @@ export default function FleetPerformanceView({
                       <td className="py-4 px-4 text-center">
                         {isRangeMode ? (
                           <div className="flex flex-col items-center justify-center gap-1">
-                            <span
-                              className={`font-mono font-bold text-xs px-2.5 py-1 rounded-xl border ${
-                                driver.isPaidToday
-                                  ? "bg-emerald-50 text-emerald-900 border-emerald-300 font-black"
-                                  : driver.clearedTodayMAD > 0
-                                  ? "bg-amber-50 text-amber-900 border-amber-200 font-bold"
-                                  : "bg-gray-100 text-gray-500 border-gray-200"
-                              }`}
-                            >
-                              {driver.clearedTodayMAD.toLocaleString()} DH
-                            </span>
-                            {driver.expectedTodayMAD > 0 && (
-                              <span className="text-3xs text-gray-500 font-medium">
-                                {driver.clearedTodayMAD >= driver.expectedTodayMAD ? (
-                                  <span className="text-emerald-700 font-bold">✓ 100% encaissé</span>
-                                ) : driver.clearedTodayMAD > 0 ? (
-                                  <span>
-                                    {Math.round((driver.clearedTodayMAD / driver.expectedTodayMAD) * 100)}% encaissé
+                            {(() => {
+                              const rowPaid = driver.paidAmountMAD ?? driver.clearedTodayMAD ?? 0;
+                              return (
+                                <>
+                                  <span
+                                    className={`font-mono font-bold text-xs px-2.5 py-1 rounded-xl border ${
+                                      driver.isPaidToday
+                                        ? "bg-emerald-50 text-emerald-900 border-emerald-300 font-black"
+                                        : rowPaid > 0
+                                        ? "bg-amber-50 text-amber-900 border-amber-200 font-bold"
+                                        : "bg-gray-100 text-gray-500 border-gray-200"
+                                    }`}
+                                  >
+                                    {rowPaid.toLocaleString()} DH
                                   </span>
-                                ) : (
-                                  <span className="text-red-500">0% encaissé</span>
-                                )}
-                              </span>
-                            )}
+                                  {driver.expectedTodayMAD > 0 && (
+                                    <span className="text-3xs text-gray-500 font-medium">
+                                      {rowPaid >= driver.expectedTodayMAD ? (
+                                        <span className="text-emerald-700 font-bold">✓ 100% encaissé</span>
+                                      ) : rowPaid > 0 ? (
+                                        <span>
+                                          {Math.round((rowPaid / driver.expectedTodayMAD) * 100)}% encaissé
+                                        </span>
+                                      ) : (
+                                        <span className="text-red-500">0% encaissé</span>
+                                      )}
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
                             {(driver.morningBalance !== null || driver.eveningBalance !== null) && (
                               <div className="text-3xs font-mono text-gray-500 bg-gray-100/80 px-2 py-0.5 rounded-md flex items-center gap-1">
                                 <span>Matin: {driver.morningBalance ?? "-"}</span>
