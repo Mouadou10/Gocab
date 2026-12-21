@@ -44,6 +44,7 @@ const SERVICE_OPTIONS = [
   { key: "Repair", label: "🔧 Petite Réparation" },
   { key: "Pneumatiques", label: "🛞 Pneumatiques" },
   { key: "Freinage", label: "🛑 Freinage & Batterie" },
+  { key: "Vitres", label: "🪟 Les Vitres" },
 ];
 
 export default function GarageDirectoryView() {
@@ -512,7 +513,13 @@ export default function GarageDirectoryView() {
                         key={st}
                         className="text-[11px] px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 font-medium"
                       >
-                        {st === "AdBleu" ? "AdBlue" : st === "Repair" ? "Réparation" : st}
+                        {st === "AdBleu"
+                          ? "AdBlue"
+                          : st === "Repair"
+                          ? "Réparation"
+                          : st === "Vitres"
+                          ? "Les Vitres"
+                          : st}
                       </span>
                     ))}
                   </div>
