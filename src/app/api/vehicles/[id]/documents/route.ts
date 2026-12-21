@@ -11,7 +11,7 @@ export interface VehicleDocument {
   name: string;
   fileUrl: string;
   fileType: string;
-  category: "CARTE_GRISE" | "ASSURANCE" | "VISITE_TECHNIQUE" | "VIGNETTE" | "AUTORISATION" | "ATTESTATION" | "PHOTOS_VEHICULE" | "REPARATION" | "AUTRE";
+  category: "CARTE_GRISE" | "ASSURANCE" | "VISITE_TECHNIQUE" | "VIGNETTE" | "AUTORISATION" | "ATTESTATION" | "PHOTOS_VEHICULE" | "REPARATION" | "FACTURE" | "AUTRE";
   size?: number | null;
   author?: string | null;
   created_at: string;
@@ -133,7 +133,7 @@ export async function POST(
     }).catch(() => {});
 
     for (const addedDoc of docsToAdd) {
-      if (addedDoc.category === "REPARATION" || addedDoc.category === "ASSURANCE") {
+      if (addedDoc.category === "FACTURE") {
         await syncExternalFactureToInvoice({
           sourceType: "VEHICLE_DOC",
           sourceId: id,
@@ -141,8 +141,8 @@ export async function POST(
           vehicleId: id,
           plateNumber: vehicle.plate_number,
           driverName: vehicle.assigned_driver_name || null,
-          category: addedDoc.category === "ASSURANCE" ? "ASSURANCE" : "REPARATION",
-          description: `Document ${addedDoc.category}: ${addedDoc.name}`,
+          category: "REPARATION",
+          description: `Facture véhicule: ${addedDoc.name}`,
           amountMad: 0,
           invoiceDate: addedDoc.created_at,
           paymentStatus: "UNPAID",

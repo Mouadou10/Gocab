@@ -28,7 +28,7 @@ export interface VehicleDocument {
   name: string;
   fileUrl: string;
   fileType: string;
-  category: "CARTE_GRISE" | "ASSURANCE" | "VISITE_TECHNIQUE" | "VIGNETTE" | "AUTORISATION" | "ATTESTATION" | "PHOTOS_VEHICULE" | "REPARATION" | "AUTRE";
+  category: "CARTE_GRISE" | "ASSURANCE" | "VISITE_TECHNIQUE" | "VIGNETTE" | "AUTORISATION" | "ATTESTATION" | "PHOTOS_VEHICULE" | "REPARATION" | "FACTURE" | "AUTRE";
   size?: number | null;
   author?: string | null;
   created_at: string;
@@ -42,7 +42,8 @@ export const VEHICLE_DOC_CATEGORIES = [
   { id: "AUTORISATION", label: "Autorisation Circulation", icon: "📜", badgeColor: "bg-purple-50 text-purple-700 border-purple-200" },
   { id: "ATTESTATION", label: "Attestation / Contrat", icon: "📝", badgeColor: "bg-teal-50 text-teal-700 border-teal-200" },
   { id: "PHOTOS_VEHICULE", label: "Photos du Véhicule", icon: "📸", badgeColor: "bg-rose-50 text-rose-700 border-rose-200" },
-  { id: "REPARATION", label: "Devis / Facture Garage", icon: "🔧", badgeColor: "bg-orange-50 text-orange-700 border-orange-200" },
+  { id: "REPARATION", label: "Devis / Réparation", icon: "🔧", badgeColor: "bg-orange-50 text-orange-700 border-orange-200" },
+  { id: "FACTURE", label: "Facture", icon: "🧾", badgeColor: "bg-lime-50 text-lime-800 border-lime-200" },
   { id: "AUTRE", label: "Autre Document", icon: "📁", badgeColor: "bg-slate-100 text-slate-700 border-slate-200" },
 ] as const;
 

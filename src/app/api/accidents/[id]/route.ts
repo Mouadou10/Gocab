@@ -677,7 +677,7 @@ export async function PATCH(req: Request, context: any) {
         },
       });
 
-      if (newDoc.category === "FACTURE" || newDoc.category === "DEVIS") {
+      if (newDoc.category === "FACTURE") {
         await syncExternalFactureToInvoice({
           sourceType: "ACCIDENT_CLAIM",
           sourceId: id,
@@ -685,8 +685,8 @@ export async function PATCH(req: Request, context: any) {
           vehicleId: currentClaim.vehicle_id,
           plateNumber: updatedClaim.vehicle?.plate_number || "INCONNU",
           driverName: currentClaim.driver_name || updatedClaim.vehicle?.assigned_driver_name || null,
-          category: newDoc.category === "DEVIS" ? "REPARATION" : "ASSURANCE",
-          description: `${newDoc.category === "DEVIS" ? "Devis" : "Facture sinistre"}: ${newDoc.name}`,
+          category: "ASSURANCE",
+          description: `Facture sinistre: ${newDoc.name}`,
           amountMad: 0,
           invoiceDate: newDoc.created_at,
           paymentStatus: "UNPAID",
