@@ -16,6 +16,11 @@ import {
 import GarageIcon from "./icons/GarageIcon";
 import { useLiveSync } from "@/context/LiveSyncContext";
 
+export interface GarageContact {
+  name: string;
+  phone: string;
+}
+
 export interface ServiceGarageItem {
   id: string;
   name: string;
@@ -26,6 +31,7 @@ export interface ServiceGarageItem {
   contact_name: string;
   contact_phone: string;
   contact_phones?: string[];
+  contacts?: GarageContact[];
   default_prices: Record<string, number>;
   notes: string;
   is_active: boolean;
@@ -52,8 +58,7 @@ export default function GarageDirectoryView() {
   const [city, setCity] = useState("Casablanca");
   const [address, setAddress] = useState("");
   const [mapsUrl, setMapsUrl] = useState("");
-  const [contactName, setContactName] = useState("");
-  const [contactPhones, setContactPhones] = useState<string[]>([""]);
+  const [contacts, setContacts] = useState<GarageContact[]>([{ name: "", phone: "" }]);
   const [notes, setNotes] = useState("");
   const [selectedServices, setSelectedServices] = useState<string[]>(["Vidange"]);
 
@@ -83,8 +88,7 @@ export default function GarageDirectoryView() {
     setCity("Casablanca");
     setAddress("");
     setMapsUrl("");
-    setContactName("");
-    setContactPhones([""]);
+    setContacts([{ name: "", phone: "" }]);
     setNotes("");
     setSelectedServices(["Vidange"]);
   };
@@ -95,30 +99,45 @@ export default function GarageDirectoryView() {
     setCity(g.city || "Casablanca");
     setAddress(g.address);
     setMapsUrl(g.maps_url || "");
-    setContactName(g.contact_name);
-    const parsedPhones = g.contact_phones?.length
-      ? g.contact_phones
-      : (g.contact_phone || "")
-          .split(/\s*\/\s*/)
-          .map((p) => p.trim())
-          .filter(Boolean);
-    setContactPhones(parsedPhones.length ? parsedPhones : [""]);
+    if (g.contacts?.length) {
+      setContacts(g.contacts.map((c) => ({ name: c.name || "", phone: c.phone || "" })));
+    } else {
+      const phones = g.contact_phones?.length
+        ? g.contact_phones
+        : (g.contact_phone || "")
+            .split(/\s*\/\s*/)
+            .map((p) => p.trim())
+            .filter(Boolean);
+      const rawNames = (g.contact_name || "")
+        .split(/\s*\/\s*/)
+        .map((n) => n.trim());
+      const defaultName = rawNames.find(Boolean) || "";
+      const paired = phones.length
+        ? phones.map((phone, idx) => ({
+            name: rawNames[idx] !== undefined ? rawNames[idx] || defaultName : defaultName,
+            phone,
+          }))
+        : [{ name: defaultName, phone: "" }];
+      setContacts(paired);
+    }
     setNotes(g.notes || "");
     setSelectedServices(g.service_types?.length ? g.service_types : ["Vidange"]);
     setErrorMsg(null);
     setSuccessMsg(null);
   };
 
-  const updatePhoneAt = (idx: number, val: string) => {
-    setContactPhones((prev) => prev.map((p, i) => (i === idx ? val : p)));
+  const updateContactAt = (idx: number, field: "name" | "phone", val: string) => {
+    setContacts((prev) =>
+      prev.map((c, i) => (i === idx ? { ...c, [field]: val } : c))
+    );
   };
 
-  const addPhoneField = () => {
-    setContactPhones((prev) => [...prev, ""]);
+  const addContactRow = () => {
+    setContacts((prev) => [...prev, { name: "", phone: "" }]);
   };
 
-  const removePhoneAt = (idx: number) => {
-    setContactPhones((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)));
+  const removeContactAt = (idx: number) => {
+    setContacts((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)));
   };
 
   const toggleService = (key: string) => {
@@ -131,22 +150,33 @@ export default function GarageDirectoryView() {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
-    const cleanPhones = Array.from(
-      new Set(contactPhones.map((p) => p.trim()).filter(Boolean))
-    );
-    if (!name.trim() || !address.trim() || !contactName.trim() || cleanPhones.length === 0) {
-      setErrorMsg("Veuillez renseigner le nom, l'adresse, la personne à contacter et au moins un téléphone.");
+    const cleanContacts = contacts
+      .map((c) => ({ name: c.name.trim(), phone: c.phone.trim() }))
+      .filter((c) => c.phone.length > 0);
+    if (
+      !name.trim() ||
+      !address.trim() ||
+      cleanContacts.length === 0 ||
+      !cleanContacts[0].name
+    ) {
+      setErrorMsg("Veuillez renseigner le nom, l'adresse et au moins un contact (nom & téléphone).");
       return;
     }
+    const primaryName = cleanContacts[0].name;
+    const normalizedContacts = cleanContacts.map((c) => ({
+      name: c.name || primaryName,
+      phone: c.phone,
+    }));
 
     const payload = {
       name: name.trim(),
       city: city.trim() || "Casablanca",
       address: address.trim(),
       maps_url: mapsUrl.trim(),
-      contact_name: contactName.trim(),
-      contact_phone: cleanPhones.join(" / "),
-      contact_phones: cleanPhones,
+      contacts: normalizedContacts,
+      contact_name: normalizedContacts.map((c) => c.name).join(" / "),
+      contact_phone: normalizedContacts.map((c) => c.phone).join(" / "),
+      contact_phones: normalizedContacts.map((c) => c.phone),
       notes: notes.trim(),
       service_types: selectedServices.length ? selectedServices : ["Vidange"],
       default_prices: {},
@@ -301,58 +331,66 @@ export default function GarageDirectoryView() {
               />
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label className="block font-semibold text-slate-700">
-                  Téléphone(s) Garage *
+                  Contacts sur place (Nom &amp; Téléphone) *
                 </label>
                 <button
                   type="button"
-                  onClick={addPhoneField}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold text-[11px] transition cursor-pointer"
+                  onClick={addContactRow}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold text-[11px] transition cursor-pointer shrink-0"
                 >
                   <Plus className="w-3 h-3" />
-                  Ajouter un numéro
+                  Ajouter un contact
                 </button>
               </div>
               <div className="space-y-2">
-                {contactPhones.map((phoneVal, idx) => (
-                  <div key={idx} className="flex items-center gap-1.5">
+                {contacts.map((contact, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-2.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        {idx === 0 ? "Contact principal *" : `Contact #${idx + 1}`}
+                      </span>
+                      {contacts.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeContactAt(idx)}
+                          title="Supprimer ce contact"
+                          className="p-1 rounded-lg hover:bg-rose-100 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                     <input
-                      value={phoneVal}
-                      onChange={(e) => updatePhoneAt(idx, e.target.value)}
+                      value={contact.name}
+                      onChange={(e) => updateContactAt(idx, "name", e.target.value)}
+                      required={idx === 0}
+                      placeholder={
+                        idx === 0
+                          ? "Ex: M. Karim (Chef d'atelier)"
+                          : "Nom du contact (ex: M. Youssef)"
+                      }
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <input
+                      value={contact.phone}
+                      onChange={(e) => updateContactAt(idx, "phone", e.target.value)}
                       required={idx === 0}
                       placeholder={
                         idx === 0
                           ? "+212 661-..."
-                          : "Autre numéro (ex: +212 6...)"
+                          : "Numéro de téléphone (ex: +212 6...)"
                       }
-                      className="flex-1 rounded-xl border border-slate-200 px-3 py-2 font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
-                    {contactPhones.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removePhoneAt(idx)}
-                        title="Supprimer ce numéro"
-                        className="p-2 rounded-xl border border-slate-200 hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-600 transition cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </div>
                 ))}
               </div>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Personne à demander sur place *</label>
-              <input
-                value={contactName}
-                onChange={(e) => setContactName(e.target.value)}
-                required
-                placeholder="Ex: M. Karim (Chef d'atelier)"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900"
-              />
             </div>
 
             <div>
@@ -484,39 +522,55 @@ export default function GarageDirectoryView() {
                       <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
                       <span>{g.address}</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span className="font-medium text-slate-800">{g.contact_name}</span>
-                    </div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-slate-700">
-                        <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        {(g.contact_phones?.length
-                          ? g.contact_phones
-                          : (g.contact_phone || "")
+                    <div className="space-y-1.5 pt-0.5">
+                      {(g.contacts?.length
+                        ? g.contacts
+                        : (() => {
+                            const phones = g.contact_phones?.length
+                              ? g.contact_phones
+                              : (g.contact_phone || "")
+                                  .split(/\s*\/\s*/)
+                                  .map((p) => p.trim())
+                                  .filter(Boolean);
+                            const names = (g.contact_name || "")
                               .split(/\s*\/\s*/)
-                              .map((p) => p.trim())
-                              .filter(Boolean)
-                        ).map((ph, idx) => (
-                          <a
-                            key={`${ph}-${idx}`}
-                            href={`tel:${ph.replace(/\s+/g, "")}`}
-                            className="hover:text-indigo-600 hover:underline whitespace-nowrap"
-                          >
-                            {ph}
-                          </a>
-                        ))}
-                      </div>
-                      {g.maps_url && (
-                        <a
-                          href={g.maps_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium shrink-0"
+                              .map((n) => n.trim());
+                            const fallbackName = names.find(Boolean) || "";
+                            return phones.map((phone, idx) => ({
+                              name: names[idx] !== undefined ? names[idx] || fallbackName : fallbackName,
+                              phone,
+                            }));
+                          })()
+                      ).map((c, idx) => (
+                        <div
+                          key={`${c.phone}-${idx}`}
+                          className="flex flex-wrap items-center justify-between gap-2"
                         >
-                          Maps <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span className="font-medium text-slate-800 truncate">{c.name}</span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <a
+                              href={`tel:${c.phone.replace(/\s+/g, "")}`}
+                              className="inline-flex items-center gap-1 font-mono text-slate-700 hover:text-indigo-600 hover:underline whitespace-nowrap"
+                            >
+                              <Phone className="w-3 h-3 text-slate-400" />
+                              {c.phone}
+                            </a>
+                            {idx === 0 && g.maps_url && (
+                              <a
+                                href={g.maps_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium shrink-0"
+                              >
+                                Maps <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </div>

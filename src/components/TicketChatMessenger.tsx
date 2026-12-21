@@ -1718,7 +1718,19 @@ export default function TicketChatMessenger({
                     {selectedGarage && (
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
                         <span className="truncate">
-                          📍 {selectedGarage.address} · <strong>{selectedGarage.contact_name}</strong> ({selectedGarage.contact_phone})
+                          📍 {selectedGarage.address} ·{" "}
+                          {selectedGarage.contacts?.length ? (
+                            selectedGarage.contacts.map((c, idx) => (
+                              <React.Fragment key={`${c.phone}-${idx}`}>
+                                {idx > 0 ? " · " : ""}
+                                <strong>{c.name}</strong> ({c.phone})
+                              </React.Fragment>
+                            ))
+                          ) : (
+                            <>
+                              <strong>{selectedGarage.contact_name}</strong> ({selectedGarage.contact_phone})
+                            </>
+                          )}
                         </span>
                         <button
                           type="button"

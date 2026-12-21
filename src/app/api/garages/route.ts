@@ -34,6 +34,51 @@ function normalizePhonesInput(contact_phones: unknown, contact_phone: unknown): 
   return fallback.join(" / ");
 }
 
+function parseGarageContacts(
+  contactName?: string | null,
+  contactPhone?: string | null
+): { name: string; phone: string }[] {
+  const phones = parseContactPhones(contactPhone);
+  const rawNames = String(contactName || "")
+    .split(/\s*\/\s*/)
+    .map((n) => n.trim());
+  const defaultName = rawNames.find(Boolean) || "";
+  if (phones.length === 0) {
+    return defaultName ? [{ name: defaultName, phone: "" }] : [];
+  }
+  return phones.map((phone, idx) => ({
+    name: rawNames[idx] !== undefined ? rawNames[idx] || defaultName : defaultName,
+    phone,
+  }));
+}
+
+function normalizeContactsInput(body: any): {
+  contact_name: string;
+  contact_phone: string;
+} {
+  if (Array.isArray(body.contacts)) {
+    const cleaned = body.contacts
+      .map((c: any) => ({
+        name: String(c?.name || "").trim(),
+        phone: String(c?.phone || "").trim(),
+      }))
+      .filter((c: { name: string; phone: string }) => c.phone.length > 0);
+    if (cleaned.length > 0) {
+      const firstName = cleaned.find((c: { name: string; phone: string }) => c.name)?.name || "";
+      const namesJoined = cleaned.map((c: { name: string; phone: string }) => c.name || firstName).join(" / ");
+      const phonesJoined = cleaned.map((c: { name: string; phone: string }) => c.phone).join(" / ");
+      return {
+        contact_name: namesJoined,
+        contact_phone: phonesJoined,
+      };
+    }
+  }
+  return {
+    contact_name: String(body.contact_name || "").trim(),
+    contact_phone: normalizePhonesInput(body.contact_phones, body.contact_phone),
+  };
+}
+
 function serializeGarage(g: any) {
   let serviceTypes: string[] = [];
   let defaultPrices: Record<string, number> = {};
@@ -53,6 +98,7 @@ function serializeGarage(g: any) {
     contact_name: g.contact_name,
     contact_phone: g.contact_phone,
     contact_phones: parseContactPhones(g.contact_phone),
+    contacts: parseGarageContacts(g.contact_name, g.contact_phone),
     default_prices: defaultPrices && typeof defaultPrices === "object" ? defaultPrices : {},
     notes: g.notes || "",
     is_active: g.is_active,
@@ -96,8 +142,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     const name = String(body.name || "").trim();
     const address = String(body.address || "").trim();
-    const contact_name = String(body.contact_name || "").trim();
-    const contact_phone = normalizePhonesInput(body.contact_phones, body.contact_phone);
+    const { contact_name, contact_phone } = normalizeContactsInput(body);
     const city = String(body.city || "Casablanca").trim() || "Casablanca";
     const maps_url = body.maps_url ? String(body.maps_url).trim() : null;
     const notes = body.notes ? String(body.notes).trim() : null;
