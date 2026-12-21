@@ -32,6 +32,9 @@ import {
   ZoomOut,
   RotateCw,
   Paperclip,
+  PanelLeftClose,
+  PanelLeftOpen,
+  GripVertical,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import RedFlagBadge from "./RedFlagBadge";
@@ -165,6 +168,94 @@ export default function WhatsAppCrmView() {
   const [manualImmatInput, setManualImmatInput] = useState("");
   const [showTemplatesDropdown, setShowTemplatesDropdown] = useState(false);
   const [showRightDossier, setShowRightDossier] = useState(false);
+  const [listWidth, setListWidth] = useState(300);
+  const [isListCollapsed, setIsListCollapsed] = useState(false);
+  const [isDraggingSplitter, setIsDraggingSplitter] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const dragStateRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const listWidthRef = useRef(300);
+
+  // Hydrate persisted conversation list width
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("gocab_wa_list_width");
+      if (raw) {
+        const parsed = parseInt(raw, 10);
+        if (!Number.isNaN(parsed)) {
+          const clamped = Math.min(440, Math.max(240, parsed));
+          setListWidth(clamped);
+          listWidthRef.current = clamped;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  // Keep ref in sync for mouseup persistence
+  useEffect(() => {
+    listWidthRef.current = listWidth;
+  }, [listWidth]);
+
+  // Interactive draggable splitter handlers
+  useEffect(() => {
+    if (!isDraggingSplitter) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!dragStateRef.current) return;
+      const delta = e.clientX - dragStateRef.current.startX;
+      const nextWidth = Math.min(
+        440,
+        Math.max(240, dragStateRef.current.startWidth + delta)
+      );
+      setListWidth(nextWidth);
+      listWidthRef.current = nextWidth;
+    };
+
+    const handleMouseUp = () => {
+      setIsDraggingSplitter(false);
+      dragStateRef.current = null;
+      try {
+        window.localStorage.setItem(
+          "gocab_wa_list_width",
+          String(listWidthRef.current)
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+
+    return () => {
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [isDraggingSplitter]);
+
+  const handleSplitterMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    dragStateRef.current = { startX: e.clientX, startWidth: listWidth };
+    setIsDraggingSplitter(true);
+  };
+
+  const handleSplitterDoubleClick = () => {
+    setListWidth(300);
+    listWidthRef.current = 300;
+    try {
+      window.localStorage.setItem("gocab_wa_list_width", "300");
+    } catch {
+      // Ignore storage errors
+    }
+  };
   const [newChatPhone, setNewChatPhone] = useState("");
   const [newChatName, setNewChatName] = useState("");
   const [simulateText, setSimulateText] = useState("");
@@ -802,11 +893,20 @@ export default function WhatsAppCrmView() {
   };
 
   return (
-    <div className="flex-1 flex overflow-hidden rounded-3xl border border-gray-200/80 bg-white shadow-xl min-h-[calc(100vh-8.5rem)] max-h-[calc(100vh-8.5rem)]">
+    <div
+      ref={containerRef}
+      className="relative flex-1 flex overflow-hidden rounded-3xl border border-gray-200/80 bg-white shadow-xl min-h-[calc(100vh-8.5rem)] max-h-[calc(100vh-8.5rem)]"
+    >
       {/* ======================================================== */}
       {/* 1. LEFT PANE: CONVERSATION LIST & SEARCH & FILTERS       */}
       {/* ======================================================== */}
-      <div className="w-72 md:w-80 lg:w-88 flex flex-col border-r border-gray-200/80 bg-white shrink-0">
+      {!isListCollapsed && (
+        <div
+          style={{ width: `${listWidth}px` }}
+          className={`flex flex-col border-r border-gray-200/80 bg-white shrink-0 min-w-[240px] max-w-[440px] ${
+            isDraggingSplitter ? "select-none" : "transition-[width] duration-75"
+          }`}
+        >
         {/* Header */}
         <div className="p-3.5 border-b border-gray-100 flex items-center justify-between bg-gray-50/60">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -837,6 +937,13 @@ export default function WhatsAppCrmView() {
               className="p-1.5 rounded-xl text-gray-500 hover:text-navy hover:bg-gray-100 transition-all cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => setIsListCollapsed(true)}
+              title="Réduire la liste des conversations"
+              className="p-1.5 rounded-xl text-gray-500 hover:text-navy hover:bg-gray-100 transition-all cursor-pointer"
+            >
+              <PanelLeftClose className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => setShowNewChatModal(true)}
@@ -1144,6 +1251,34 @@ export default function WhatsAppCrmView() {
           )}
         </div>
       </div>
+      )}
+
+      {/* Interactive Draggable Splitter */}
+      {!isListCollapsed && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Redimensionner la liste des conversations"
+          title="Glisser pour redimensionner • Double-cliquer pour réinitialiser (300px)"
+          onMouseDown={handleSplitterMouseDown}
+          onDoubleClick={handleSplitterDoubleClick}
+          className={`w-1.5 cursor-col-resize shrink-0 relative hidden md:flex items-center justify-center group transition-colors z-20 ${
+            isDraggingSplitter
+              ? "bg-emerald-500/80"
+              : "bg-transparent hover:bg-emerald-400/50"
+          }`}
+        >
+          <span
+            className={`pointer-events-none flex items-center justify-center w-3 h-8 rounded-full bg-white border border-gray-200 shadow-xs text-gray-400 transition-opacity ${
+              isDraggingSplitter
+                ? "opacity-100 text-emerald-600 border-emerald-400"
+                : "opacity-0 group-hover:opacity-100"
+            }`}
+          >
+            <GripVertical className="w-2.5 h-2.5" />
+          </span>
+        </div>
+      )}
 
       {/* ======================================================== */}
       {/* 2. CENTER PANE: ULTRA-SPACIOUS ACTIVE CHAT THREAD        */}
@@ -1151,122 +1286,152 @@ export default function WhatsAppCrmView() {
       <div className="flex-1 flex flex-col bg-[#f0f2f5]/40 relative min-w-0">
         {activeConversation ? (
           <>
-            {/* Sleek Active Thread Header */}
-            <div className="px-5 py-3 bg-white border-b border-gray-200/80 flex items-center justify-between shadow-2xs z-10">
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className={`w-10 h-10 rounded-2xl flex items-center justify-center font-black text-xs shrink-0 shadow-2xs ${
-                    activeConversation.contactType === "DRIVER"
-                      ? "bg-amber-100 text-amber-800"
-                      : activeConversation.contactType === "LEAD"
-                      ? "bg-blue-100 text-blue-800"
-                      : "bg-gray-200 text-gray-700"
-                  }`}
-                >
-                  {activeConversation.contactName
-                    .split(" ")
-                    .map((n) => n[0])
-                    .slice(0, 2)
-                    .join("")
-                    .toUpperCase()}
-                </div>
-
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-sm font-black text-gray-900 truncate">
-                      {activeConversation.contactName}
-                    </h3>
-                    {activeConversation.contactType !== "TEAM" && activeConversation.national_blacklist_match?.isBlacklisted && (
-                      <NationalBlacklistBadge match={activeConversation.national_blacklist_match} size="sm" />
-                    )}
-                    {activeConversation.driver?.isRedFlagged && (
-                      <RedFlagBadge reason={activeConversation.driver.redFlagReason} />
-                    )}
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0 ${
-                        activeConversation.contactType === "TEAM"
-                          ? "bg-purple-100 text-purple-900 border border-purple-200"
-                          : activeConversation.contactType === "DRIVER"
-                          ? "bg-amber-100 text-amber-800"
-                          : activeConversation.contactType === "LEAD"
-                          ? "bg-blue-100 text-blue-800"
-                          : "bg-gray-100 text-gray-600"
-                      }`}
+            {/* Sleek Responsive 2-Row Active Thread Header */}
+            <div className="px-4 py-2.5 bg-white border-b border-gray-200/80 flex flex-col gap-2 shadow-2xs z-10 min-w-0">
+              {/* Row 1: Identity + Pinned Dossier Toggle */}
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  {isListCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => setIsListCollapsed(false)}
+                      title="Afficher la liste des conversations"
+                      className="p-2 rounded-xl bg-gray-100 hover:bg-emerald-50 text-gray-600 hover:text-emerald-700 border border-gray-200 hover:border-emerald-200 transition-all cursor-pointer shrink-0"
                     >
-                      {activeConversation.contactType === "TEAM"
-                        ? "👥 Équipe GoCab"
-                        : activeConversation.contactType === "DRIVER"
-                        ? "🚖 Support Chauffeur"
+                      <PanelLeftOpen className="w-4 h-4" />
+                    </button>
+                  )}
+                  <div
+                    className={`w-9 h-9 rounded-2xl flex items-center justify-center font-black text-xs shrink-0 shadow-2xs ${
+                      activeConversation.contactType === "DRIVER"
+                        ? "bg-amber-100 text-amber-800"
                         : activeConversation.contactType === "LEAD"
-                        ? "💼 Lead Acquisition"
-                        : "Contact"}
-                    </span>
-                    {(activeConversation.matchedPlate || activeConversation.driver?.plateNumber) && (
+                        ? "bg-blue-100 text-blue-800"
+                        : "bg-gray-200 text-gray-700"
+                    }`}
+                  >
+                    {activeConversation.contactName
+                      .split(" ")
+                      .map((n) => n[0])
+                      .slice(0, 2)
+                      .join("")
+                      .toUpperCase()}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                      <h3 className="text-sm font-black text-gray-900 truncate max-w-full">
+                        {activeConversation.contactName}
+                      </h3>
+                      {activeConversation.contactType !== "TEAM" && activeConversation.national_blacklist_match?.isBlacklisted && (
+                        <NationalBlacklistBadge match={activeConversation.national_blacklist_match} size="sm" />
+                      )}
+                      {activeConversation.driver?.isRedFlagged && (
+                        <RedFlagBadge reason={activeConversation.driver.redFlagReason} />
+                      )}
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded-full font-bold whitespace-nowrap shrink-0 ${
+                          activeConversation.contactType === "TEAM"
+                            ? "bg-purple-100 text-purple-900 border border-purple-200"
+                            : activeConversation.contactType === "DRIVER"
+                            ? "bg-amber-100 text-amber-800"
+                            : activeConversation.contactType === "LEAD"
+                            ? "bg-blue-100 text-blue-800"
+                            : "bg-gray-100 text-gray-600"
+                        }`}
+                      >
+                        {activeConversation.contactType === "TEAM"
+                          ? "👥 Équipe GoCab"
+                          : activeConversation.contactType === "DRIVER"
+                          ? "🚖 Support Chauffeur"
+                          : activeConversation.contactType === "LEAD"
+                          ? "💼 Lead Acquisition"
+                          : "Contact"}
+                      </span>
+                      {(activeConversation.matchedPlate || activeConversation.driver?.plateNumber) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setManualImmatInput(
+                              activeConversation.matchedPlate ||
+                                activeConversation.driver?.plateNumber ||
+                                ""
+                            );
+                            setShowImmatModal(true);
+                          }}
+                          className="px-2 py-0.5 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 rounded-lg text-[11px] font-black font-mono flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap shrink-0"
+                          title="Immatriculation rattachée (Cliquer pour modifier)"
+                        >
+                          <Car className="w-3 h-3 text-amber-700" />
+                          <span>
+                            {activeConversation.matchedPlate || activeConversation.driver?.plateNumber}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-x-2 gap-y-1 text-[11px] text-gray-500 font-mono mt-0.5 flex-wrap min-w-0">
                       <button
                         type="button"
                         onClick={() => {
-                          setManualImmatInput(
-                            activeConversation.matchedPlate ||
-                              activeConversation.driver?.plateNumber ||
-                              ""
-                          );
-                          setShowImmatModal(true);
+                          navigator.clipboard.writeText(activeConversation.phoneNumber);
+                          toast.success("Numéro copié !");
                         }}
-                        className="px-2 py-0.5 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 rounded-lg text-[11px] font-black font-mono flex items-center gap-1 cursor-pointer transition-all"
-                        title="Immatriculation rattachée (Cliquer pour modifier)"
+                        className="hover:text-navy flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                        title="Cliquer pour copier le numéro"
                       >
-                        <Car className="w-3 h-3 text-amber-700" />
-                        <span>
-                          {activeConversation.matchedPlate || activeConversation.driver?.plateNumber}
-                        </span>
+                        <span>{formatDisplayPhone(activeConversation.phoneNumber)}</span>
+                        <Copy className="w-3 h-3 text-gray-400" />
                       </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2 text-xs text-gray-500 font-mono mt-0.5 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText(activeConversation.phoneNumber);
-                        toast.success("Numéro copié !");
-                      }}
-                      className="hover:text-navy flex items-center gap-1 cursor-pointer transition-colors"
-                      title="Cliquer pour copier le numéro"
-                    >
-                      <span>{formatDisplayPhone(activeConversation.phoneNumber)}</span>
-                      <Copy className="w-3 h-3 text-gray-400" />
-                    </button>
-                    <span className="w-1 h-1 rounded-full bg-gray-300" />
-                    <span className="flex items-center gap-1 text-[10px] text-emerald-600 font-semibold">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      En ligne WhatsApp
-                    </span>
-                    <span className="w-1 h-1 rounded-full bg-gray-300" />
-                    {is24hWindowOpen ? (
-                      <span
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300"
-                        title="Fenêtre d'assistance Meta de 24h active : les messages libres via API sont autorisés."
-                      >
-                        🟢 Fenêtre 24h active (~{hours24hRemaining}h)
+                      <span className="w-1 h-1 rounded-full bg-gray-300 shrink-0" />
+                      <span className="flex items-center gap-1 text-[10px] text-emerald-600 font-semibold whitespace-nowrap shrink-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        En ligne WhatsApp
                       </span>
-                    ) : (
-                      <span
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300"
-                        title="Ce contact n'a pas écrit depuis plus de 24h. Meta bloque l'envoi direct par API sans modèle pré-approuvé (Code 131047). Utilisez WhatsApp Web pour lui écrire directement sans restriction."
-                      >
-                        🟠 Fenêtre 24h fermée (Meta API restreinte)
-                      </span>
-                    )}
+                      <span className="w-1 h-1 rounded-full bg-gray-300 shrink-0" />
+                      {is24hWindowOpen ? (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap shrink-0"
+                          title="Fenêtre d'assistance Meta de 24h active : les messages libres via API sont autorisés."
+                        >
+                          🟢 Fenêtre 24h active (~{hours24hRemaining}h)
+                        </span>
+                      ) : (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 whitespace-nowrap shrink-0"
+                          title="Ce contact n'a pas écrit depuis plus de 24h. Meta bloque l'envoi direct par API sans modèle pré-approuvé (Code 131047). Utilisez WhatsApp Web pour lui écrire directement sans restriction."
+                        >
+                          🟠 Fenêtre 24h fermée
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
+
+                {/* Pinned Dossier Toggle Button */}
+                <button
+                  onClick={() => setShowRightDossier(!showRightDossier)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap shrink-0 ${
+                    showRightDossier
+                      ? "bg-navy text-white border-navy shadow-sm"
+                      : "bg-gray-100 hover:bg-gray-200 text-gray-700 border-gray-200"
+                  }`}
+                  title={showRightDossier ? "Masquer le dossier pour agrandir l'espace de chat" : "Afficher les détails et actions CRM"}
+                >
+                  <User className="w-3.5 h-3.5" />
+                  <span>Dossier CRM</span>
+                  {activeConversation.driver?.currentArrearsMAD ? (
+                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                  ) : null}
+                </button>
               </div>
 
-              {/* Action Buttons & Dossier Toggle */}
-              <div className="flex items-center gap-1.5 shrink-0">
+              {/* Row 2: Action Pills Bar (Wraps cleanly without crushing header) */}
+              <div className="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-gray-100/80">
                 {/* Bot State / Human Mode Toggle */}
                 <button
                   onClick={handleToggleBot}
-                  className={`px-2.5 py-1.5 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer border ${
+                  className={`px-2.5 py-1 text-[11px] font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap ${
                     activeConversation.workflowState === "BOT_PAUSED" ||
                     activeConversation.workflowState === "HUMAN_AGENT"
                       ? "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200"
@@ -1282,13 +1447,13 @@ export default function WhatsAppCrmView() {
                   {activeConversation.workflowState === "BOT_PAUSED" ||
                   activeConversation.workflowState === "HUMAN_AGENT" ? (
                     <>
-                      <span className="text-xs">⏸️</span>
-                      <span className="hidden lg:inline text-amber-800 font-bold">Mode Humain</span>
+                      <span>⏸️</span>
+                      <span className="text-amber-800 font-bold">Mode Humain</span>
                     </>
                   ) : (
                     <>
-                      <span className="text-xs">🤖</span>
-                      <span className="hidden lg:inline text-emerald-800 font-bold">Bot Actif</span>
+                      <span>🤖</span>
+                      <span className="text-emerald-800 font-bold">Bot Actif</span>
                     </>
                   )}
                 </button>
@@ -1296,11 +1461,11 @@ export default function WhatsAppCrmView() {
                 {/* Send 2-option Bot Welcome Menu */}
                 <button
                   onClick={handleSendWelcomeMenu}
-                  className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   title="Envoyer le menu interactif WhatsApp (1: Support Chauffeur / 2: Obtenir des informations)"
                 >
                   <Zap className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="hidden lg:inline">Menu (1/2)</span>
+                  <span>Menu (1/2)</span>
                 </button>
 
                 {/* Match Immatriculation Button */}
@@ -1313,56 +1478,39 @@ export default function WhatsAppCrmView() {
                     );
                     setShowImmatModal(true);
                   }}
-                  className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   title="Identifier le matricule du véhicule et transférer au Support Flotte"
                 >
                   <Car className="w-3.5 h-3.5 text-amber-700" />
-                  <span className="hidden md:inline">Immat</span>
+                  <span>Immat</span>
                 </button>
 
                 {/* Route to Lead Acquisition Button */}
                 <button
                   onClick={handleRouteLeadAcquisition}
-                  className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-[11px] font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   title="Envoyer vers Lead Acquisition (Créer fiche Prospect)"
                 >
-                  <span className="text-xs">🎯</span>
-                  <span className="hidden xl:inline">Vers Acquisition</span>
+                  <span>🎯</span>
+                  <span>Vers Acquisition</span>
                 </button>
 
                 <a
                   href={`tel:${activeConversation.phoneNumber}`}
-                  className="px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 text-[11px] font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   title="Appel direct"
                 >
                   <Phone className="w-3.5 h-3.5 text-navy" />
-                  <span className="hidden sm:inline">Appeler</span>
+                  <span>Appeler</span>
                 </a>
 
                 <button
                   onClick={() => setShowSimulateModal(true)}
-                  className="px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 border border-purple-200 cursor-pointer"
+                  className="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 text-[11px] font-bold rounded-xl transition-all flex items-center gap-1.5 border border-purple-200 cursor-pointer whitespace-nowrap"
                   title="Simuler une réponse du contact pour tester"
                 >
-                  <span className="text-xs">🤖</span>
-                  <span className="hidden md:inline">Simuler</span>
-                </button>
-
-                {/* Dossier Toggle Button */}
-                <button
-                  onClick={() => setShowRightDossier(!showRightDossier)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border ${
-                    showRightDossier
-                      ? "bg-navy text-white border-navy shadow-sm"
-                      : "bg-gray-100 hover:bg-gray-200 text-gray-700 border-gray-200"
-                  }`}
-                  title={showRightDossier ? "Masquer le dossier pour agrandir l'espace de chat" : "Afficher les détails et actions CRM"}
-                >
-                  <User className="w-3.5 h-3.5" />
-                  <span>Dossier CRM</span>
-                  {activeConversation.driver?.currentArrearsMAD ? (
-                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                  ) : null}
+                  <span>🤖</span>
+                  <span>Simuler</span>
                 </button>
               </div>
             </div>
@@ -1608,7 +1756,7 @@ export default function WhatsAppCrmView() {
             </div>
 
             {/* Integrated Quick Templates Carousel (Docked Right Above Input) */}
-            <div className="px-4 py-2 bg-white/95 border-t border-gray-100 flex items-center gap-2 overflow-x-auto scrollbar-none shadow-2xs">
+            <div className="px-4 py-2 bg-white/95 border-t border-gray-100 flex items-center gap-2 overflow-x-auto scrollbar-thin shadow-2xs">
               <span className="text-[10px] font-black text-gray-500 uppercase tracking-wider flex items-center gap-1 shrink-0">
                 <Sparkles className="w-3 h-3 text-emerald-600" />
                 {isSupportFlotteConversation ? "Modèles Support Flotte :" : "Modèles 360dialog :"}
@@ -1728,9 +1876,9 @@ export default function WhatsAppCrmView() {
                   </div>
                 </div>
               ) : !is24hWindowOpen ? (
-                <div className="mb-2.5 px-3 py-2 bg-amber-50 border border-amber-200/80 rounded-xl flex items-center justify-between gap-2 text-[11px] text-amber-900 animate-fadeIn">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <div className="mb-2.5 px-3 py-2 bg-amber-50 border border-amber-200/80 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900 animate-fadeIn">
+                  <div className="flex items-start gap-1.5 min-w-[200px] flex-1">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                     <span>
                       <strong>Fenêtre 24h fermée :</strong>{" "}
                       {isSupportFlotteConversation ? (
@@ -1909,6 +2057,16 @@ export default function WhatsAppCrmView() {
             <p className="text-xs text-gray-500 max-w-sm">
               Choisissez un chauffeur ou un lead dans la liste à gauche pour accéder à l&apos;espace de messagerie instantanée WhatsApp.
             </p>
+            {isListCollapsed && (
+              <button
+                type="button"
+                onClick={() => setIsListCollapsed(false)}
+                className="mt-2 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+              >
+                <PanelLeftOpen className="w-3.5 h-3.5" />
+                <span>Afficher les conversations</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1917,7 +2075,13 @@ export default function WhatsAppCrmView() {
       {/* 3. RIGHT PANE: COLLAPSIBLE CRM DOSSIER                    */}
       {/* ======================================================== */}
       {activeConversation && showRightDossier && (
-        <div className="w-80 lg:w-88 border-l border-gray-200/80 bg-white flex flex-col overflow-y-auto p-5 space-y-4 shrink-0 shadow-lg animate-in slide-in-from-right duration-200">
+        <>
+          <div
+            onClick={() => setShowRightDossier(false)}
+            className="xl:hidden absolute inset-0 z-20 bg-slate-900/20 backdrop-blur-[1px]"
+            aria-hidden="true"
+          />
+          <div className="absolute inset-y-0 right-0 z-30 w-80 max-w-[92vw] xl:static xl:w-80 border-l border-gray-200/80 bg-white flex flex-col overflow-y-auto p-5 space-y-4 shrink-0 shadow-2xl xl:shadow-none animate-in slide-in-from-right duration-200">
           {/* Dossier Header with Close Button */}
           <div className="flex items-center justify-between pb-3 border-b border-gray-100">
             <span className="text-xs font-black text-gray-900 uppercase tracking-wider flex items-center gap-1.5">
@@ -2159,7 +2323,8 @@ export default function WhatsAppCrmView() {
               </div>
             </div>
           )}
-        </div>
+          </div>
+        </>
       )}
 
       {/* ======================================================== */}

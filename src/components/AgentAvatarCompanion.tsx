@@ -145,7 +145,7 @@ export default function AgentAvatarCompanion() {
     <>
       {/* === TOP-RIGHT FLOATING AVATAR COMPANION === */}
       {avatarConfig && !isStudioOpen && (
-        <div className="fixed top-3 right-3 z-40 flex items-start gap-2.5 pointer-events-none">
+        <div className="fixed top-14 right-3 sm:top-1.5 sm:right-48 z-40 flex items-start gap-2.5 pointer-events-none">
           {/* Moroccan Darija Arabic Motivation Speech Bubble */}
           {showBubble && motivationText && (
             <div
