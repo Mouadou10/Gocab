@@ -5,6 +5,8 @@ import {
   INDRIVE_PERF_LAST_SYNC_KEY,
   extractPhoneKey,
   formatSupplyMinutes,
+  normalizeName,
+  normalizePlate,
   resolveManagerLabel,
 } from "@/lib/indrive-perf";
 
@@ -81,6 +83,7 @@ export async function GET(request: Request) {
           assigned_driver_phone: true,
           assigned_supervisor: true,
           assigned_collector: true,
+          notes: true,
         },
       }),
     ]);
@@ -108,17 +111,36 @@ export async function GET(request: Request) {
       orderBy: [{ dateKey: "asc" }],
     });
 
-    // Build lookup of active assigned GoCab vehicles for live status & 0-activity detection
-    const vehicleByPhone = new Map<string, (typeof vehicles)[0]>();
-    const vehicleById = new Map<string, (typeof vehicles)[0]>();
+    // Scope strictly to ACTIVE GoCab vehicles ("Actif" / "Working") — excludes garage, available, maintenance, total_loss, ex-drivers & "Non assigné"
+    const activeVehicles = vehicles.filter((v) => {
+      const s = (v.status || "").trim().toLowerCase();
+      return s === "actif" || s === "working";
+    });
+
+    const activeByPhone = new Map<string, (typeof activeVehicles)[0]>();
+    const activeByName = new Map<string, (typeof activeVehicles)[0]>();
+    const activeByPlate = new Map<string, (typeof activeVehicles)[0]>();
     const managersSet = new Set<string>();
 
-    for (const v of vehicles) {
-      vehicleById.set(v.id, v);
+    for (const v of activeVehicles) {
       const mgr = resolveManagerLabel(v);
       managersSet.add(mgr);
+
       const pk = extractPhoneKey(v.assigned_driver_phone);
-      if (pk) vehicleByPhone.set(pk, v);
+      if (pk) activeByPhone.set(pk, v);
+
+      const nm = normalizeName(v.assigned_driver_name);
+      if (nm) activeByName.set(nm, v);
+
+      const np = normalizePlate(v.plate_number);
+      if (np) activeByPlate.set(np, v);
+
+      const oldMatches = (v.notes || "").match(/(?:Ancien N°|Enreg):\s*([A-Za-z0-9\u0600-\u06FF-]+)/gi) || [];
+      for (const m of oldMatches) {
+        const alias = m.split(":")[1]?.trim();
+        const na = normalizePlate(alias);
+        if (na) activeByPlate.set(na, v);
+      }
     }
 
     type DailyItem = {
@@ -148,10 +170,33 @@ export async function GET(request: Request) {
       supplyMinutes: number;
       distanceKm: number;
       activeDays: number;
-      dailyBreakdown: DailyItem[];
+      dailyByDate: Map<string, DailyItem>;
     };
 
+    // Pre-seed strictly one row per ACTIVE GoCab car in scope (keyed by vehicle.id)
     const driverMap = new Map<string, DriverAgg>();
+    for (const v of activeVehicles) {
+      const mgr = resolveManagerLabel(v);
+      if (effectiveManagerFilter && mgr !== effectiveManagerFilter) continue;
+
+      driverMap.set(v.id, {
+        key: v.id,
+        driverName: v.assigned_driver_name || "Chauffeur non renseigné",
+        phone: v.assigned_driver_phone || "",
+        plateNumber: v.plate_number,
+        vehicleModel: v.make_model,
+        fleetManager: mgr,
+        gocabStatus: v.status,
+        trips: 0,
+        orders: 0,
+        gmvMad: 0,
+        netGmvMad: 0,
+        supplyMinutes: 0,
+        distanceKm: 0,
+        activeDays: 0,
+        dailyByDate: new Map<string, DailyItem>(),
+      });
+    }
 
     // Seed daily buckets for every day in [safeFrom, safeTo]
     const dateKeys = buildDateRangeKeys(safeFrom, safeTo);
@@ -181,42 +226,17 @@ export async function GET(request: Request) {
       });
     }
 
-    // Aggregate inDrive daily performance rows
+    // Aggregate ONLY inDrive rows belonging to an active GoCab car in scope
     for (const row of perfRows) {
       const matchedVehicle =
-        (row.vehicleId ? vehicleById.get(row.vehicleId) : undefined) ||
-        vehicleByPhone.get(row.phoneKey) ||
+        activeByPhone.get(row.phoneKey) ||
+        activeByName.get(normalizeName(row.driverName)) ||
+        (row.plateNumber ? activeByPlate.get(normalizePlate(row.plateNumber)) : undefined) ||
         null;
-      const resolvedMgr = matchedVehicle
-        ? resolveManagerLabel(matchedVehicle)
-        : row.fleetManager || "Non assigné";
-      managersSet.add(resolvedMgr);
 
-      if (effectiveManagerFilter && resolvedMgr !== effectiveManagerFilter) {
-        continue;
-      }
-
-      let agg = driverMap.get(row.phoneKey);
-      if (!agg) {
-        agg = {
-          key: row.phoneKey,
-          driverName: matchedVehicle?.assigned_driver_name || row.driverName,
-          phone: row.phoneSanitized || matchedVehicle?.assigned_driver_phone || "",
-          plateNumber: matchedVehicle?.plate_number || row.plateNumber || "—",
-          vehicleModel: matchedVehicle?.make_model || row.vehicleModel || "—",
-          fleetManager: resolvedMgr,
-          gocabStatus: matchedVehicle?.status || "Hors parc GoCab",
-          trips: 0,
-          orders: 0,
-          gmvMad: 0,
-          netGmvMad: 0,
-          supplyMinutes: 0,
-          distanceKm: 0,
-          activeDays: 0,
-          dailyBreakdown: [],
-        };
-        driverMap.set(row.phoneKey, agg);
-      }
+      if (!matchedVehicle) continue;
+      const agg = driverMap.get(matchedVehicle.id);
+      if (!agg) continue;
 
       agg.trips += row.trips;
       agg.orders += row.orders;
@@ -224,20 +244,29 @@ export async function GET(request: Request) {
       agg.netGmvMad = Math.round((agg.netGmvMad + row.netGmvMad) * 100) / 100;
       agg.supplyMinutes += row.supplyMinutes;
       agg.distanceKm = Math.round((agg.distanceKm + row.distanceKm) * 100) / 100;
-      if (row.trips > 0 || row.supplyMinutes > 0 || row.distanceKm > 0 || row.netGmvMad > 0) {
-        agg.activeDays += 1;
+
+      const existingDay = agg.dailyByDate.get(row.dateKey);
+      if (!existingDay) {
+        agg.dailyByDate.set(row.dateKey, {
+          dateKey: row.dateKey,
+          trips: row.trips,
+          orders: row.orders,
+          gmvMad: Math.round(row.gmvMad * 100) / 100,
+          netGmvMad: Math.round(row.netGmvMad * 100) / 100,
+          supplyMinutes: row.supplyMinutes,
+          supplyHoursFormatted: formatSupplyMinutes(row.supplyMinutes),
+          distanceKm: Math.round(row.distanceKm * 100) / 100,
+          plateNumber: row.plateNumber,
+        });
+      } else {
+        existingDay.trips += row.trips;
+        existingDay.orders += row.orders;
+        existingDay.gmvMad = Math.round((existingDay.gmvMad + row.gmvMad) * 100) / 100;
+        existingDay.netGmvMad = Math.round((existingDay.netGmvMad + row.netGmvMad) * 100) / 100;
+        existingDay.supplyMinutes += row.supplyMinutes;
+        existingDay.supplyHoursFormatted = formatSupplyMinutes(existingDay.supplyMinutes);
+        existingDay.distanceKm = Math.round((existingDay.distanceKm + row.distanceKm) * 100) / 100;
       }
-      agg.dailyBreakdown.push({
-        dateKey: row.dateKey,
-        trips: row.trips,
-        orders: row.orders,
-        gmvMad: Math.round(row.gmvMad * 100) / 100,
-        netGmvMad: Math.round(row.netGmvMad * 100) / 100,
-        supplyMinutes: row.supplyMinutes,
-        supplyHoursFormatted: formatSupplyMinutes(row.supplyMinutes),
-        distanceKm: Math.round(row.distanceKm * 100) / 100,
-        plateNumber: row.plateNumber,
-      });
 
       const dayBucket = dailyMap.get(row.dateKey);
       if (dayBucket) {
@@ -248,45 +277,24 @@ export async function GET(request: Request) {
         dayBucket.supplyMinutes += row.supplyMinutes;
         dayBucket.distanceKm = Math.round((dayBucket.distanceKm + row.distanceKm) * 100) / 100;
         if (row.trips > 0 || row.supplyMinutes > 0 || row.netGmvMad > 0) {
-          dayBucket.activeDrivers.add(row.phoneKey);
+          dayBucket.activeDrivers.add(matchedVehicle.id);
         }
       }
-    }
-
-    // Add active assigned GoCab drivers with 0 activity in range so Fleet Managers can spot them immediately
-    for (const v of vehicles) {
-      if (!v.assigned_driver_name || !v.assigned_driver_phone) continue;
-      if (v.status !== "Actif" && v.status !== "Working") continue;
-      const mgr = resolveManagerLabel(v);
-      if (effectiveManagerFilter && mgr !== effectiveManagerFilter) continue;
-
-      const pk = extractPhoneKey(v.assigned_driver_phone);
-      if (!pk || driverMap.has(pk)) continue;
-
-      driverMap.set(pk, {
-        key: pk,
-        driverName: v.assigned_driver_name,
-        phone: v.assigned_driver_phone,
-        plateNumber: v.plate_number,
-        vehicleModel: v.make_model,
-        fleetManager: mgr,
-        gocabStatus: v.status,
-        trips: 0,
-        orders: 0,
-        gmvMad: 0,
-        netGmvMad: 0,
-        supplyMinutes: 0,
-        distanceKm: 0,
-        activeDays: 0,
-        dailyBreakdown: [],
-      });
     }
 
     const allDrivers = Array.from(driverMap.values()).map((d) => {
       const supplyHours = d.supplyMinutes / 60;
       const isInactive = d.trips === 0 && d.supplyMinutes === 0 && d.netGmvMad === 0 && d.distanceKm === 0;
+      const dailyBreakdown = Array.from(d.dailyByDate.values()).sort((a, b) =>
+        b.dateKey.localeCompare(a.dateKey)
+      );
+      const activeDays = dailyBreakdown.filter(
+        (day) => day.trips > 0 || day.supplyMinutes > 0 || day.distanceKm > 0 || day.netGmvMad > 0
+      ).length;
+      const { dailyByDate: _ignored, ...rest } = d;
       return {
-        ...d,
+        ...rest,
+        activeDays,
         isInactive,
         completionRatePct: d.orders > 0 ? Math.round((d.trips / d.orders) * 1000) / 10 : 0,
         supplyHours: Math.round(supplyHours * 100) / 100,
@@ -294,7 +302,7 @@ export async function GET(request: Request) {
         avgNetGmvPerTrip: d.trips > 0 ? Math.round((d.netGmvMad / d.trips) * 100) / 100 : 0,
         avgNetGmvPerHour: supplyHours > 0 ? Math.round((d.netGmvMad / supplyHours) * 100) / 100 : 0,
         avgNetGmvPerKm: d.distanceKm > 0 ? Math.round((d.netGmvMad / d.distanceKm) * 100) / 100 : 0,
-        dailyBreakdown: [...d.dailyBreakdown].sort((a, b) => b.dateKey.localeCompare(a.dateKey)),
+        dailyBreakdown,
       };
     });
 

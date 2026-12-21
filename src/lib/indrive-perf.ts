@@ -55,6 +55,13 @@ export function sanitizePhoneDisplay(raw: string | null | undefined): string {
 export function normalizePlate(raw: string | null | undefined): string {
   if (!raw) return "";
   return String(raw)
+    .replace(/ي/g, "Y")
+    .replace(/ب/g, "B")
+    .replace(/[أإآا]/g, "A")
+    .replace(/د/g, "D")
+    .replace(/ه/g, "H")
+    .replace(/و/g, "W")
+    .replace(/ط/g, "T")
     .toUpperCase()
     .replace(/^MA[-\s]*/i, "")
     .replace(/[\s\-_]/g, "");
