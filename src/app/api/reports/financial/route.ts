@@ -20,7 +20,7 @@ import { prisma } from "@/lib/prisma";
 import { getSyncState } from "@/lib/sync";
 import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
 import { getMoroccanWorkingDays } from "@/lib/moroccoCalendar";
-import { isMehdiPlate } from "@/lib/fleet-managers";
+import { resolveVehicleFleetManager } from "@/lib/fleet-managers";
 import { getTargetsForRange, parseTargetHistory, getTargetForDate } from "@/lib/target-history";
 import { computeWeeklyCollectionMetrics } from "@/lib/collection-logic";
 
@@ -365,7 +365,7 @@ export async function GET(request: NextRequest) {
         const daysSinceChurn = Math.max(1, Math.round((now.getTime() - lastChurn.getTime()) / (1000 * 60 * 60 * 24)));
         tenureDays = Math.min(tenureDays, daysSinceChurn);
       }
-      const isMehdi = isMehdiPlate(v.plate_number) || (v.assigned_collector || v.assigned_supervisor || "").toLowerCase().includes("mehdi");
+      const isMehdi = resolveVehicleFleetManager(v) === "mehdi elyattouti";
       driverTenures.push({
         plate: v.plate_number,
         driver: driverName,
@@ -696,8 +696,11 @@ export async function GET(request: NextRequest) {
       const lostDebtMAD = Math.max(0, grossDebtMAD - 1000);
       const veh = vehicleById.get(ce.vehicle_id);
       const isMehdi =
-        isMehdiPlate(ce.plate_number) ||
-        (veh && (veh.assigned_collector || veh.assigned_supervisor || "").toLowerCase().includes("mehdi"));
+        resolveVehicleFleetManager({
+          plate_number: ce.plate_number,
+          assigned_collector: veh?.assigned_collector,
+          assigned_supervisor: veh?.assigned_supervisor,
+        }) === "mehdi elyattouti";
 
       const inSelectedPeriod =
         new Date(ce.churned_at) >= startDate && new Date(ce.churned_at) <= endDate;
@@ -745,8 +748,11 @@ export async function GET(request: NextRequest) {
       seenDriverPlateKeys.add(key);
       const mDays = (rt.description || "").match(/(\d+)\s*jours?\s*cons[ée]cutifs?\s*d'impay/i);
       const isMehdi =
-        isMehdiPlate(rt.plate_number) ||
-        (veh && (veh.assigned_collector || veh.assigned_supervisor || "").toLowerCase().includes("mehdi"));
+        resolveVehicleFleetManager({
+          plate_number: rt.plate_number,
+          assigned_collector: veh?.assigned_collector,
+          assigned_supervisor: veh?.assigned_supervisor,
+        }) === "mehdi elyattouti";
       const inSelectedPeriod =
         new Date(rt.created_at) >= startDate && new Date(rt.created_at) <= endDate;
 
@@ -913,9 +919,7 @@ export async function GET(request: NextRequest) {
 
     const computeManagerPortfolio = (mgrKey: "aziz" | "mehdi") => {
       const mgrVehicles = vehicles.filter((v) => {
-        const isMehdi =
-          isMehdiPlate(v.plate_number) ||
-          (v.assigned_collector || v.assigned_supervisor || "").toLowerCase().includes("mehdi");
+        const isMehdi = resolveVehicleFleetManager(v) === "mehdi elyattouti";
         return mgrKey === "mehdi" ? isMehdi : !isMehdi;
       });
       const vIds = new Set(mgrVehicles.map((v) => v.id));
@@ -1369,9 +1373,7 @@ export async function GET(request: NextRequest) {
       const is_driver_red_flagged = Boolean(v.driverProfile?.isRedFlagged || rfCheck.isRedFlagged);
       const driver_red_flag_reason = v.driverProfile?.redFlagReason || rfCheck.reason || null;
 
-      const isMehdi =
-        isMehdiPlate(v.plate_number) ||
-        (v.assigned_collector || v.assigned_supervisor || "").toLowerCase().includes("mehdi");
+      const isMehdi = resolveVehicleFleetManager(v) === "mehdi elyattouti";
 
       return {
         id: v.id,

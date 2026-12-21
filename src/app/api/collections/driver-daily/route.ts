@@ -18,7 +18,7 @@ import { prisma, flushDatabaseSync } from "@/lib/prisma";
 import { touchSyncState, getSyncState, getCachedSyncStateFast } from "@/lib/sync";
 import { invalidateDriverCache } from "@/lib/driverCache";
 import { buildRedFlagsLookupFromDrivers } from "@/lib/services/redFlagService";
-import { isMehdiPlate, resolveVehicleFleetManager, resolveDriverFleetManager } from "@/lib/fleet-managers";
+import { resolveVehicleFleetManager, resolveVehicleFleetManagerDisplay } from "@/lib/fleet-managers";
 import {
   computePositiveCollectionDelta,
   computeDriverRangeTargetAndCollection,
@@ -383,15 +383,9 @@ export async function GET(request: NextRequest) {
 
       const firstPayment = driver.payments[0];
       const totalDelta = driver.payments.reduce((sum, p) => sum + (p.calculatedDelta || 0), 0);
-      let manager: string;
-      const isMehdiVehicle = isMehdiPlate(resolvedVehicle?.plate_number) || 
-        (resolvedVehicle?.assigned_collector || resolvedVehicle?.assigned_supervisor || "").toLowerCase().includes("mehdi");
-
-      if (isMehdiVehicle) {
-        manager = "Mehdi Elyattouti";
-      } else {
-        manager = "Mohamed Aziz";
-      }
+      const manager = resolvedVehicle
+        ? resolveVehicleFleetManagerDisplay(resolvedVehicle)
+        : "Mohamed Aziz";
 
       // Comments for this driver (linked to specific date + full history)
       const targetDateKey = endDateStr || startDateStr;
@@ -493,21 +487,23 @@ export async function GET(request: NextRequest) {
     }
     const managers = Array.from(managerCounts.values()).sort((a, b) => b.count - a.count);
 
-    // Filter by manager if requested (drivers without manager are assigned to Aziz)
+    // Filter by manager strictly from live GoCab Fleet DB assignment (d.manager)
     const managerParam = searchParams.get("manager");
     let targetDriverSet = driverList;
     if (managerParam && managerParam !== "ALL") {
       const targetM = managerParam.trim().toLowerCase();
       if (targetM.includes("mehdi")) {
-        targetDriverSet = driverList.filter((d) => isMehdiPlate(d.vehicle?.plate_number) || (d.manager || "").toLowerCase().includes("mehdi"));
+        targetDriverSet = driverList.filter((d) => (d.manager || "").toLowerCase().includes("mehdi"));
+      } else if (targetM.includes("aziz")) {
+        targetDriverSet = driverList.filter((d) => (d.manager || "").toLowerCase().includes("aziz"));
       } else {
-        targetDriverSet = driverList.filter((d) => !isMehdiPlate(d.vehicle?.plate_number) && !(d.manager || "").toLowerCase().includes("mehdi"));
+        targetDriverSet = driverList.filter((d) => (d.manager || "").toLowerCase().includes(targetM));
       }
     }
 
-    // Calculate individual portfolio stats for Aziz and Mehdi (all non-mehdi drivers assigned to Aziz)
-    const azizDrivers = driverList.filter((d) => !isMehdiPlate(d.vehicle?.plate_number) && !(d.manager || "").toLowerCase().includes("mehdi"));
-    const mehdiDrivers = driverList.filter((d) => isMehdiPlate(d.vehicle?.plate_number) || (d.manager || "").toLowerCase().includes("mehdi"));
+    // Calculate individual portfolio stats for Aziz and Mehdi strictly from live GoCab Fleet assignment
+    const azizDrivers = driverList.filter((d) => (d.manager || "").toLowerCase().includes("aziz"));
+    const mehdiDrivers = driverList.filter((d) => (d.manager || "").toLowerCase().includes("mehdi"));
 
     const calcPortfolioMetrics = (subset: typeof driverList, totalVehicles: number) => {
       let mDebt = 0;

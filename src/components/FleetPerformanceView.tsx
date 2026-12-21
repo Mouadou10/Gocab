@@ -503,7 +503,7 @@ export default function FleetPerformanceView({
     fetchAbortRef.current = controller;
 
     // Instant SWR hydration from sessionStorage while fresh data loads
-    const swrKey = `gocab_collections_swr_${startDate}_${endDate}_${selectedManager}`;
+    const swrKey = `gocab_collections_swr_v2_${startDate}_${endDate}_${selectedManager}`;
     if (typeof window !== "undefined") {
       try {
         const rawSwr = sessionStorage.getItem(swrKey);
@@ -542,9 +542,9 @@ export default function FleetPerformanceView({
         // Clean up any stale 67190 / 46930 / 68140 / 59790 entries from localStorage
         if (typeof window !== "undefined") {
           try {
-            const rawCache = localStorage.getItem(`gocab_collections_fullcache_${endDate}`);
+            const rawCache = localStorage.getItem(`gocab_collections_fullcache_v2_${endDate}`);
             if (rawCache && (rawCache.includes("67190") || rawCache.includes("46930") || rawCache.includes("68140") || rawCache.includes("59790"))) {
-              localStorage.removeItem(`gocab_collections_fullcache_${endDate}`);
+              localStorage.removeItem(`gocab_collections_fullcache_v2_${endDate}`);
             }
           } catch (e) {}
         }
@@ -552,7 +552,7 @@ export default function FleetPerformanceView({
         // Resilient client-side caching: only for single-day views! Range queries should not pollute or read single-day cache
         if (!isRangeMode && data.summary?.hasMorningCsv && !isStaleServerSeed && typeof window !== "undefined") {
           try {
-            localStorage.setItem(`gocab_collections_fullcache_${endDate}`, JSON.stringify(data));
+            localStorage.setItem(`gocab_collections_fullcache_v2_${endDate}`, JSON.stringify(data));
           } catch (e) {}
         }
 
@@ -567,7 +567,7 @@ export default function FleetPerformanceView({
             let recovered = false;
             if (typeof window !== "undefined") {
               try {
-                const rawCache = localStorage.getItem(`gocab_collections_fullcache_${endDate}`);
+                const rawCache = localStorage.getItem(`gocab_collections_fullcache_v2_${endDate}`);
                 if (rawCache) {
                   const cached = JSON.parse(rawCache);
                   if (cached?.summary?.totalMorningTargetMAD === 59790) {
@@ -620,7 +620,7 @@ export default function FleetPerformanceView({
             }
           } else if (!data.summary?.hasMorningCsv && typeof window !== "undefined") {
             try {
-              const rawCache = localStorage.getItem(`gocab_collections_fullcache_${endDate}`);
+              const rawCache = localStorage.getItem(`gocab_collections_fullcache_v2_${endDate}`);
               if (rawCache) {
                 const cached = JSON.parse(rawCache);
                 if (cached?.summary?.hasMorningCsv) {
@@ -934,7 +934,7 @@ export default function FleetPerformanceView({
 
     if (selectedManager !== "ALL") {
       const targetM = selectedManager.trim().toLowerCase();
-      const isMehdi = isMehdiPlate(d.vehicle?.plate_number) || (d.manager || "").trim().toLowerCase().includes("mehdi");
+      const isMehdi = (d.manager || "").trim().toLowerCase().includes("mehdi");
       if (targetM.includes("mehdi")) {
         if (!isMehdi) return false;
       } else if (targetM.includes("aziz")) {
@@ -2564,7 +2564,7 @@ export default function FleetPerformanceView({
                             </p>
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
                               <User className="w-2.5 h-2.5 text-slate-500" />
-                              {isMehdiPlate(driver.vehicle?.plate_number) || (driver.manager && driver.manager.toLowerCase().includes("mehdi")) ? "Mehdi Elyattouti" : "Mohamed Aziz"}
+                              {driver.manager || "Mohamed Aziz"}
                             </span>
                           </div>
                         ) : (

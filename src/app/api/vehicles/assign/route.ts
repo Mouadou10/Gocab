@@ -60,10 +60,7 @@ export async function POST(req: Request) {
       assigned_driver_name: driver.fullName,
       assigned_driver_phone: driver.phoneSanitized
     };
-    if (isMehdiPlate(vehicle.plate_number)) {
-      vehicleUpdateData.assigned_collector = "mehdi elyattouti";
-      vehicleUpdateData.assigned_supervisor = "mehdi elyattouti";
-    }
+    // Preserve the vehicle's live GoCab Fleet manager assignment on driver swap
 
     await prisma.vehicle.update({
       where: { id: vehicleId },

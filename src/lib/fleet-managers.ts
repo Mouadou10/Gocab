@@ -89,44 +89,83 @@ export function isMehdiPlate(plateNumber: string | null | undefined): boolean {
 }
 
 /**
- * Resolves the fleet manager for a vehicle.
- * Mehdi's 40 vehicles always map to Mehdi Elyattouti.
- * All others default to Mohamed Aziz.
+ * Normalizes a raw manager name from GoCab Fleet into a consistent display label.
+ */
+export function normalizeFleetManagerName(raw: string | null | undefined): string | null {
+  const cleaned = String(raw || "").trim().replace(/\s+/g, " ");
+  if (!cleaned) return null;
+  const lower = cleaned.toLowerCase();
+  if (lower.includes("mehdi")) return "Mehdi Elyattouti";
+  if (lower.includes("aziz")) return "Mohamed Aziz";
+  if (lower.includes("elkabba") || lower.includes("kabba")) return "Ahmed Elkabba";
+  return cleaned
+    .split(" ")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(" ");
+}
+
+/**
+ * Resolves the display fleet manager name for a vehicle.
+ * Priority 1: Live GoCab Fleet assignment stored in DB (`assigned_supervisor` / `assigned_collector`).
+ * Priority 2 (legacy fallback ONLY when both DB fields are empty): static `isMehdiPlate`.
+ */
+export function resolveVehicleFleetManagerDisplay(vehicle: {
+  plate_number?: string | null;
+  assigned_collector?: string | null;
+  assigned_supervisor?: string | null;
+}): string {
+  const dbMgr = normalizeFleetManagerName(
+    vehicle.assigned_supervisor || vehicle.assigned_collector
+  );
+  if (dbMgr) return dbMgr;
+  return isMehdiPlate(vehicle.plate_number) ? "Mehdi Elyattouti" : "Mohamed Aziz";
+}
+
+/**
+ * Resolves the fleet manager key for a vehicle.
+ * Priority 1: Live GoCab Fleet DB fields (`assigned_supervisor` / `assigned_collector`).
+ * Priority 2 (legacy fallback ONLY when DB fields are empty): static `isMehdiPlate`.
  */
 export function resolveVehicleFleetManager(vehicle: {
   plate_number?: string | null;
   assigned_collector?: string | null;
   assigned_supervisor?: string | null;
 }): "mehdi elyattouti" | "mohamed aziz" {
-  if (isMehdiPlate(vehicle.plate_number)) {
-    return "mehdi elyattouti";
+  const raw = (vehicle.assigned_supervisor || vehicle.assigned_collector || "").trim().toLowerCase();
+  if (raw) {
+    return raw.includes("mehdi") ? "mehdi elyattouti" : "mohamed aziz";
   }
-  const raw = (vehicle.assigned_collector || vehicle.assigned_supervisor || "").toLowerCase();
-  if (raw.includes("mehdi")) {
-    return "mehdi elyattouti";
-  }
-  return "mohamed aziz";
+  return isMehdiPlate(vehicle.plate_number) ? "mehdi elyattouti" : "mohamed aziz";
 }
 
 /**
- * Resolves the fleet manager for a driver.
- * Portfolio is strictly vehicle-based:
- * If driver is assigned to a vehicle belonging to Mehdi Elyattouti, manager is Mehdi.
- * If driver is assigned to any other vehicle, manager is Mohamed Aziz.
- * If driver has no vehicle assigned, defaults to Mohamed Aziz.
+ * Resolves the fleet manager key for a driver.
+ * Priority 1: Assigned vehicle's live GoCab Fleet DB supervisor/collector, or driver's manager.
+ * Priority 2 (legacy fallback ONLY when DB fields are empty): static `isMehdiPlate`.
  */
 export function resolveDriverFleetManager(driver: {
   manager?: string | null;
-  vehicle?: { plate_number?: string | null } | null;
+  vehicle?: {
+    plate_number?: string | null;
+    assigned_supervisor?: string | null;
+    assigned_collector?: string | null;
+  } | null;
   plate_number?: string | null;
 }): "mehdi elyattouti" | "mohamed aziz" {
+  const rawDb = (
+    driver.vehicle?.assigned_supervisor ||
+    driver.vehicle?.assigned_collector ||
+    driver.manager ||
+    ""
+  )
+    .trim()
+    .toLowerCase();
+  if (rawDb) {
+    return rawDb.includes("mehdi") ? "mehdi elyattouti" : "mohamed aziz";
+  }
   const plate = driver.vehicle?.plate_number || driver.plate_number;
   if (plate) {
     return isMehdiPlate(plate) ? "mehdi elyattouti" : "mohamed aziz";
-  }
-  const rawM = (driver.manager || "").toLowerCase();
-  if (rawM.includes("mehdi")) {
-    return "mehdi elyattouti";
   }
   return "mohamed aziz";
 }

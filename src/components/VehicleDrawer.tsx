@@ -124,12 +124,12 @@ export default function VehicleDrawer({
   const [assignedDriverName, setAssignedDriverName] = useState(vehicle?.assigned_driver_name || "");
   const [assignedDriverPhone, setAssignedDriverPhone] = useState(vehicle?.assigned_driver_phone || "");
   const [assignedDriverId, setAssignedDriverId] = useState(vehicle?.driverProfile?.id || "");
-  const isDedicatedMehdi = isMehdiPlate(vehicle?.plate_number || plateNumber);
+  const isDedicatedMehdi = false;
   const [assignedSupervisor, setAssignedSupervisor] = useState(
-    isMehdiPlate(vehicle?.plate_number) ? "mehdi elyattouti" : (vehicle?.assigned_supervisor || vehicle?.assigned_collector || "Mohamed Aziz")
+    vehicle?.assigned_supervisor || vehicle?.assigned_collector || "Mohamed Aziz"
   );
   const [assignedCollector, setAssignedCollector] = useState(
-    isMehdiPlate(vehicle?.plate_number) ? "mehdi elyattouti" : (vehicle?.assigned_collector || vehicle?.assigned_supervisor || "Mohamed Aziz")
+    vehicle?.assigned_collector || vehicle?.assigned_supervisor || "Mohamed Aziz"
   );
   const [notes, setNotes] = useState(vehicle?.notes || "");
 
@@ -318,8 +318,8 @@ export default function VehicleDrawer({
         autorisation_expiry_date: autorisationExpiry || null,
         technical_inspection_expiry: technicalInspectionExpiry || null,
         assigned_driver_id: assignedDriverId || null,
-        assigned_supervisor: isMehdiPlate(vehicle?.plate_number || plateNumber) ? "mehdi elyattouti" : (assignedSupervisor || "Mohamed Aziz"),
-        assigned_collector: isMehdiPlate(vehicle?.plate_number || plateNumber) ? "mehdi elyattouti" : (assignedCollector || assignedSupervisor || "Mohamed Aziz"),
+        assigned_supervisor: assignedSupervisor || "Mohamed Aziz",
+        assigned_collector: assignedCollector || assignedSupervisor || "Mohamed Aziz",
         notes: notes || null,
       };
 

@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getSyncState } from "@/lib/sync";
 import { getMoroccanWorkingDays, getWorkingDaysInFullMonth } from "@/lib/moroccoCalendar";
 import { getTargetsForRange, parseTargetHistory, getTargetForDate } from "@/lib/target-history";
-import { isMehdiPlate } from "@/lib/fleet-managers";
+import { resolveVehicleFleetManager } from "@/lib/fleet-managers";
 import { computeWeeklyCollectionMetrics } from "@/lib/collection-logic";
 
 export const dynamic = "force-dynamic";
@@ -929,7 +929,7 @@ export async function GET(request: NextRequest) {
     const vehicleCollectorMap = new Map<string, string>();
     const plateCollectorMap = new Map<string, string>();
     allFleetVehicles.forEach((v) => {
-      const isMehdi = isMehdiPlate(v.plate_number) || (v.assigned_collector || (v as any).assigned_supervisor || "").toLowerCase().includes("mehdi");
+      const isMehdi = resolveVehicleFleetManager(v as any) === "mehdi elyattouti";
       const col = isMehdi ? "mehdi" : "aziz";
       vehicleCollectorMap.set(v.id, col);
       plateCollectorMap.set(v.plate_number, col);

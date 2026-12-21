@@ -12,7 +12,7 @@ import { prisma, flushDatabaseSync } from "@/lib/prisma";
 import { touchSyncState } from "@/lib/sync";
 import { parseSpreadsheetFile } from "@/lib/spreadsheet";
 import { reconcileDriverVehicleAssignments } from "@/lib/services/driverVehicleReconciliation";
-import { isMehdiPlate } from "@/lib/fleet-managers";
+import { isMehdiPlate, normalizeFleetManagerName } from "@/lib/fleet-managers";
 import { invalidateDriverCache } from "@/lib/driverCache";
 
 
@@ -478,6 +478,9 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
 
         if (!existing) {
           vehicleId = crypto.randomUUID();
+          const syncedMgr =
+            normalizeFleetManagerName(item.manager) ||
+            (isMehdiPlate(item.plate_number) ? "Mehdi Elyattouti" : "Mohamed Aziz");
           const newVehicle = {
             id: vehicleId,
             plate_number: item.plate_number,
@@ -490,8 +493,8 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             insurance_policy_number: item.insurancePolicy,
             isInsuranceActive: item.isInsuranceActive,
             assigned_driver_name: item.driverName,
-            assigned_supervisor: (isMehdiPlate(item.plate_number) || (item.manager && item.manager.toLowerCase().includes("mehdi"))) ? "mehdi elyattouti" : "Mohamed Aziz",
-            assigned_collector: (isMehdiPlate(item.plate_number) || (item.manager && item.manager.toLowerCase().includes("mehdi"))) ? "mehdi elyattouti" : "Mohamed Aziz",
+            assigned_supervisor: syncedMgr,
+            assigned_collector: syncedMgr,
             notes: item.notes,
             current_mileage: 0,
             created_at: new Date(),
@@ -542,9 +545,12 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             isNonActif && existing.assigned_driver_name
               ? existing.assigned_driver_name
               : existing.historical_driver_name;
-          const isMehdiVehicle = isMehdiPlate(item.plate_number) || (item.manager && item.manager.toLowerCase().includes("mehdi"));
-          const newSupervisor = isMehdiVehicle ? "mehdi elyattouti" : "Mohamed Aziz";
-          const newCollector = isMehdiVehicle ? "mehdi elyattouti" : "Mohamed Aziz";
+          const syncedMgr =
+            normalizeFleetManagerName(item.manager) ||
+            normalizeFleetManagerName(existing.assigned_supervisor || existing.assigned_collector) ||
+            (isMehdiPlate(item.plate_number) ? "Mehdi Elyattouti" : "Mohamed Aziz");
+          const newSupervisor = syncedMgr;
+          const newCollector = syncedMgr;
 
           const updateData = {
             plate_number: item.plate_number,
