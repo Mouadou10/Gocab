@@ -35,19 +35,7 @@ export default function BonDeCommandeModal({
   vidangeStats,
 }: BonDeCommandeModalProps) {
   const [bcNumber, setBcNumber] = useState<string>(() => {
-    if (initialData?.bc_number && initialData.bc_number.trim() !== "") {
-      return initialData.bc_number;
-    }
-    if (typeof window !== "undefined") {
-      const cached = localStorage.getItem("gocab_next_bc_ref");
-      if (cached) {
-        const match = cached.match(/^(\d{4})\/(\d+)$/);
-        if (match && parseInt(match[2], 10) >= 97) {
-          return cached;
-        }
-      }
-    }
-    return "2026/97";
+    return initialData?.bc_number?.trim() || "2026/210";
   });
   const [date, setDate] = useState<string>(initialData?.date || getFormattedToday());
   const [supplierName, setSupplierName] = useState<string>(initialData?.supplier_name || "Hard Auto Services");
@@ -176,7 +164,7 @@ export default function BonDeCommandeModal({
     let isMounted = true;
     async function fetchNextRef() {
       try {
-        const res = await fetch("/api/bon-de-commande/next-ref");
+        const res = await fetch("/api/bon-de-commande/next-ref", { cache: "no-store" });
         if (res.ok) {
           const data = await res.json();
           if (data?.nextRef && isMounted) {
@@ -436,25 +424,6 @@ export default function BonDeCommandeModal({
 
   const handlePrint = () => {
     const data = getCurrentData();
-
-    // Increment backend counter for sequential references on print as well
-    if (data.bc_number) {
-      fetch("/api/bon-de-commande/next-ref", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ usedRef: data.bc_number }),
-      })
-        .then((res) => res.json())
-        .then((resJson) => {
-          if (resJson?.nextRef && typeof window !== "undefined") {
-            localStorage.setItem("gocab_next_bc_ref", resJson.nextRef);
-          }
-        })
-        .catch((err) => {
-          console.error("Failed to advance BC ref counter on print:", err);
-        });
-    }
-
     printBonDeCommande(data);
   };
 
@@ -463,22 +432,6 @@ export default function BonDeCommandeModal({
     setIsDownloadingPdf(true);
     try {
       const data = getCurrentData();
-
-      if (data.bc_number) {
-        fetch("/api/bon-de-commande/next-ref", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ usedRef: data.bc_number }),
-        })
-          .then((res) => res.json())
-          .then((resJson) => {
-            if (resJson?.nextRef && typeof window !== "undefined") {
-              localStorage.setItem("gocab_next_bc_ref", resJson.nextRef);
-            }
-          })
-          .catch(() => {});
-      }
-
       await downloadBonDeCommandePdf(data);
       toast.success("PDF du Bon de Commande téléchargé !");
     } catch (err: any) {

@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getNextBcRef, advanceBcCounter } from "@/lib/bc-counter";
 
+export const dynamic = "force-dynamic";
+
 /**
  * GET /api/bon-de-commande/next-ref
- * Returns the current next sequential reference (e.g. 2026/97, 2026/98, etc.)
+ * Returns the current next sequential reference (e.g. 2026/210, 2026/211, etc.)
  */
 export async function GET() {
   try {
@@ -16,7 +18,7 @@ export async function GET() {
   } catch (error: any) {
     console.error("Error fetching next BC reference:", error);
     return NextResponse.json(
-      { nextRef: "2026/97", counter: 97, year: 2026 },
+      { nextRef: "2026/210", counter: 210, year: 2026 },
       { status: 200 }
     );
   }
@@ -24,8 +26,8 @@ export async function GET() {
 
 /**
  * POST /api/bon-de-commande/next-ref
- * Advances the counter when a Bon de Commande is saved, validated, or printed.
- * e.g. If usedRef was 2026/97, next reference will be 2026/98.
+ * Advances the counter strictly by +1 when a Bon de Commande is validated.
+ * e.g. If usedRef was 2026/210, next reference will be 2026/211.
  */
 export async function POST(request: NextRequest) {
   try {

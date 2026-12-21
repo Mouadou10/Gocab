@@ -1,8 +1,8 @@
-import { prisma } from "@/lib/prisma";
+import { prisma, flushDatabaseSync } from "@/lib/prisma";
 
 export const BC_SETTING_KEY = "bon_de_commande_counter";
 export const DEFAULT_BC_YEAR = 2026;
-export const DEFAULT_START_COUNTER = 97; // Starts from 2026/97
+export const DEFAULT_START_COUNTER = 210; // Starts from 2026/210
 
 export function formatBcRef(counter: number, year: number = DEFAULT_BC_YEAR): string {
   const padded = String(counter).padStart(2, "0");
@@ -66,8 +66,8 @@ export async function getHighestExistingBcCounter(year: number = DEFAULT_BC_YEAR
 }
 
 /**
- * Retrieves the current next sequential reference (e.g. 2026/97).
- * Strictly guarantees that next reference is >= highest existing + 1.
+ * Retrieves the authoritative next sequential BC reference from the DB setting (e.g. 2026/210).
+ * Does NOT auto-jump above historical tickets/expenses so manual resets are strictly respected.
  */
 export async function getNextBcRef(): Promise<{ nextRef: string; counter: number; year: number }> {
   const setting = await prisma.setting
@@ -78,25 +78,28 @@ export async function getNextBcRef(): Promise<{ nextRef: string; counter: number
 
   let currentCounter = DEFAULT_START_COUNTER;
   let currentYear = DEFAULT_BC_YEAR;
+  let foundInDb = false;
 
   if (setting?.value) {
     try {
       const parsed = JSON.parse(setting.value);
-      if (typeof parsed.counter === "number") currentCounter = parsed.counter;
-      if (typeof parsed.year === "number") currentYear = parsed.year;
+      if (typeof parsed.counter === "number" && !Number.isNaN(parsed.counter)) {
+        currentCounter = parsed.counter;
+        foundInDb = true;
+      }
+      if (typeof parsed.year === "number" && !Number.isNaN(parsed.year)) {
+        currentYear = parsed.year;
+      }
     } catch {
       const num = parseInt(setting.value, 10);
-      if (!isNaN(num)) currentCounter = num;
+      if (!isNaN(num)) {
+        currentCounter = num;
+        foundInDb = true;
+      }
     }
   }
 
-  // Also check database high-water mark so we never collide or repeat
-  const highestExisting = await getHighestExistingBcCounter(currentYear);
-  const minRequiredCounter = Math.max(DEFAULT_START_COUNTER, highestExisting + 1);
-
-  if (currentCounter < minRequiredCounter) {
-    currentCounter = minRequiredCounter;
-    // Persist aligned counter
+  if (!foundInDb) {
     await prisma.setting
       .upsert({
         where: { key: BC_SETTING_KEY },
@@ -109,6 +112,7 @@ export async function getNextBcRef(): Promise<{ nextRef: string; counter: number
         },
       })
       .catch(() => {});
+    await flushDatabaseSync().catch(() => {});
   }
 
   return {
@@ -119,8 +123,9 @@ export async function getNextBcRef(): Promise<{ nextRef: string; counter: number
 }
 
 /**
- * Advances the sequential reference counter when a Bon de Commande is used / saved / printed.
- * If usedRef is 2026/97, next counter will be 98 (2026/98).
+ * Advances the sequential reference counter strictly by +1 when a Bon de Commande is validated.
+ * Idempotent per usedRef: calling it twice (frontend + backend) for the same 2026/210
+ * keeps nextRef at 2026/211 (never double-increments to 2026/212).
  */
 export async function advanceBcCounter(usedRef?: string): Promise<{ nextRef: string; counter: number; year: number }> {
   const current = await getNextBcRef();
@@ -130,9 +135,12 @@ export async function advanceBcCounter(usedRef?: string): Promise<{ nextRef: str
   if (usedRef) {
     const parsedUsed = parseBcRef(usedRef);
     if (parsedUsed) {
+      if (parsedUsed.year === current.year && parsedUsed.counter < current.counter) {
+        // Already advanced past this validated BC ref — do not double-increment
+        return current;
+      }
       nextYear = parsedUsed.year;
-      // If the used reference was at or ahead of current, advance past it
-      nextCounter = Math.max(current.counter + 1, parsedUsed.counter + 1);
+      nextCounter = parsedUsed.counter + 1;
     }
   }
 
@@ -148,6 +156,7 @@ export async function advanceBcCounter(usedRef?: string): Promise<{ nextRef: str
       value: payload,
     },
   });
+  await flushDatabaseSync().catch(() => {});
 
   return {
     nextRef: formatBcRef(nextCounter, nextYear),
