@@ -5,6 +5,7 @@ import {
   INDRIVE_PERF_LAST_SYNC_KEY,
   extractPhoneKey,
   formatSupplyMinutes,
+  loadInDrivePhoneAliases,
   normalizeName,
   normalizePlate,
   resolveManagerLabel,
@@ -64,8 +65,8 @@ export async function GET(request: Request) {
     const reqStatus = (searchParams.get("status") || "ALL").trim().toUpperCase();
     const reqSearch = (searchParams.get("search") || "").trim().toLowerCase();
 
-    // First fetch global metadata & active vehicles in parallel
-    const [bounds, lastSyncSetting, vehicles] = await Promise.all([
+    // First fetch global metadata, active vehicles & phone aliases in parallel
+    const [bounds, lastSyncSetting, vehicles, phoneAliases] = await Promise.all([
       prisma.inDriveDailyPerf.aggregate({
         _min: { dateKey: true },
         _max: { dateKey: true },
@@ -86,6 +87,7 @@ export async function GET(request: Request) {
           notes: true,
         },
       }),
+      loadInDrivePhoneAliases(),
     ]);
 
     const yesterday = addDaysUtc(new Date().toISOString().slice(0, 10), -1);
@@ -143,6 +145,26 @@ export async function GET(request: Request) {
       }
     }
 
+    // Map stored inFleet phone aliases onto active GoCab vehicles
+    const aliasPhonesByVehicleId = new Map<string, string[]>();
+    for (const alias of Object.values(phoneAliases)) {
+      const aliasKey = extractPhoneKey(alias.inFleetPhoneKey);
+      if (!aliasKey) continue;
+      const matched =
+        (alias.gocabPhoneKey ? activeByPhone.get(alias.gocabPhoneKey) : undefined) ||
+        (alias.plateNumber ? activeByPlate.get(normalizePlate(alias.plateNumber)) : undefined) ||
+        activeByName.get(normalizeName(alias.driverName));
+      if (!matched) continue;
+      if (!activeByPhone.has(aliasKey)) {
+        activeByPhone.set(aliasKey, matched);
+      }
+      const list = aliasPhonesByVehicleId.get(matched.id) || [];
+      if (!list.includes(alias.inFleetPhone)) {
+        list.push(alias.inFleetPhone);
+        aliasPhonesByVehicleId.set(matched.id, list);
+      }
+    }
+
     type DailyItem = {
       dateKey: string;
       trips: number;
@@ -163,6 +185,7 @@ export async function GET(request: Request) {
       vehicleModel: string;
       fleetManager: string;
       gocabStatus: string;
+      inFleetPhoneAliases: string[];
       trips: number;
       orders: number;
       gmvMad: number;
@@ -187,6 +210,7 @@ export async function GET(request: Request) {
         vehicleModel: v.make_model,
         fleetManager: mgr,
         gocabStatus: v.status,
+        inFleetPhoneAliases: aliasPhonesByVehicleId.get(v.id) || [],
         trips: 0,
         orders: 0,
         gmvMad: 0,
@@ -315,7 +339,7 @@ export async function GET(request: Request) {
         if (reqStatus === "ACTIVE" && d.isInactive) return false;
         if (reqStatus === "ZERO" && !d.isInactive) return false;
         if (reqSearch) {
-          const hay = `${d.driverName} ${d.phone} ${d.plateNumber} ${d.vehicleModel} ${d.fleetManager}`.toLowerCase();
+          const hay = `${d.driverName} ${d.phone} ${(d.inFleetPhoneAliases || []).join(" ")} ${d.plateNumber} ${d.vehicleModel} ${d.fleetManager}`.toLowerCase();
           if (!hay.includes(reqSearch)) return false;
         }
         return true;

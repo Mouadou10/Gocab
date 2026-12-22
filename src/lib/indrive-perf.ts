@@ -11,6 +11,116 @@ import { resolveVehicleFleetManager } from "@/lib/fleet-managers";
 import { touchSyncState } from "@/lib/sync";
 
 export const INDRIVE_PERF_LAST_SYNC_KEY = "indrive_perf_last_sync";
+export const INDRIVE_PHONE_ALIASES_KEY = "indrive_phone_aliases";
+
+export interface InDrivePhoneAliasEntry {
+  inFleetPhoneKey: string;
+  inFleetPhone: string;
+  gocabPhoneKey: string;
+  driverName: string;
+  plateNumber: string;
+}
+
+export const DEFAULT_INDRIVE_PHONE_ALIASES: Record<string, InDrivePhoneAliasEntry> = {
+  "674297842": {
+    inFleetPhoneKey: "674297842",
+    inFleetPhone: "+212674297842",
+    gocabPhoneKey: "660251311",
+    driverName: "MOHAMMED GOURCHANE",
+    plateNumber: "26518-Y-6",
+  },
+  "724225199": {
+    inFleetPhoneKey: "724225199",
+    inFleetPhone: "+212724225199",
+    gocabPhoneKey: "658988376",
+    driverName: "TARIK BARKA",
+    plateNumber: "26609-Y-6",
+  },
+  "631994171": {
+    inFleetPhoneKey: "631994171",
+    inFleetPhone: "+212631994171",
+    gocabPhoneKey: "656608767",
+    driverName: "AZAR EL BADI",
+    plateNumber: "40839-Y-6",
+  },
+  "600464146": {
+    inFleetPhoneKey: "600464146",
+    inFleetPhone: "+212600464146",
+    gocabPhoneKey: "600230066",
+    driverName: "DIDI MOHAMED",
+    plateNumber: "WW77786",
+  },
+  "702959666": {
+    inFleetPhoneKey: "702959666",
+    inFleetPhone: "+212702959666",
+    gocabPhoneKey: "652483509",
+    driverName: "SALAH EDINE ES SAYYAS",
+    plateNumber: "26599-Y-6",
+  },
+  "707861266": {
+    inFleetPhoneKey: "707861266",
+    inFleetPhone: "+212707861266",
+    gocabPhoneKey: "632218173",
+    driverName: "AJANA AYOUB",
+    plateNumber: "26514-Y-6",
+  },
+  "718067081": {
+    inFleetPhoneKey: "718067081",
+    inFleetPhone: "+212718067081",
+    gocabPhoneKey: "612712101",
+    driverName: "DARNOUNI HICHAM",
+    plateNumber: "39448-Y-6",
+  },
+  "664642236": {
+    inFleetPhoneKey: "664642236",
+    inFleetPhone: "+212664642236",
+    gocabPhoneKey: "660285263",
+    driverName: "KHALID BOUZINE",
+    plateNumber: "43884-Y-6",
+  },
+  "666477168": {
+    inFleetPhoneKey: "666477168",
+    inFleetPhone: "+212666477168",
+    gocabPhoneKey: "661408501",
+    driverName: "LAMSADAK SAID",
+    plateNumber: "39686-Y-6",
+  },
+  "718547582": {
+    inFleetPhoneKey: "718547582",
+    inFleetPhone: "+212718547582",
+    gocabPhoneKey: "667969943",
+    driverName: "ABDELMOUNAIM ABID",
+    plateNumber: "44086-Y-6",
+  },
+};
+
+export async function loadInDrivePhoneAliases(): Promise<Record<string, InDrivePhoneAliasEntry>> {
+  const merged: Record<string, InDrivePhoneAliasEntry> = { ...DEFAULT_INDRIVE_PHONE_ALIASES };
+  try {
+    const setting = await prisma.setting.findUnique({
+      where: { key: INDRIVE_PHONE_ALIASES_KEY },
+    });
+    if (setting?.value) {
+      const parsed = JSON.parse(setting.value);
+      if (parsed && typeof parsed === "object") {
+        for (const [rawKey, rawVal] of Object.entries(parsed)) {
+          if (!rawVal || typeof rawVal !== "object") continue;
+          const v = rawVal as Partial<InDrivePhoneAliasEntry>;
+          const key = extractPhoneKey(v.inFleetPhoneKey || rawKey);
+          if (!key) continue;
+          merged[key] = {
+            inFleetPhoneKey: key,
+            inFleetPhone: v.inFleetPhone || sanitizePhoneDisplay(key),
+            gocabPhoneKey: extractPhoneKey(v.gocabPhoneKey || ""),
+            driverName: String(v.driverName || "").trim(),
+            plateNumber: String(v.plateNumber || "").trim(),
+          };
+        }
+      }
+    }
+  } catch {}
+  return merged;
+}
 
 export interface ParsedInDrivePerfRow {
   dateKey: string;
@@ -338,7 +448,7 @@ export async function syncInDrivePerfRows(parsedRows: ParsedInDrivePerfRow[]): P
   }
 
   // Load GoCab fleet & driver profiles once in parallel
-  const [vehicles, driverProfiles] = await Promise.all([
+  const [vehicles, driverProfiles, phoneAliases] = await Promise.all([
     prisma.vehicle.findMany({
       where: { is_archived: false },
       select: {
@@ -361,6 +471,7 @@ export async function syncInDrivePerfRows(parsedRows: ParsedInDrivePerfRow[]): P
         assignedVehicleId: true,
       },
     }),
+    loadInDrivePhoneAliases(),
   ]);
 
   const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
@@ -383,6 +494,26 @@ export async function syncInDrivePerfRows(parsedRows: ParsedInDrivePerfRow[]): P
     if (pk) profileByPhone.set(pk, d);
     const nm = normalizeName(d.fullName);
     if (nm) profileByName.set(nm, d);
+  }
+
+  // Register inFleet phone aliases so mismatched numbers always resolve to the GoCab driver & vehicle
+  for (const alias of Object.values(phoneAliases)) {
+    const aliasKey = extractPhoneKey(alias.inFleetPhoneKey);
+    if (!aliasKey) continue;
+    const matchedProfile =
+      (alias.gocabPhoneKey ? profileByPhone.get(alias.gocabPhoneKey) : undefined) ||
+      profileByName.get(normalizeName(alias.driverName));
+    if (matchedProfile && !profileByPhone.has(aliasKey)) {
+      profileByPhone.set(aliasKey, matchedProfile);
+    }
+    const matchedVehicle =
+      (alias.gocabPhoneKey ? vehicleByPhone.get(alias.gocabPhoneKey) : undefined) ||
+      (alias.plateNumber ? vehicleByPlate.get(normalizePlate(alias.plateNumber)) : undefined) ||
+      (matchedProfile?.assignedVehicleId ? vehicleById.get(matchedProfile.assignedVehicleId) : undefined) ||
+      vehicleByName.get(normalizeName(alias.driverName));
+    if (matchedVehicle && !vehicleByPhone.has(aliasKey)) {
+      vehicleByPhone.set(aliasKey, matchedVehicle);
+    }
   }
 
   // Deduplicate & aggregate duplicate (dateKey, phoneKey) entries within the same import

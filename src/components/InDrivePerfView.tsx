@@ -36,6 +36,7 @@ interface DriverPerfRow {
   key: string;
   driverName: string;
   phone: string;
+  inFleetPhoneAliases?: string[];
   plateNumber: string;
   vehicleModel: string;
   fleetManager: string;
@@ -874,6 +875,14 @@ export default function InDrivePerfView() {
                               </div>
                               <div className="flex items-center gap-1.5 text-[10px] text-slate-500 font-mono mt-0.5 flex-wrap">
                                 <span>{d.phone || "—"}</span>
+                                {d.inFleetPhoneAliases && d.inFleetPhoneAliases.length > 0 && (
+                                  <span
+                                    title="Numéro lié sur inDrive / inFleet"
+                                    className="inline-flex items-center px-1.5 py-0.2 rounded bg-lime-100 text-slate-900 border border-lime-300 font-bold"
+                                  >
+                                    inFleet: {d.inFleetPhoneAliases.join(", ")}
+                                  </span>
+                                )}
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-50 text-amber-900 border border-amber-200 font-bold">
                                   <Car className="w-2.5 h-2.5" />
                                   {d.plateNumber}
