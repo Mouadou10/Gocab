@@ -1751,7 +1751,7 @@ export default function SettingsView() {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-semibold text-gray-700">
-                        2. Churn Max Mensuel (&le; 20%)
+                        2. Churn Max Mensuel (&le; {targets.target_monthly_churn_rate ?? 20}%)
                       </label>
                       <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-amber-200 shadow-2xs">
                         <span className="text-3xs text-amber-700 font-bold uppercase tracking-wider">Poids :</span>
@@ -1783,7 +1783,7 @@ export default function SettingsView() {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-semibold text-gray-700">
-                        3. Immobilisation Garage (&le; 10j)
+                        3. Immobilisation Garage (&le; {targets.target_max_downtime_days || 10}j)
                       </label>
                       <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-amber-200 shadow-2xs">
                         <span className="text-3xs text-amber-700 font-bold uppercase tracking-wider">Poids :</span>
@@ -1814,7 +1814,7 @@ export default function SettingsView() {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-semibold text-gray-700">
-                        4. SLA Vidange / AdBleu (&le; 1h)
+                        4. SLA Vidange / AdBleu (&le; {targets.target_max_vidange_hours ?? 1}h)
                       </label>
                       <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-amber-200 shadow-2xs">
                         <span className="text-3xs text-amber-700 font-bold uppercase tracking-wider">Poids :</span>
@@ -1846,7 +1846,7 @@ export default function SettingsView() {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-semibold text-gray-700">
-                        5. SLA Mission Terrain (&le; 3h)
+                        5. SLA Mission Terrain (&le; {targets.target_max_field_mission_hours ?? 3}h)
                       </label>
                       <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-amber-200 shadow-2xs">
                         <span className="text-3xs text-amber-700 font-bold uppercase tracking-wider">Poids :</span>

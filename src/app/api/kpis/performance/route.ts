@@ -1206,7 +1206,7 @@ export async function GET(request: NextRequest) {
           contributionPct: Number(((targets.weight_fleet_cash * Math.min(150, collectionAttainmentPct)) / fleetWeightSum).toFixed(1)),
         },
         {
-          kpi: "Churn Mensuel (≤ 20%)",
+          kpi: `Churn Mensuel (≤ ${maxMonthlyChurnRate}%)`,
           actual: `${monthlyChurnRate}%`,
           target: `≤ ${maxMonthlyChurnRate}%`,
           rawAttainmentPct: Number(churnAttainmentPct.toFixed(1)),
@@ -1215,7 +1215,7 @@ export async function GET(request: NextRequest) {
           contributionPct: Number(((targets.weight_fleet_churn * Math.min(150, churnAttainmentPct)) / fleetWeightSum).toFixed(1)),
         },
         {
-          kpi: "Immobilisation Garage (≤ 10j)",
+          kpi: `Immobilisation Garage (≤ ${maxDaysInMaintenance}j)`,
           actual: `${avgDaysInMaintenance} jours`,
           target: `≤ ${maxDaysInMaintenance} jours`,
           rawAttainmentPct: Number(maintenanceAttainmentPct.toFixed(1)),
@@ -1224,7 +1224,7 @@ export async function GET(request: NextRequest) {
           contributionPct: Number(((targets.weight_fleet_maintenance * Math.min(150, maintenanceAttainmentPct)) / fleetWeightSum).toFixed(1)),
         },
         {
-          kpi: "SLA Vidange & AdBleu (≤ 1h)",
+          kpi: `SLA Vidange & AdBleu (≤ ${maxHoursVidangeAdBlue}h)`,
           actual: `${avgHoursAdBlueVidange} h`,
           target: `≤ ${maxHoursVidangeAdBlue} h`,
           rawAttainmentPct: Number(vidangeAttainmentPct.toFixed(1)),
@@ -1233,7 +1233,7 @@ export async function GET(request: NextRequest) {
           contributionPct: Number(((targets.weight_fleet_vidange * Math.min(150, vidangeAttainmentPct)) / fleetWeightSum).toFixed(1)),
         },
         {
-          kpi: "SLA Mission Terrain (≤ 3h)",
+          kpi: `SLA Mission Terrain (≤ ${maxHoursFieldMission}h)`,
           actual: `${avgHoursFieldMission} h`,
           target: `≤ ${maxHoursFieldMission} h`,
           rawAttainmentPct: Number(fieldMissionAttainmentPct.toFixed(1)),

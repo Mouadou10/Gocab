@@ -1950,8 +1950,8 @@ export default function DashboardView() {
                       }`}
                     >
                       {(summary?.avg_days_maintenance ?? 0) <= (summary?.target_max_maintenance_days ?? 10)
-                        ? ui.slaMaintOk
-                        : ui.slaMaintOver}
+                        ? ui.slaMaintOk.replace(/10/g, String(summary?.target_max_maintenance_days ?? 10))
+                        : ui.slaMaintOver.replace(/10/g, String(summary?.target_max_maintenance_days ?? 10))}
                     </span>
                   </div>
                   <div className="mt-2 flex items-baseline gap-2">

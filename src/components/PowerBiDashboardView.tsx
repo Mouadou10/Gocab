@@ -851,6 +851,10 @@ export default function PowerBiDashboardView() {
   // ── Chart 4b Data: Fleet Performance 5 KPIs Attainment ───────────
   const fleetPerfAttainmentData = useMemo(() => {
     if (!activeFleet) return [];
+    const maxChurn = activeFleet.maxMonthlyChurnRate ?? 20;
+    const maxMaintDays = activeFleet.maxDaysInMaintenance ?? 10;
+    const maxVidangeH = activeFleet.maxHoursVidangeAdBlue ?? 1.0;
+    const maxMissionH = activeFleet.maxHoursFieldMission ?? 3.0;
     return [
       {
         name: "1. Cash (50%-60%/j · 85% Hebdo · 95% Mois)",
@@ -861,31 +865,31 @@ export default function PowerBiDashboardView() {
         isCompliant: activeFleet.isCollectionCompliant ?? false,
       },
       {
-        name: "2. Churn (≤20%)",
+        name: `2. Churn (≤${maxChurn}%)`,
         Attainment: Math.min(130, activeFleet.churnAttainmentPct ?? 0),
         Cible: 100,
         actualLabel: `${activeFleet.monthlyChurnRate ?? 0}%`,
-        targetLabel: "≤ 20% / mois",
+        targetLabel: `≤ ${maxChurn}% / mois`,
         isCompliant: activeFleet.isChurnCompliant ?? false,
       },
       {
-        name: "3. Maint. (≤10j)",
+        name: `3. Maint. (≤${maxMaintDays}j)`,
         Attainment: Math.min(130, activeFleet.maintenanceAttainmentPct ?? 0),
         Cible: 100,
         actualLabel: `${activeFleet.avgDaysInMaintenance ?? 0} j`,
-        targetLabel: "≤ 10 jours",
+        targetLabel: `≤ ${maxMaintDays} jours`,
         isCompliant: activeFleet.isMaintenanceCompliant ?? false,
       },
       {
-        name: "4. Vidange (≤1h)",
+        name: `4. Vidange (≤${maxVidangeH}h)`,
         Attainment: Math.min(130, activeFleet.vidangeAttainmentPct ?? 0),
         Cible: 100,
         actualLabel: `${activeFleet.avgHoursAdBlueVidange ?? 0} h`,
-        targetLabel: "AVG ≤ 1h",
+        targetLabel: `AVG ≤ ${maxVidangeH}h`,
         isCompliant: activeFleet.isVidangeCompliant ?? false,
       },
       {
-        name: "5. Mission (≤3h)",
+        name: `5. Mission (≤${maxMissionH}h)`,
         Attainment: Math.min(130, activeFleet.fieldMissionAttainmentPct ?? 0),
         Cible: 100,
         actualLabel: `${activeFleet.avgHoursFieldMission ?? 0} h`,
@@ -2131,7 +2135,7 @@ export default function PowerBiDashboardView() {
                         </span>
                       </div>
                       <p className="text-2xs text-gray-500 mt-0.5">
-                        Cash Collection (50%–60%/j) · Churn (&le; 20%/mois) · Maintenance (&le; 10j) · Vidange/AdBleu (&le; 1h) · Mission Terrain (&le; 3h)
+                        Cash Collection (50%–60%/j) · Churn (&le; {activeFleet?.maxMonthlyChurnRate ?? 20}%/mois) · Maintenance (&le; {activeFleet?.maxDaysInMaintenance ?? 10}j) · Vidange/AdBleu (&le; {activeFleet?.maxHoursVidangeAdBlue ?? 1}h) · Mission Terrain (&le; {activeFleet?.maxHoursFieldMission ?? 3}h)
                       </p>
                     </div>
                   </div>
@@ -2357,203 +2361,227 @@ export default function PowerBiDashboardView() {
                     </div>
                   </div>
 
-                  {/* KPI 2: Monthly Churn Rate (<= 20% monthly of total fleet drivers) */}
-                  <div
-                    className={`rounded-2xl p-4 space-y-2 border transition-all ${
-                      (activeFleet?.monthlyChurnRate ?? 0) <= 20
-                        ? "bg-emerald-50/60 border-emerald-300"
-                        : "bg-rose-50/70 border-rose-300"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <p className="text-3xs font-black uppercase tracking-wider text-amber-900">
-                        2. Churn Mensuel
-                      </p>
-                      <span
-                        className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
-                          (activeFleet?.monthlyChurnRate ?? 0) <= 20
-                            ? "bg-emerald-200 text-emerald-900"
-                            : "bg-rose-200 text-rose-900"
+                  {/* KPI 2: Monthly Churn Rate (dynamic target from Settings) */}
+                  {(() => {
+                    const maxChurn = activeFleet?.maxMonthlyChurnRate ?? 20;
+                    const isOk = (activeFleet?.monthlyChurnRate ?? 0) <= maxChurn;
+                    return (
+                      <div
+                        className={`rounded-2xl p-4 space-y-2 border transition-all ${
+                          isOk
+                            ? "bg-emerald-50/60 border-emerald-300"
+                            : "bg-rose-50/70 border-rose-300"
                         }`}
                       >
-                        {(activeFleet?.monthlyChurnRate ?? 0) <= 20 ? "✓ ≤ 20%" : "⚠️ > 20%"}
-                      </span>
-                    </div>
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-2xl font-black text-gray-900 font-mono">
-                        {activeFleet?.monthlyChurnRate ?? 0}%
-                      </span>
-                      <span className="text-3xs font-bold text-gray-600">Max : &le; 20%</span>
-                    </div>
-                    <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          (activeFleet?.monthlyChurnRate ?? 0) <= 20
-                            ? "bg-emerald-600"
-                            : "bg-rose-600"
-                        }`}
-                        style={{ width: `${Math.min(100, activeFleet?.churnAttainmentPct ?? 100)}%` }}
-                      />
-                    </div>
-                    <div className="flex justify-between text-3xs font-semibold pt-0.5">
-                      <span className="text-gray-500">
-                        {activeFleet?.churnCount ?? 0} / {activeFleet?.totalFleetDrivers ?? 0} chauffeurs
-                      </span>
-                      <strong className="text-emerald-700">
-                        Att. {activeFleet?.churnAttainmentPct ?? 100}%
-                      </strong>
-                    </div>
-                  </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-3xs font-black uppercase tracking-wider text-amber-900">
+                            2. Churn Mensuel
+                          </p>
+                          <span
+                            className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
+                              isOk
+                                ? "bg-emerald-200 text-emerald-900"
+                                : "bg-rose-200 text-rose-900"
+                            }`}
+                          >
+                            {isOk ? `✓ ≤ ${maxChurn}%` : `⚠️ > ${maxChurn}%`}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-2xl font-black text-gray-900 font-mono">
+                            {activeFleet?.monthlyChurnRate ?? 0}%
+                          </span>
+                          <span className="text-3xs font-bold text-gray-600">Max : &le; {maxChurn}%</span>
+                        </div>
+                        <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              isOk
+                                ? "bg-emerald-600"
+                                : "bg-rose-600"
+                            }`}
+                            style={{ width: `${Math.min(100, activeFleet?.churnAttainmentPct ?? 100)}%` }}
+                          />
+                        </div>
+                        <div className="flex justify-between text-3xs font-semibold pt-0.5">
+                          <span className="text-gray-500">
+                            {activeFleet?.churnCount ?? 0} / {activeFleet?.totalFleetDrivers ?? 0} chauffeurs
+                          </span>
+                          <strong className="text-emerald-700">
+                            Att. {activeFleet?.churnAttainmentPct ?? 100}%
+                          </strong>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
-                  {/* KPI 3: AVG Cars Stay in Maintenance (<= 10 days) */}
-                  <div
-                    className={`rounded-2xl p-4 space-y-2 border transition-all ${
-                      (activeFleet?.avgDaysInMaintenance ?? 0) <= 10
-                        ? "bg-emerald-50/60 border-emerald-300"
-                        : "bg-rose-50/70 border-rose-300"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <p className="text-3xs font-black uppercase tracking-wider text-blue-900">
-                        3. Voitures Maint.
-                      </p>
-                      <span
-                        className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
-                          (activeFleet?.avgDaysInMaintenance ?? 0) <= 10
-                            ? "bg-emerald-200 text-emerald-900"
-                            : "bg-rose-200 text-rose-900"
+                  {/* KPI 3: AVG Cars Stay in Maintenance (dynamic target from Settings) */}
+                  {(() => {
+                    const maxMaintDays = activeFleet?.maxDaysInMaintenance ?? 10;
+                    const isOk = (activeFleet?.avgDaysInMaintenance ?? 0) <= maxMaintDays;
+                    return (
+                      <div
+                        className={`rounded-2xl p-4 space-y-2 border transition-all ${
+                          isOk
+                            ? "bg-emerald-50/60 border-emerald-300"
+                            : "bg-rose-50/70 border-rose-300"
                         }`}
                       >
-                        {(activeFleet?.avgDaysInMaintenance ?? 0) <= 10 ? "✓ ≤ 10j" : "⚠️ > 10j"}
-                      </span>
-                    </div>
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-2xl font-black text-gray-900 font-mono">
-                        {activeFleet?.avgDaysInMaintenance ?? 0} j
-                      </span>
-                      <span className="text-3xs font-bold text-gray-600">Max : &le; 10j</span>
-                    </div>
-                    <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          (activeFleet?.avgDaysInMaintenance ?? 0) <= 10
-                            ? "bg-emerald-600"
-                            : "bg-rose-600"
-                        }`}
-                        style={{
-                          width: `${Math.min(100, activeFleet?.maintenanceAttainmentPct ?? 100)}%`,
-                        }}
-                      />
-                    </div>
-                    <div className="flex justify-between text-3xs font-semibold pt-0.5">
-                      <span className="text-gray-500">
-                        {activeFleet?.carsInMaintenanceCount ?? 0} véhicule(s) garage
-                      </span>
-                      <strong className="text-emerald-700">
-                        Att. {activeFleet?.maintenanceAttainmentPct ?? 100}%
-                      </strong>
-                    </div>
-                  </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-3xs font-black uppercase tracking-wider text-blue-900">
+                            3. Voitures Maint.
+                          </p>
+                          <span
+                            className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
+                              isOk
+                                ? "bg-emerald-200 text-emerald-900"
+                                : "bg-rose-200 text-rose-900"
+                            }`}
+                          >
+                            {isOk ? `✓ ≤ ${maxMaintDays}j` : `⚠️ > ${maxMaintDays}j`}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-2xl font-black text-gray-900 font-mono">
+                            {activeFleet?.avgDaysInMaintenance ?? 0} j
+                          </span>
+                          <span className="text-3xs font-bold text-gray-600">Max : &le; {maxMaintDays}j</span>
+                        </div>
+                        <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              isOk
+                                ? "bg-emerald-600"
+                                : "bg-rose-600"
+                            }`}
+                            style={{
+                              width: `${Math.min(100, activeFleet?.maintenanceAttainmentPct ?? 100)}%`,
+                            }}
+                          />
+                        </div>
+                        <div className="flex justify-between text-3xs font-semibold pt-0.5">
+                          <span className="text-gray-500">
+                            {activeFleet?.carsInMaintenanceCount ?? 0} véhicule(s) garage
+                          </span>
+                          <strong className="text-emerald-700">
+                            Att. {activeFleet?.maintenanceAttainmentPct ?? 100}%
+                          </strong>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
-                  {/* KPI 4: Timing to Deal with Vidange / AdBleu (AVG <= 1H) */}
-                  <div
-                    className={`rounded-2xl p-4 space-y-2 border transition-all ${
-                      (activeFleet?.avgHoursAdBlueVidange ?? 0) <= 1.0
-                        ? "bg-emerald-50/60 border-emerald-300"
-                        : "bg-amber-50/70 border-amber-300"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <p className="text-3xs font-black uppercase tracking-wider text-purple-900">
-                        4. Vidange / AdBleu
-                      </p>
-                      <span
-                        className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
-                          (activeFleet?.avgHoursAdBlueVidange ?? 0) <= 1.0
-                            ? "bg-emerald-200 text-emerald-900"
-                            : "bg-amber-200 text-amber-900"
+                  {/* KPI 4: Timing to Deal with Vidange / AdBleu (dynamic target from Settings) */}
+                  {(() => {
+                    const maxVidangeH = activeFleet?.maxHoursVidangeAdBlue ?? 1.0;
+                    const isOk = (activeFleet?.avgHoursAdBlueVidange ?? 0) <= maxVidangeH;
+                    return (
+                      <div
+                        className={`rounded-2xl p-4 space-y-2 border transition-all ${
+                          isOk
+                            ? "bg-emerald-50/60 border-emerald-300"
+                            : "bg-amber-50/70 border-amber-300"
                         }`}
                       >
-                        {(activeFleet?.avgHoursAdBlueVidange ?? 0) <= 1.0 ? "⚡ ≤ 1h" : "⚠️ > 1h"}
-                      </span>
-                    </div>
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-2xl font-black text-gray-900 font-mono">
-                        {activeFleet?.avgHoursAdBlueVidange ?? 0} h
-                      </span>
-                      <span className="text-3xs font-bold text-gray-600">AVG : &le; 1h</span>
-                    </div>
-                    <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          (activeFleet?.avgHoursAdBlueVidange ?? 0) <= 1.0
-                            ? "bg-emerald-600"
-                            : "bg-amber-500"
-                        }`}
-                        style={{
-                          width: `${Math.min(100, activeFleet?.vidangeAttainmentPct ?? 100)}%`,
-                        }}
-                      />
-                    </div>
-                    <div className="flex justify-between text-3xs font-semibold pt-0.5">
-                      <span className="text-gray-500">
-                        {activeFleet?.vidangeTicketsCount ?? 0} ticket(s) traités
-                      </span>
-                      <strong className="text-emerald-700">
-                        Att. {activeFleet?.vidangeAttainmentPct ?? 100}%
-                      </strong>
-                    </div>
-                  </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-3xs font-black uppercase tracking-wider text-purple-900">
+                            4. Vidange / AdBleu
+                          </p>
+                          <span
+                            className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
+                              isOk
+                                ? "bg-emerald-200 text-emerald-900"
+                                : "bg-amber-200 text-amber-900"
+                            }`}
+                          >
+                            {isOk ? `⚡ ≤ ${maxVidangeH}h` : `⚠️ > ${maxVidangeH}h`}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-2xl font-black text-gray-900 font-mono">
+                            {activeFleet?.avgHoursAdBlueVidange ?? 0} h
+                          </span>
+                          <span className="text-3xs font-bold text-gray-600">AVG : &le; {maxVidangeH}h</span>
+                        </div>
+                        <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              isOk
+                                ? "bg-emerald-600"
+                                : "bg-amber-500"
+                            }`}
+                            style={{
+                              width: `${Math.min(100, activeFleet?.vidangeAttainmentPct ?? 100)}%`,
+                            }}
+                          />
+                        </div>
+                        <div className="flex justify-between text-3xs font-semibold pt-0.5">
+                          <span className="text-gray-500">
+                            {activeFleet?.vidangeTicketsCount ?? 0} ticket(s) traités
+                          </span>
+                          <strong className="text-emerald-700">
+                            Att. {activeFleet?.vidangeAttainmentPct ?? 100}%
+                          </strong>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
-                  {/* KPI 5: Timing to Execute Field Mission (AVG <= 3H) */}
-                  <div
-                    className={`rounded-2xl p-4 space-y-2 border transition-all ${
-                      (activeFleet?.avgHoursFieldMission ?? 0) <= 3.0
-                        ? "bg-emerald-50/60 border-emerald-300"
-                        : "bg-amber-50/70 border-amber-300"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <p className="text-3xs font-black uppercase tracking-wider text-teal-900">
-                        5. Mission Terrain
-                      </p>
-                      <span
-                        className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
-                          (activeFleet?.avgHoursFieldMission ?? 0) <= 3.0
-                            ? "bg-emerald-200 text-emerald-900"
-                            : "bg-amber-200 text-amber-900"
+                  {/* KPI 5: Timing to Execute Field Mission (dynamic target from Settings) */}
+                  {(() => {
+                    const maxMissionH = activeFleet?.maxHoursFieldMission ?? 3.0;
+                    const isOk = (activeFleet?.avgHoursFieldMission ?? 0) <= maxMissionH;
+                    return (
+                      <div
+                        className={`rounded-2xl p-4 space-y-2 border transition-all ${
+                          isOk
+                            ? "bg-emerald-50/60 border-emerald-300"
+                            : "bg-amber-50/70 border-amber-300"
                         }`}
                       >
-                        {(activeFleet?.avgHoursFieldMission ?? 0) <= 3.0 ? "⚡ ≤ 3h" : "⚠️ > 3h"}
-                      </span>
-                    </div>
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-2xl font-black text-gray-900 font-mono">
-                        {activeFleet?.avgHoursFieldMission ?? 0} h
-                      </span>
-                      <span className="text-3xs font-bold text-gray-600">AVG : &le; 3h</span>
-                    </div>
-                    <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          (activeFleet?.avgHoursFieldMission ?? 0) <= 3.0
-                            ? "bg-emerald-600"
-                            : "bg-amber-500"
-                        }`}
-                        style={{
-                          width: `${Math.min(100, activeFleet?.fieldMissionAttainmentPct ?? 100)}%`,
-                        }}
-                      />
-                    </div>
-                    <div className="flex justify-between text-3xs font-semibold pt-0.5">
-                      <span className="text-gray-500">
-                        {activeFleet?.fieldMissionsCompletedCount ?? 0} mission(s)
-                      </span>
-                      <strong className="text-emerald-700">
-                        Att. {activeFleet?.fieldMissionAttainmentPct ?? 100}%
-                      </strong>
-                    </div>
-                  </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-3xs font-black uppercase tracking-wider text-teal-900">
+                            5. Mission Terrain
+                          </p>
+                          <span
+                            className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
+                              isOk
+                                ? "bg-emerald-200 text-emerald-900"
+                                : "bg-amber-200 text-amber-900"
+                            }`}
+                          >
+                            {isOk ? `⚡ ≤ ${maxMissionH}h` : `⚠️ > ${maxMissionH}h`}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-2xl font-black text-gray-900 font-mono">
+                            {activeFleet?.avgHoursFieldMission ?? 0} h
+                          </span>
+                          <span className="text-3xs font-bold text-gray-600">AVG : &le; {maxMissionH}h</span>
+                        </div>
+                        <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              isOk
+                                ? "bg-emerald-600"
+                                : "bg-amber-500"
+                            }`}
+                            style={{
+                              width: `${Math.min(100, activeFleet?.fieldMissionAttainmentPct ?? 100)}%`,
+                            }}
+                          />
+                        </div>
+                        <div className="flex justify-between text-3xs font-semibold pt-0.5">
+                          <span className="text-gray-500">
+                            {activeFleet?.fieldMissionsCompletedCount ?? 0} mission(s)
+                          </span>
+                          <strong className="text-emerald-700">
+                            Att. {activeFleet?.fieldMissionAttainmentPct ?? 100}%
+                          </strong>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Visual Analytics Panel for Fleet Performance Manager */}
