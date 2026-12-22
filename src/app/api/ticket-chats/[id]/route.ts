@@ -158,9 +158,9 @@ export async function POST(
     if (!rawText && !attachment) {
       return NextResponse.json({ error: "Message vide." }, { status: 400 });
     }
-    if (attachment && attachment.dataUrl.length > 3_600_000) {
+    if (attachment && attachment.dataUrl.length > 4_300_000) {
       return NextResponse.json(
-        { error: "Fichier trop volumineux (max 2.5 Mo)." },
+        { error: "Fichier trop volumineux (max 3 Mo)." },
         { status: 400 }
       );
     }

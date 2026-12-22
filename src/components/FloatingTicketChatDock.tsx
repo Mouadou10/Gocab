@@ -21,7 +21,20 @@ import {
   Plus,
   UserPlus,
   MapPin,
+  Paperclip,
+  ExternalLink,
 } from "lucide-react";
+import {
+  type ChatAttachment,
+  CHAT_FILE_ACCEPT,
+  MAX_CHAT_FILES_PER_BATCH,
+  isChatImage,
+  isChatPdf,
+  formatFileSize,
+  prepareChatAttachment,
+  downloadChatAttachment,
+  openChatAttachmentInNewTab,
+} from "@/lib/chat-attachments";
 import { useLiveSync } from "@/context/LiveSyncContext";
 import NewTicketChatModal from "./NewTicketChatModal";
 import BonDeCommandeModal from "./BonDeCommandeModal";
@@ -119,6 +132,13 @@ export default function FloatingTicketChatDock({
   const [isTrayOpen, setIsTrayOpen] = useState(false);
   const [openTabs, setOpenTabs] = useState<OpenDockTab[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [pendingAttachmentsByThread, setPendingAttachmentsByThread] = useState<
+    Record<string, ChatAttachment[]>
+  >({});
+  const [uploadingThreadId, setUploadingThreadId] = useState<string | null>(null);
+  const [dragOverThreadId, setDragOverThreadId] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; name: string } | null>(null);
+  const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [salmaPanelOpen, setSalmaPanelOpen] = useState<Record<string, boolean>>({});
   const [bcFormByThread, setBcFormByThread] = useState<
     Record<string, { garageId: string; rdv: string }>
@@ -549,33 +569,91 @@ export default function FloatingTicketChatDock({
     };
   };
 
+  const handleFilesSelected = useCallback(
+    async (threadId: string, files: FileList | File[]) => {
+      const list = Array.from(files || []);
+      if (list.length === 0) return;
+      const existingCount = (pendingAttachmentsByThread[threadId] || []).length;
+      const allowedSlots = Math.max(0, MAX_CHAT_FILES_PER_BATCH - existingCount);
+      if (allowedSlots === 0) {
+        showToast(`Maximum ${MAX_CHAT_FILES_PER_BATCH} fichiers par envoi.`);
+        return;
+      }
+      const slice = list.slice(0, allowedSlots);
+      if (list.length > allowedSlots) {
+        showToast(`Limite de ${MAX_CHAT_FILES_PER_BATCH} fichiers par envoi atteinte.`);
+      }
+      setUploadingThreadId(threadId);
+      const prepared: ChatAttachment[] = [];
+      for (const file of slice) {
+        try {
+          const att = await prepareChatAttachment(file);
+          prepared.push(att);
+        } catch (err: any) {
+          showToast(err?.message || `Fichier refusé : ${file.name}`);
+        }
+      }
+      if (prepared.length > 0) {
+        setPendingAttachmentsByThread((prev) => ({
+          ...prev,
+          [threadId]: [...(prev[threadId] || []), ...prepared],
+        }));
+      }
+      setUploadingThreadId((prev) => (prev === threadId ? null : prev));
+    },
+    [pendingAttachmentsByThread]
+  );
+
+  const removePendingAttachment = useCallback((threadId: string, idx: number) => {
+    setPendingAttachmentsByThread((prev) => ({
+      ...prev,
+      [threadId]: (prev[threadId] || []).filter((_, i) => i !== idx),
+    }));
+  }, []);
+
   const handleSendMessage = async (e: React.FormEvent, thread: TicketChatThread) => {
     e.preventDefault();
     const text = (drafts[thread.id] || "").trim();
-    if (!text) return;
+    const pendingAtts = pendingAttachmentsByThread[thread.id] || [];
+    if (!text && pendingAtts.length === 0) return;
 
-    const tempId = `opt-${Date.now()}`;
-    const optimisticMsg: TicketChatMessageItem = {
-      id: tempId,
-      ticket_id: thread.id,
-      sender_email: currentUserEmail || "me@gocab.io",
-      sender_name: currentUserName || "Vous",
-      sender_role: currentUserRole || "FLEET_PERF_MANAGER",
-      message_type: "TEXT",
-      body: text,
-      metadata: null,
-      created_at: new Date().toISOString(),
-    };
+    const sendBatch: { text: string; attachment: ChatAttachment | null }[] =
+      pendingAtts.length > 0
+        ? pendingAtts.map((att, idx) => ({
+            text: idx === 0 ? text : "",
+            attachment: att,
+          }))
+        : [{ text, attachment: null }];
 
-    // 0ms instant optimistic send
+    // 0ms instant optimistic clear
     setDrafts((prev) => ({ ...prev, [thread.id]: "" }));
+    setPendingAttachmentsByThread((prev) => ({ ...prev, [thread.id]: [] }));
+
+    const baseNow = Date.now();
+    const optimisticItems = sendBatch.map((item, idx) => {
+      const tempId = `opt-${baseNow}-${idx}`;
+      const displayBody = item.text || (item.attachment ? `📎 ${item.attachment.name}` : "");
+      const msg: TicketChatMessageItem = {
+        id: tempId,
+        ticket_id: thread.id,
+        sender_email: currentUserEmail || "me@gocab.io",
+        sender_name: currentUserName || "Vous",
+        sender_role: currentUserRole || "FLEET_PERF_MANAGER",
+        message_type: item.attachment ? "ATTACHMENT" : "TEXT",
+        body: displayBody,
+        metadata: item.attachment ? { attachment: item.attachment } : null,
+        created_at: new Date(baseNow + idx).toISOString(),
+      };
+      return { tempId, msg, item };
+    });
+
     setThreads((prev) =>
       prev.map((t) =>
         t.id === thread.id
           ? {
               ...t,
-              messages: [...t.messages, optimisticMsg],
-              message_count: t.message_count + 1,
+              messages: [...t.messages, ...optimisticItems.map((o) => o.msg)],
+              message_count: t.message_count + optimisticItems.length,
             }
           : t
       )
@@ -585,43 +663,68 @@ export default function FloatingTicketChatDock({
       if (el) el.scrollTop = el.scrollHeight;
     }, 10);
 
-    try {
-      const res = await fetch(`/api/ticket-chats/${thread.id}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body: text }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Erreur d'envoi");
+    setUploadingThreadId(thread.id);
+    const failedAtts: ChatAttachment[] = [];
+    let failedText = "";
+    let anySuccess = false;
 
-      setThreads((prev) =>
-        prev.map((t) => {
-          if (t.id !== thread.id) return t;
-          const nextMsgs = t.messages.map((m) =>
-            m.id === tempId && data.message ? data.message : m
-          );
-          if (data.systemMessage && !nextMsgs.some((m) => m.id === data.systemMessage.id)) {
-            nextMsgs.push(data.systemMessage);
-          }
-          return {
-            ...t,
-            chat_status: data.chat_status || t.chat_status,
-            messages: nextMsgs,
-          };
-        })
-      );
-      notifyMutation("tickets");
-    } catch (err: any) {
-      setThreads((prev) =>
-        prev.map((t) =>
-          t.id === thread.id
-            ? { ...t, messages: t.messages.filter((m) => m.id !== tempId) }
-            : t
-        )
-      );
-      setDrafts((prev) => ({ ...prev, [thread.id]: text }));
-      showToast(err?.message || "Erreur d'envoi");
+    for (const { tempId, item } of optimisticItems) {
+      try {
+        const res = await fetch(`/api/ticket-chats/${thread.id}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            body: item.text,
+            attachment: item.attachment || undefined,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Erreur d'envoi");
+
+        anySuccess = true;
+        setThreads((prev) =>
+          prev.map((t) => {
+            if (t.id !== thread.id) return t;
+            const nextMsgs = t.messages.map((m) =>
+              m.id === tempId && data.message ? data.message : m
+            );
+            if (data.systemMessage && !nextMsgs.some((m) => m.id === data.systemMessage.id)) {
+              nextMsgs.push(data.systemMessage);
+            }
+            return {
+              ...t,
+              chat_status: data.chat_status || t.chat_status,
+              messages: nextMsgs,
+            };
+          })
+        );
+      } catch (err: any) {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === thread.id
+              ? { ...t, messages: t.messages.filter((m) => m.id !== tempId) }
+              : t
+          )
+        );
+        if (item.attachment) failedAtts.push(item.attachment);
+        if (item.text && !failedText) failedText = item.text;
+        showToast(err?.message || "Erreur d'envoi");
+      }
     }
+
+    if (failedText) {
+      setDrafts((prev) => ({ ...prev, [thread.id]: failedText }));
+    }
+    if (failedAtts.length > 0) {
+      setPendingAttachmentsByThread((prev) => ({
+        ...prev,
+        [thread.id]: [...failedAtts, ...(prev[thread.id] || [])],
+      }));
+    }
+    if (anySuccess) {
+      notifyMutation("tickets");
+    }
+    setUploadingThreadId((prev) => (prev === thread.id ? null : prev));
   };
 
   const handleConfirmLocation = async (thread: TicketChatThread) => {
@@ -940,6 +1043,9 @@ export default function FloatingTicketChatDock({
         const showSalmaAccordion =
           !isTeamChat && isSalma && thread.chat_status !== "COMPLETE";
 
+        const pendingAtts = pendingAttachmentsByThread[thread.id] || [];
+        const isDragOver = dragOverThreadId === thread.id && thread.chat_status !== "COMPLETE";
+
         return (
           <div
             key={tab.id}
@@ -949,10 +1055,41 @@ export default function FloatingTicketChatDock({
                 setReadMap(getChatReadMap());
               }
             }}
-            className={`pointer-events-auto w-[340px] h-[460px] bg-white rounded-t-2xl shadow-2xl border border-b-0 flex flex-col overflow-hidden ${
-              hasUnread ? "border-blue-500 ring-2 ring-blue-300" : "border-slate-300"
+            onDragOver={(e) => {
+              if (thread.chat_status === "COMPLETE") return;
+              if (Array.from(e.dataTransfer.types || []).includes("Files")) {
+                e.preventDefault();
+                if (dragOverThreadId !== thread.id) setDragOverThreadId(thread.id);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (dragOverThreadId === thread.id && !e.currentTarget.contains(e.relatedTarget as Node)) {
+                setDragOverThreadId(null);
+              }
+            }}
+            onDrop={(e) => {
+              if (thread.chat_status === "COMPLETE") return;
+              e.preventDefault();
+              setDragOverThreadId(null);
+              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                handleFilesSelected(thread.id, e.dataTransfer.files);
+              }
+            }}
+            className={`pointer-events-auto relative w-[340px] h-[460px] bg-white rounded-t-2xl shadow-2xl border border-b-0 flex flex-col overflow-hidden transition ${
+              isDragOver
+                ? "border-indigo-500 ring-2 ring-indigo-400 border-dashed"
+                : hasUnread
+                ? "border-blue-500 ring-2 ring-blue-300"
+                : "border-slate-300"
             }`}
           >
+            {isDragOver && (
+              <div className="absolute inset-0 z-30 bg-indigo-600/15 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+                <div className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold shadow-lg flex items-center gap-1.5">
+                  <Paperclip className="w-3.5 h-3.5" /> Déposer pour joindre
+                </div>
+              </div>
+            )}
             {/* Messenger Header: White when read, Blue when unread */}
             <div
               onClick={() => toggleMinimizeTab(tab.id)}
@@ -1205,6 +1342,11 @@ export default function FloatingTicketChatDock({
 
                 const mine =
                   userEmailLower && m.sender_email.toLowerCase() === userEmailLower;
+                const att: ChatAttachment | undefined = m.metadata?.attachment;
+                const attIsImage = Boolean(att?.dataUrl && isChatImage(att.type, att.dataUrl));
+                const attIsPdf = Boolean(
+                  att?.dataUrl && isChatPdf(att.type, att.name, att.dataUrl)
+                );
                 return (
                   <div
                     key={m.id}
@@ -1214,13 +1356,98 @@ export default function FloatingTicketChatDock({
                       {m.sender_name.split(" ")[0]} · {timeStr}
                     </span>
                     <div
-                      className={`max-w-[85%] rounded-2xl px-3 py-1.5 text-xs leading-snug ${
+                      className={`max-w-[88%] rounded-2xl px-2.5 py-1.5 text-xs leading-snug space-y-1.5 ${
                         mine
                           ? "bg-indigo-600 text-white rounded-br-sm"
                           : "bg-white border border-slate-200 text-slate-800 rounded-bl-sm"
                       }`}
                     >
-                      {m.body}
+                      {attIsImage && att && (
+                        <div className="space-y-1">
+                          <img
+                            src={att.dataUrl}
+                            alt={att.name}
+                            onClick={() =>
+                              setLightboxImage({ url: att.dataUrl, name: att.name })
+                            }
+                            className="max-h-44 w-full rounded-xl cursor-pointer object-cover border border-black/10 hover:opacity-95 transition"
+                          />
+                          <div
+                            className={`flex items-center justify-between gap-2 text-[10px] ${
+                              mine ? "text-indigo-100" : "text-slate-500"
+                            }`}
+                          >
+                            <span className="truncate font-medium">{att.name}</span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                downloadChatAttachment(att);
+                              }}
+                              className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold cursor-pointer ${
+                                mine
+                                  ? "bg-white/15 hover:bg-white/25 text-white"
+                                  : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                              }`}
+                              title="Télécharger l'image"
+                            >
+                              <Download className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {att?.dataUrl && !attIsImage && (
+                        <div
+                          className={`flex items-center gap-2 px-2 py-1.5 rounded-xl border text-[11px] ${
+                            mine
+                              ? "bg-white/10 border-white/20 text-white"
+                              : "bg-slate-50 border-slate-200 text-slate-800"
+                          }`}
+                        >
+                          <FileText className="w-4 h-4 shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold truncate">{att.name}</div>
+                            {formatFileSize(att.size) && (
+                              <div
+                                className={`text-[9px] ${
+                                  mine ? "text-indigo-200" : "text-slate-400"
+                                }`}
+                              >
+                                {formatFileSize(att.size)}
+                              </div>
+                            )}
+                          </div>
+                          {attIsPdf && (
+                            <button
+                              type="button"
+                              onClick={() => openChatAttachmentInNewTab(att)}
+                              className={`p-1 rounded-lg shrink-0 cursor-pointer ${
+                                mine
+                                  ? "hover:bg-white/20 text-white"
+                                  : "hover:bg-slate-200 text-slate-600"
+                              }`}
+                              title="Ouvrir le PDF"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => downloadChatAttachment(att)}
+                            className={`p-1 rounded-lg shrink-0 cursor-pointer ${
+                              mine
+                                ? "hover:bg-white/20 text-white"
+                                : "hover:bg-slate-200 text-slate-700"
+                            }`}
+                            title="Télécharger le fichier"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                      {m.body && (!att || m.body !== `📎 ${att.name}`) && (
+                        <div className="whitespace-pre-wrap px-0.5">{m.body}</div>
+                      )}
                     </div>
                   </div>
                 );
@@ -1308,29 +1535,110 @@ export default function FloatingTicketChatDock({
               </div>
             )}
 
-            {/* Instant Optimistic Composer */}
+            {/* Instant Optimistic Composer with File & Image Upload */}
             {thread.chat_status !== "COMPLETE" ? (
-              <form
-                onSubmit={(e) => handleSendMessage(e, thread)}
-                className="p-2 border-t border-slate-200 bg-white flex items-center gap-1.5"
-              >
-                <input
-                  value={drafts[thread.id] || ""}
-                  onChange={(e) =>
-                    setDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))
-                  }
-                  placeholder="Message rapide..."
-                  className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                <button
-                  type="submit"
-                  disabled={!(drafts[thread.id] || "").trim()}
-                  className="p-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white"
-                  title="Envoyer"
+              <div className="border-t border-slate-200 bg-white">
+                {pendingAtts.length > 0 && (
+                  <div className="px-2 pt-2 flex items-center gap-1.5 overflow-x-auto">
+                    {pendingAtts.map((att, idx) => {
+                      const imgPreview = isChatImage(att.type, att.dataUrl);
+                      return (
+                        <div
+                          key={`${att.name}-${idx}`}
+                          className="relative shrink-0 flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-lg px-1.5 py-1 max-w-[150px]"
+                        >
+                          {imgPreview ? (
+                            <img
+                              src={att.dataUrl}
+                              alt={att.name}
+                              className="w-7 h-7 rounded object-cover shrink-0"
+                            />
+                          ) : (
+                            <FileText className="w-4 h-4 text-slate-600 shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-semibold text-slate-800 truncate">
+                              {att.name}
+                            </div>
+                            {formatFileSize(att.size) && (
+                              <div className="text-[9px] text-slate-400">
+                                {formatFileSize(att.size)}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removePendingAttachment(thread.id, idx)}
+                            className="p-0.5 rounded hover:bg-slate-200 text-slate-500 cursor-pointer shrink-0"
+                            title="Retirer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <form
+                  onSubmit={(e) => handleSendMessage(e, thread)}
+                  className="p-2 flex items-center gap-1.5"
                 >
-                  <Send className="w-3.5 h-3.5" />
-                </button>
-              </form>
+                  <input
+                    ref={(el) => {
+                      fileInputRefs.current[thread.id] = el;
+                    }}
+                    type="file"
+                    multiple
+                    accept={CHAT_FILE_ACCEPT}
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files.length > 0) {
+                        handleFilesSelected(thread.id, e.target.files);
+                      }
+                      e.target.value = "";
+                    }}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingThreadId === thread.id}
+                    onClick={() => fileInputRefs.current[thread.id]?.click()}
+                    title="Joindre images ou fichiers (max 3 Mo)"
+                    className="p-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 disabled:opacity-40 cursor-pointer shrink-0"
+                  >
+                    <Paperclip className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    value={drafts[thread.id] || ""}
+                    onChange={(e) =>
+                      setDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))
+                    }
+                    onPaste={(e) => {
+                      const items = Array.from(e.clipboardData?.items || []);
+                      const files = items
+                        .filter((it) => it.kind === "file")
+                        .map((it) => it.getAsFile())
+                        .filter((f): f is File => Boolean(f));
+                      if (files.length > 0) {
+                        e.preventDefault();
+                        handleFilesSelected(thread.id, files);
+                      }
+                    }}
+                    placeholder="Message rapide..."
+                    className="flex-1 min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      uploadingThreadId === thread.id ||
+                      (!(drafts[thread.id] || "").trim() && pendingAtts.length === 0)
+                    }
+                    className="p-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white cursor-pointer shrink-0"
+                    title="Envoyer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+              </div>
             ) : (
               <div className="p-2 border-t border-slate-200 bg-emerald-50 text-center text-[11px] font-semibold text-emerald-700">
                 ✅ Clôturé (COMPLETE)
@@ -1510,6 +1818,44 @@ export default function FloatingTicketChatDock({
         }}
       />
     </div>
+    {lightboxImage && (
+      <div
+        onClick={() => setLightboxImage(null)}
+        className="fixed inset-0 z-[120] pointer-events-auto bg-slate-950/85 backdrop-blur-xs flex flex-col items-center justify-center p-6"
+      >
+        <div className="max-w-4xl w-full flex items-center justify-between text-white mb-3 gap-3">
+          <span className="text-sm font-semibold truncate">{lightboxImage.name}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                downloadChatAttachment({
+                  name: lightboxImage.name,
+                  dataUrl: lightboxImage.url,
+                });
+              }}
+              className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" /> Télécharger
+            </button>
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+        <img
+          src={lightboxImage.url}
+          alt={lightboxImage.name}
+          onClick={(e) => e.stopPropagation()}
+          className="max-h-[82vh] max-w-full rounded-xl shadow-2xl object-contain"
+        />
+      </div>
+    )}
     {isSalma && bcModalThread && (
       <BonDeCommandeModal
         key={bcModalThread.id}

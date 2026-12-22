@@ -51,6 +51,17 @@ import {
   printBonDeCommande,
   BonDeCommandeData,
 } from "@/lib/bonDeCommandeCatalog";
+import {
+  type ChatAttachment,
+  CHAT_FILE_ACCEPT,
+  MAX_CHAT_FILES_PER_BATCH,
+  isChatImage,
+  isChatPdf,
+  formatFileSize,
+  prepareChatAttachment,
+  downloadChatAttachment,
+  openChatAttachmentInNewTab,
+} from "@/lib/chat-attachments";
 import type { ServiceGarageItem } from "./GarageDirectoryView";
 
 export interface TicketChatMessageItem {
@@ -234,12 +245,9 @@ export default function TicketChatMessenger({
   const [closingThreadId, setClosingThreadId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [messageInput, setMessageInput] = useState("");
-  const [pendingAttachment, setPendingAttachment] = useState<{
-    name: string;
-    type: string;
-    size: number;
-    dataUrl: string;
-  } | null>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   // Left sidebar collapsible groups
   const [fleetGroupOpen, setFleetGroupOpen] = useState(true);
@@ -614,120 +622,157 @@ export default function TicketChatMessenger({
     return { mediaItems: media, docItems: docs };
   }, [activeThread]);
 
-  const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    if (file.size > 2.5 * 1024 * 1024) {
-      showToast("Fichier trop volumineux (max 2.5 Mo).");
+  const handleFilesSelected = async (files: FileList | File[]) => {
+    const list = Array.from(files || []);
+    if (list.length === 0) return;
+    const allowedSlots = Math.max(0, MAX_CHAT_FILES_PER_BATCH - pendingAttachments.length);
+    if (allowedSlots === 0) {
+      showToast(`Maximum ${MAX_CHAT_FILES_PER_BATCH} fichiers par envoi.`);
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setPendingAttachment({
-          name: file.name,
-          type: file.type || "application/octet-stream",
-          size: file.size,
-          dataUrl: reader.result,
-        });
+    const slice = list.slice(0, allowedSlots);
+    if (list.length > allowedSlots) {
+      showToast(`Limite de ${MAX_CHAT_FILES_PER_BATCH} fichiers par envoi atteinte.`);
+    }
+    setUploadingFiles(true);
+    const prepared: ChatAttachment[] = [];
+    for (const file of slice) {
+      try {
+        prepared.push(await prepareChatAttachment(file));
+      } catch (err: any) {
+        showToast(err?.message || `Fichier refusé : ${file.name}`);
       }
-    };
-    reader.readAsDataURL(file);
+    }
+    if (prepared.length > 0) {
+      setPendingAttachments((prev) => [...prev, ...prepared]);
+    }
+    setUploadingFiles(false);
+  };
+
+  const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      handleFilesSelected(e.target.files);
+    }
+    e.target.value = "";
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeThread || (!messageInput.trim() && !pendingAttachment)) return;
+    if (!activeThread || (!messageInput.trim() && pendingAttachments.length === 0)) return;
     const text = messageInput.trim();
-    const att = pendingAttachment;
+    const atts = [...pendingAttachments];
     const targetId = activeThread.id;
-    const tempId = `opt-${Date.now()}`;
-    const displayBody = text || (att ? `📎 ${att.name}` : "");
 
-    const optimisticMsg: TicketChatMessageItem = {
-      id: tempId,
-      ticket_id: targetId,
-      sender_email: currentUserEmail || "me@gocab.io",
-      sender_name: currentUserName || "Vous",
-      sender_role: currentUserRole || "FLEET_PERF_MANAGER",
-      message_type: att ? "ATTACHMENT" : "TEXT",
-      body: displayBody,
-      metadata: att ? { attachment: att } : null,
-      created_at: new Date().toISOString(),
-    };
+    const sendBatch: { text: string; attachment: ChatAttachment | null }[] =
+      atts.length > 0
+        ? atts.map((att, idx) => ({
+            text: idx === 0 ? text : "",
+            attachment: att,
+          }))
+        : [{ text, attachment: null }];
 
+    const baseNow = Date.now();
+    const optimisticItems = sendBatch.map((item, idx) => {
+      const tempId = `opt-${baseNow}-${idx}`;
+      const displayBody = item.text || (item.attachment ? `📎 ${item.attachment.name}` : "");
+      const msg: TicketChatMessageItem = {
+        id: tempId,
+        ticket_id: targetId,
+        sender_email: currentUserEmail || "me@gocab.io",
+        sender_name: currentUserName || "Vous",
+        sender_role: currentUserRole || "FLEET_PERF_MANAGER",
+        message_type: item.attachment ? "ATTACHMENT" : "TEXT",
+        body: displayBody,
+        metadata: item.attachment ? { attachment: item.attachment } : null,
+        created_at: new Date(baseNow + idx).toISOString(),
+      };
+      return { tempId, msg, item };
+    });
+
+    const lastOpt = optimisticItems[optimisticItems.length - 1].msg;
     setMessageInput("");
-    setPendingAttachment(null);
+    setPendingAttachments([]);
     setThreads((prev) =>
       prev.map((t) =>
         t.id === targetId
           ? {
               ...t,
-              messages: [...t.messages, optimisticMsg],
-              message_count: t.message_count + 1,
+              messages: [...t.messages, ...optimisticItems.map((o) => o.msg)],
+              message_count: t.message_count + optimisticItems.length,
               last_message: {
-                id: tempId,
-                message_type: optimisticMsg.message_type,
-                sender_name: optimisticMsg.sender_name,
-                body: displayBody,
-                created_at: optimisticMsg.created_at,
+                id: lastOpt.id,
+                message_type: lastOpt.message_type,
+                sender_name: lastOpt.sender_name,
+                body: lastOpt.body,
+                created_at: lastOpt.created_at,
               },
             }
           : t
       )
     );
 
-    try {
-      const res = await fetch(`/api/ticket-chats/${targetId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          body: text,
-          attachment: att || undefined,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Erreur envoi message");
+    setUploadingFiles(true);
+    const failedAtts: ChatAttachment[] = [];
+    let failedText = "";
+    let anySuccess = false;
 
-      setThreads((prev) =>
-        prev.map((t) => {
-          if (t.id !== targetId) return t;
-          const nextMsgs = t.messages.map((m) =>
-            m.id === tempId && data.message ? data.message : m
-          );
-          if (data.systemMessage && !nextMsgs.some((m) => m.id === data.systemMessage.id)) {
-            nextMsgs.push(data.systemMessage);
-          }
-          return {
-            ...t,
-            chat_status: data.chat_status || t.chat_status,
-            messages: nextMsgs,
-            last_message: data.message
-              ? {
-                  id: data.message.id,
-                  message_type: data.message.message_type,
-                  sender_name: data.message.sender_name,
-                  body: data.message.body,
-                  created_at: data.message.created_at,
-                }
-              : t.last_message,
-          };
-        })
-      );
-      notifyMutation("tickets");
-    } catch (err: any) {
-      setThreads((prev) =>
-        prev.map((t) =>
-          t.id === targetId
-            ? { ...t, messages: t.messages.filter((m) => m.id !== tempId) }
-            : t
-        )
-      );
-      setMessageInput(text);
-      if (att) setPendingAttachment(att);
-      showToast(err?.message || "Erreur lors de l'envoi.");
+    for (const { tempId, item } of optimisticItems) {
+      try {
+        const res = await fetch(`/api/ticket-chats/${targetId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            body: item.text,
+            attachment: item.attachment || undefined,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Erreur envoi message");
+
+        anySuccess = true;
+        setThreads((prev) =>
+          prev.map((t) => {
+            if (t.id !== targetId) return t;
+            const nextMsgs = t.messages.map((m) =>
+              m.id === tempId && data.message ? data.message : m
+            );
+            if (data.systemMessage && !nextMsgs.some((m) => m.id === data.systemMessage.id)) {
+              nextMsgs.push(data.systemMessage);
+            }
+            return {
+              ...t,
+              chat_status: data.chat_status || t.chat_status,
+              messages: nextMsgs,
+              last_message: data.message
+                ? {
+                    id: data.message.id,
+                    message_type: data.message.message_type,
+                    sender_name: data.message.sender_name,
+                    body: data.message.body,
+                    created_at: data.message.created_at,
+                  }
+                : t.last_message,
+            };
+          })
+        );
+      } catch (err: any) {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === targetId
+              ? { ...t, messages: t.messages.filter((m) => m.id !== tempId) }
+              : t
+          )
+        );
+        if (item.attachment) failedAtts.push(item.attachment);
+        if (item.text && !failedText) failedText = item.text;
+        showToast(err?.message || "Erreur lors de l'envoi.");
+      }
     }
+
+    if (failedText) setMessageInput(failedText);
+    if (failedAtts.length > 0) setPendingAttachments((prev) => [...failedAtts, ...prev]);
+    if (anySuccess) notifyMutation("tickets");
+    setUploadingFiles(false);
   };
 
   const handleStartDirectTeamChat = async (member: { name: string; email: string }) => {
@@ -1056,14 +1101,19 @@ export default function TicketChatMessenger({
           <div className="max-w-4xl w-full flex items-center justify-between text-white mb-3">
             <span className="text-sm font-semibold truncate">{lightboxImage.name}</span>
             <div className="flex items-center gap-2">
-              <a
-                href={lightboxImage.url}
-                download={lightboxImage.name}
-                onClick={(e) => e.stopPropagation()}
-                className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold inline-flex items-center gap-1.5"
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  downloadChatAttachment({
+                    name: lightboxImage.name,
+                    dataUrl: lightboxImage.url,
+                  });
+                }}
+                className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" /> Télécharger
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={() => setLightboxImage(null)}
@@ -1282,7 +1332,38 @@ export default function TicketChatMessenger({
         </aside>
 
         {/* CENTER COLUMN — Conversation Stream */}
-        <main className="flex-1 min-w-0 flex flex-col bg-[#F8F9FB]">
+        <main
+          onDragOver={(e) => {
+            if (!activeThread || activeThread.chat_status === "COMPLETE") return;
+            if (Array.from(e.dataTransfer.types || []).includes("Files")) {
+              e.preventDefault();
+              if (!isDraggingFiles) setIsDraggingFiles(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (isDraggingFiles && !e.currentTarget.contains(e.relatedTarget as Node)) {
+              setIsDraggingFiles(false);
+            }
+          }}
+          onDrop={(e) => {
+            if (!activeThread || activeThread.chat_status === "COMPLETE") return;
+            e.preventDefault();
+            setIsDraggingFiles(false);
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              handleFilesSelected(e.dataTransfer.files);
+            }
+          }}
+          className={`relative flex-1 min-w-0 flex flex-col bg-[#F8F9FB] ${
+            isDraggingFiles ? "ring-2 ring-inset ring-[#EA6A2B]" : ""
+          }`}
+        >
+          {isDraggingFiles && (
+            <div className="absolute inset-0 z-30 bg-[#EA6A2B]/10 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+              <div className="px-4 py-2.5 rounded-2xl bg-[#EA6A2B] text-white text-xs font-bold shadow-xl flex items-center gap-2">
+                <Paperclip className="w-4 h-4" /> Déposez vos images ou fichiers ici
+              </div>
+            </div>
+          )}
           {!activeThread ? (
             <div className="flex-1 flex flex-col items-center justify-center p-10 text-center space-y-2">
               <MessageSquare className="w-8 h-8 text-slate-300" />
@@ -1595,8 +1676,11 @@ export default function TicketChatMessenger({
 
                   const isMine =
                     userEmailLower && m.sender_email.toLowerCase() === userEmailLower;
-                  const att = m.metadata?.attachment;
-                  const attIsImage = att?.dataUrl && isImageMimeOrUrl(att.type, att.dataUrl);
+                  const att: ChatAttachment | undefined = m.metadata?.attachment;
+                  const attIsImage = Boolean(att?.dataUrl && isChatImage(att.type, att.dataUrl));
+                  const attIsPdf = Boolean(
+                    att?.dataUrl && isChatPdf(att.type, att.name, att.dataUrl)
+                  );
 
                   return (
                     <div
@@ -1628,30 +1712,88 @@ export default function TicketChatMessenger({
                               : "bg-white border border-[#E5E9F0] text-slate-800 rounded-bl-sm shadow-2xs"
                           }`}
                         >
-                          {attIsImage && (
-                            <img
-                              src={att.dataUrl}
-                              alt={att.name}
-                              onClick={() =>
-                                setLightboxImage({ url: att.dataUrl, name: att.name })
-                              }
-                              className="max-h-56 rounded-xl cursor-pointer object-cover border border-white/10"
-                            />
+                          {attIsImage && att && (
+                            <div className="space-y-1.5">
+                              <img
+                                src={att.dataUrl}
+                                alt={att.name}
+                                onClick={() =>
+                                  setLightboxImage({ url: att.dataUrl, name: att.name })
+                                }
+                                className="max-h-60 rounded-xl cursor-pointer object-cover border border-white/10 hover:opacity-95 transition"
+                              />
+                              <div
+                                className={`flex items-center justify-between gap-2 text-[10px] ${
+                                  isMine ? "text-slate-300" : "text-slate-500"
+                                }`}
+                              >
+                                <span className="truncate font-medium">{att.name}</span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    downloadChatAttachment(att);
+                                  }}
+                                  className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg font-semibold cursor-pointer ${
+                                    isMine
+                                      ? "bg-white/10 hover:bg-white/20 text-white"
+                                      : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                                  }`}
+                                  title="Télécharger l'image"
+                                >
+                                  <Download className="w-3 h-3" /> Télécharger
+                                </button>
+                              </div>
+                            </div>
                           )}
                           {att?.dataUrl && !attIsImage && (
-                            <a
-                              href={att.dataUrl}
-                              download={att.name}
+                            <div
                               className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold ${
                                 isMine
-                                  ? "bg-white/10 border-white/20 text-white hover:bg-white/15"
-                                  : "bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100"
+                                  ? "bg-white/10 border-white/20 text-white"
+                                  : "bg-slate-50 border-slate-200 text-slate-800"
                               }`}
                             >
                               <FileText className="w-4 h-4 shrink-0" />
-                              <span className="truncate">{att.name}</span>
-                              <Download className="w-3.5 h-3.5 shrink-0 ml-auto" />
-                            </a>
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate">{att.name}</div>
+                                {formatFileSize(att.size) && (
+                                  <div
+                                    className={`text-[10px] font-normal ${
+                                      isMine ? "text-slate-300" : "text-slate-400"
+                                    }`}
+                                  >
+                                    {formatFileSize(att.size)}
+                                  </div>
+                                )}
+                              </div>
+                              {attIsPdf && (
+                                <button
+                                  type="button"
+                                  onClick={() => openChatAttachmentInNewTab(att)}
+                                  className={`p-1.5 rounded-lg shrink-0 cursor-pointer ${
+                                    isMine
+                                      ? "hover:bg-white/15 text-white"
+                                      : "hover:bg-slate-200 text-slate-600"
+                                  }`}
+                                  title="Ouvrir le PDF"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => downloadChatAttachment(att)}
+                                className={`p-1.5 rounded-lg shrink-0 cursor-pointer ${
+                                  isMine
+                                    ? "hover:bg-white/15 text-white"
+                                    : "hover:bg-slate-200 text-slate-700"
+                                }`}
+                                title="Télécharger le fichier"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           )}
                           {m.body && (!att || m.body !== `📎 ${att.name}`) && (
                             <div className="whitespace-pre-wrap">{m.body}</div>
@@ -1747,32 +1889,46 @@ export default function TicketChatMessenger({
                   </div>
                 )}
 
-              {/* Studio Composer with Photo/Doc Attachment */}
+              {/* Studio Composer with Multi Photo/Doc Attachment */}
               {activeThread.chat_status !== "COMPLETE" ? (
                 <div className="p-3 bg-white border-t border-[#ECEFF4] shrink-0 space-y-2">
-                  {pendingAttachment && (
-                    <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#F4F6F9] border border-slate-200 text-xs">
-                      <div className="flex items-center gap-2 min-w-0">
-                        {isImageMimeOrUrl(pendingAttachment.type, pendingAttachment.dataUrl) ? (
-                          <img
-                            src={pendingAttachment.dataUrl}
-                            alt={pendingAttachment.name}
-                            className="w-8 h-8 rounded-lg object-cover"
-                          />
-                        ) : (
-                          <FileText className="w-4 h-4 text-slate-600 shrink-0" />
-                        )}
-                        <span className="truncate font-semibold text-slate-800">
-                          {pendingAttachment.name}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setPendingAttachment(null)}
-                        className="p-1 rounded-lg hover:bg-slate-200 text-slate-500"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                  {pendingAttachments.length > 0 && (
+                    <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                      {pendingAttachments.map((att, idx) => (
+                        <div
+                          key={`${att.name}-${idx}`}
+                          className="shrink-0 flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#F4F6F9] border border-slate-200 text-xs max-w-[210px]"
+                        >
+                          {isChatImage(att.type, att.dataUrl) ? (
+                            <img
+                              src={att.dataUrl}
+                              alt={att.name}
+                              className="w-8 h-8 rounded-lg object-cover shrink-0"
+                            />
+                          ) : (
+                            <FileText className="w-4 h-4 text-slate-600 shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-slate-800 text-[11px]">
+                              {att.name}
+                            </div>
+                            {formatFileSize(att.size) && (
+                              <div className="text-[9px] text-slate-400">
+                                {formatFileSize(att.size)}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="p-1 rounded-lg hover:bg-slate-200 text-slate-500 cursor-pointer shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   )}
 
@@ -1780,28 +1936,41 @@ export default function TicketChatMessenger({
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/*,.pdf,.doc,.docx,.xlsx,.csv"
+                      multiple
+                      accept={CHAT_FILE_ACCEPT}
                       onChange={handleFilePicked}
                       className="hidden"
                     />
                     <button
                       type="button"
+                      disabled={uploadingFiles}
                       onClick={() => fileInputRef.current?.click()}
-                      title="Joindre une photo ou un document (max 2.5 Mo)"
-                      className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 shrink-0"
+                      title="Joindre photos ou documents (max 3 Mo)"
+                      className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 disabled:opacity-45 shrink-0 cursor-pointer"
                     >
                       <Paperclip className="w-4 h-4" />
                     </button>
                     <input
                       value={messageInput}
                       onChange={(e) => setMessageInput(e.target.value)}
+                      onPaste={(e) => {
+                        const items = Array.from(e.clipboardData?.items || []);
+                        const files = items
+                          .filter((it) => it.kind === "file")
+                          .map((it) => it.getAsFile())
+                          .filter((f): f is File => Boolean(f));
+                        if (files.length > 0) {
+                          e.preventDefault();
+                          handleFilesSelected(files);
+                        }
+                      }}
                       placeholder="Écrire un message..."
                       className="flex-1 rounded-xl bg-[#F4F6F9] border border-transparent focus:border-slate-300 focus:bg-white px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none"
                     />
                     <button
                       type="submit"
-                      disabled={!messageInput.trim() && !pendingAttachment}
-                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#EA6A2B] hover:bg-[#D95B1E] disabled:opacity-45 text-white text-xs font-bold shrink-0 transition"
+                      disabled={uploadingFiles || (!messageInput.trim() && pendingAttachments.length === 0)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#EA6A2B] hover:bg-[#D95B1E] disabled:opacity-45 text-white text-xs font-bold shrink-0 transition cursor-pointer"
                     >
                       <span>Envoyer</span>
                       <Send className="w-3.5 h-3.5" />
@@ -2050,13 +2219,9 @@ export default function TicketChatMessenger({
                 ) : (
                   <div className="space-y-1.5">
                     {docItems.map((doc) => (
-                      <a
+                      <div
                         key={doc.id}
-                        href={doc.url}
-                        download={doc.name}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex items-center gap-2.5 p-2 rounded-xl bg-[#F8F9FB] hover:bg-slate-100 border border-[#ECEFF4] transition"
+                        className="flex items-center gap-2 p-2 rounded-xl bg-[#F8F9FB] hover:bg-slate-100 border border-[#ECEFF4] transition"
                       >
                         <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
                           <FileText className="w-4 h-4 text-[#EA6A2B]" />
@@ -2065,10 +2230,34 @@ export default function TicketChatMessenger({
                           <div className="text-[11px] font-semibold text-slate-900 truncate">
                             {doc.name}
                           </div>
-                          <div className="text-[10px] text-slate-400 truncate">{doc.source}</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {doc.source}
+                            {doc.size && formatFileSize(doc.size) ? ` · ${formatFileSize(doc.size)}` : ""}
+                          </div>
                         </div>
-                        <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      </a>
+                        {isChatPdf(undefined, doc.name, doc.url) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openChatAttachmentInNewTab({ name: doc.name, dataUrl: doc.url })
+                            }
+                            title="Ouvrir"
+                            className="p-1 rounded-lg hover:bg-white text-slate-500 cursor-pointer shrink-0"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadChatAttachment({ name: doc.name, dataUrl: doc.url })
+                          }
+                          title="Télécharger"
+                          className="p-1 rounded-lg hover:bg-white text-slate-600 cursor-pointer shrink-0"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 )}
