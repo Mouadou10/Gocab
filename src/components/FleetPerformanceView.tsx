@@ -214,6 +214,7 @@ export default function FleetPerformanceView({
   const [portfolios, setPortfolios] = useState<{
     aziz?: PortfolioStats;
     mehdi?: PortfolioStats;
+    ahmed?: PortfolioStats;
   } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -302,6 +303,14 @@ export default function FleetPerformanceView({
         currentUserName.toLowerCase().includes("aziz")
       ) {
         setSelectedManager("Mohamed Aziz");
+        hasAutoSelectedRef.current = true;
+      } else if (
+        currentUserEmail.toLowerCase().includes("elkabba") ||
+        currentUserEmail.toLowerCase().includes("kabba") ||
+        currentUserName.toLowerCase().includes("elkabba") ||
+        currentUserName.toLowerCase().includes("kabba")
+      ) {
+        setSelectedManager("Ahmed Elkabba");
         hasAutoSelectedRef.current = true;
       }
     }
@@ -510,7 +519,7 @@ export default function FleetPerformanceView({
     fetchAbortRef.current = controller;
 
     // Instant SWR hydration from sessionStorage while fresh data loads
-    const swrKey = `gocab_collections_swr_v3_${startDate}_${endDate}_${selectedManager}`;
+    const swrKey = `gocab_collections_swr_v4_${startDate}_${endDate}_${selectedManager}`;
     if (typeof window !== "undefined") {
       try {
         const rawSwr = sessionStorage.getItem(swrKey);
@@ -553,9 +562,9 @@ export default function FleetPerformanceView({
         // Clean up any stale 67190 / 46930 / 68140 / 59790 entries from localStorage
         if (typeof window !== "undefined") {
           try {
-            const rawCache = localStorage.getItem(`gocab_collections_fullcache_v3_${endDate}`);
+            const rawCache = localStorage.getItem(`gocab_collections_fullcache_v4_${endDate}`);
             if (rawCache && (rawCache.includes("67190") || rawCache.includes("46930") || rawCache.includes("68140") || rawCache.includes("59790"))) {
-              localStorage.removeItem(`gocab_collections_fullcache_v3_${endDate}`);
+              localStorage.removeItem(`gocab_collections_fullcache_v4_${endDate}`);
             }
           } catch (e) {}
         }
@@ -563,7 +572,7 @@ export default function FleetPerformanceView({
         // Resilient client-side caching: only for single-day views! Range queries should not pollute or read single-day cache
         if (!isRangeMode && data.summary?.hasMorningCsv && !isStaleServerSeed && typeof window !== "undefined") {
           try {
-            localStorage.setItem(`gocab_collections_fullcache_v3_${endDate}`, JSON.stringify(data));
+            localStorage.setItem(`gocab_collections_fullcache_v4_${endDate}`, JSON.stringify(data));
           } catch (e) {}
         }
 
@@ -578,7 +587,7 @@ export default function FleetPerformanceView({
             let recovered = false;
             if (typeof window !== "undefined") {
               try {
-                const rawCache = localStorage.getItem(`gocab_collections_fullcache_v3_${endDate}`);
+                const rawCache = localStorage.getItem(`gocab_collections_fullcache_v4_${endDate}`);
                 if (rawCache) {
                   const cached = JSON.parse(rawCache);
                   if (cached?.summary?.totalMorningTargetMAD === 59790) {
@@ -949,13 +958,17 @@ export default function FleetPerformanceView({
 
     if (selectedManager !== "ALL") {
       const targetM = selectedManager.trim().toLowerCase();
-      const isMehdi = (d.manager || "").trim().toLowerCase().includes("mehdi");
+      const m = (d.manager || "").trim().toLowerCase();
+      const isMehdi = m.includes("mehdi");
+      const isAhmed = m.includes("elkabba") || m.includes("kabba") || m.includes("ahmed");
       if (targetM.includes("mehdi")) {
         if (!isMehdi) return false;
+      } else if (targetM.includes("elkabba") || targetM.includes("kabba") || targetM.includes("ahmed")) {
+        if (!isAhmed) return false;
       } else if (targetM.includes("aziz")) {
-        if (isMehdi) return false;
+        if (isMehdi || isAhmed) return false;
       } else {
-        const effectiveManager = (d.manager || "").trim().toLowerCase() || "mohamed aziz";
+        const effectiveManager = m || "mohamed aziz";
         if (!effectiveManager.includes(targetM) && !targetM.includes(effectiveManager)) {
           return false;
         }
@@ -1078,10 +1091,73 @@ export default function FleetPerformanceView({
 
   const isAzizSelected = selectedManager.toLowerCase().includes("aziz");
   const isMehdiSelected = selectedManager.toLowerCase().includes("mehdi");
+  const isAhmedSelected =
+    selectedManager.toLowerCase().includes("elkabba") ||
+    selectedManager.toLowerCase().includes("kabba") ||
+    selectedManager.toLowerCase().includes("ahmed");
 
-  // Compute live active KPIs adapting immediately when selecting Mohamed Aziz, Mehdi Elyattouti, or Flotte Complète (ALL)
+  const totalFleetVehicleCount = portfolios
+    ? (portfolios.aziz?.vehicleCount ?? 0) +
+      (portfolios.mehdi?.vehicleCount ?? 0) +
+      (portfolios.ahmed?.vehicleCount ?? 0)
+    : 127;
+
+  // Compute live active KPIs adapting immediately when selecting Mohamed Aziz, Mehdi Elyattouti, Ahmed Elkabba, or Flotte Complète (ALL)
   const activeKPIs = useMemo(() => {
-    // 1. Mehdi Elyattouti Selected (26 Vehicles)
+    // 0. Ahmed Elkabba Selected (Casablanca3)
+    if (isAhmedSelected) {
+      const p = portfolios?.ahmed;
+      const target = (p?.targetMAD !== undefined && p.targetMAD > 0)
+        ? p.targetMAD
+        : filteredDrivers.reduce((acc, d) => {
+            const mDebt =
+              d.morningTargetMAD !== undefined
+                ? d.morningTargetMAD
+                : d.morningBalance !== null && d.morningBalance !== undefined
+                ? Math.abs(Math.min(0, d.morningBalance))
+                : 0;
+            return acc + mDebt;
+          }, 0);
+      const cleared = p?.clearedMAD !== undefined
+        ? p.clearedMAD
+        : filteredDrivers.reduce((acc, d) => acc + (d.clearedTodayMAD || 0), 0);
+      const paidDriversCount =
+        p?.paidDriversCount !== undefined
+          ? p.paidDriversCount
+          : filteredDrivers.filter((d) => (d.paidAmountMAD ?? d.clearedTodayMAD ?? 0) > 0).length;
+      const remaining = p?.remainingMAD !== undefined ? p.remainingMAD : Math.max(0, target - cleared);
+      const arrears = p?.arrearsMAD !== undefined
+        ? p.arrearsMAD
+        : filteredDrivers.reduce((acc, d) => acc + (d.currentArrearsMAD || 0), 0);
+      const redCount = p?.criticalRedCount !== undefined
+        ? p.criticalRedCount
+        : filteredDrivers.filter((d) => d.isCriticalRed).length;
+      const driverCount = p?.driverCount ?? filteredDrivers.length;
+      const vehicleCount = p?.vehicleCount ?? 0;
+      const hasCsv = summary?.hasMorningCsv ?? (target > 0);
+
+      return {
+        managerName: "Ahmed Elkabba",
+        target,
+        cleared,
+        paidDriversCount,
+        positiveCollected: p?.positiveStartCollectedMAD ?? 0,
+        consolidatedCollected: p?.consolidatedCollectedMAD ?? cleared,
+        remaining,
+        arrears,
+        redCount,
+        driverCount,
+        vehicleCount,
+        hasMorningCsv: hasCsv,
+        target50: Math.round(target * 0.5),
+        target60: Math.round(target * 0.6),
+        target85: Math.round(target * 0.85),
+        target95: Math.round(target * 0.95),
+        pct: target > 0 ? (cleared / target) * 100 : 0,
+      };
+    }
+
+    // 1. Mehdi Elyattouti Selected
     if (isMehdiSelected) {
       const p = portfolios?.mehdi;
       const target = (p?.targetMAD !== undefined && p.targetMAD > 0)
@@ -1198,7 +1274,7 @@ export default function FleetPerformanceView({
     const arrears = summary?.totalArrearsAllMAD || 0;
     const redCount = summary?.criticalRedCount || 0;
     const driverCount = summary?.totalDrivers || filteredDrivers.length;
-    const vehicleCount = (portfolios?.aziz?.vehicleCount ?? 62) + (portfolios?.mehdi?.vehicleCount ?? 40);
+    const vehicleCount = totalFleetVehicleCount;
     const hasCsv = summary?.hasMorningCsv ?? false;
 
     return {
@@ -1220,7 +1296,7 @@ export default function FleetPerformanceView({
       target95: Math.round(target * 0.95),
       pct: target > 0 ? (cleared / target) * 100 : 0,
     };
-  }, [isMehdiSelected, isAzizSelected, portfolios, filteredDrivers, summary]);
+  }, [isAhmedSelected, isMehdiSelected, isAzizSelected, portfolios, filteredDrivers, summary, totalFleetVehicleCount]);
 
   const startDateObj = new Date(`${startDate}T00:00:00.000Z`);
   const endDateObj = new Date(`${endDate}T00:00:00.000Z`);
@@ -1425,7 +1501,7 @@ export default function FleetPerformanceView({
             <h2 className="text-sm sm:text-base font-extrabold text-navy mt-1 flex items-center gap-2">
               <span>👤 Portefeuilles Gestionnaires Dédiés</span>
               <span className="text-xs font-semibold text-gray-500">
-                (Séparez la performance de Mohamed Aziz et de Mehdi Elyattouti)
+                (Séparez la performance de Mohamed Aziz, Mehdi Elyattouti et Ahmed Elkabba)
               </span>
             </h2>
           </div>
@@ -1433,7 +1509,7 @@ export default function FleetPerformanceView({
           {/* Portfolio Quick Badges */}
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-2xs font-bold text-gray-600 bg-gray-50 border border-gray-200 px-2.5 py-1 rounded-xl">
-              🚗 Flotte Totale : <strong className="text-navy">{(portfolios?.aziz?.vehicleCount ?? 62) + (portfolios?.mehdi?.vehicleCount ?? 40)} Véhicules</strong>
+              🚗 Flotte Totale : <strong className="text-navy">{totalFleetVehicleCount} Véhicules</strong>
             </span>
             <span className="text-2xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-xl">
               👨‍✈️ Chauffeurs Portefeuille : <strong className="text-emerald-900">{activeKPIs.driverCount}</strong>
@@ -1441,8 +1517,8 @@ export default function FleetPerformanceView({
           </div>
         </div>
 
-        {/* The 3 Main Portfolio Selector Tabs */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3.5 pt-1">
+        {/* The 4 Main Portfolio Selector Tabs */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 pt-1">
           {/* Tab 1: Mohamed Aziz */}
           <button
             type="button"
@@ -1569,7 +1645,70 @@ export default function FleetPerformanceView({
             )}
           </button>
 
-          {/* Tab 3: Global / All */}
+          {/* Tab 3: Ahmed Elkabba */}
+          <button
+            type="button"
+            onClick={() => handleSelectManager("Ahmed Elkabba")}
+            className={`p-4 rounded-2xl text-left border transition-all cursor-pointer relative overflow-hidden flex flex-col justify-between gap-2.5 ${
+              isAhmedSelected
+                ? "bg-gradient-to-br from-navy via-[#1b3453] to-[#0d1e38] text-white border-gold/60 shadow-md ring-2 ring-gold/40"
+                : "bg-gray-50 hover:bg-gray-100/90 text-gray-700 border-gray-200 hover:border-gray-300"
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className={`p-2 rounded-xl text-sm ${
+                  isAhmedSelected
+                    ? "bg-gold/20 text-gold border border-gold/30"
+                    : "bg-white text-navy border border-gray-200 shadow-2xs"
+                }`}>
+                  👤
+                </span>
+                <div>
+                  <h3 className="font-extrabold text-sm tracking-tight leading-tight flex items-center gap-1.5">
+                    <span>Ahmed Elkabba</span>
+                    {isAhmedSelected && (
+                      <span className="text-3xs bg-gold text-navy font-black px-1.5 py-0.2 rounded">ACTIF</span>
+                    )}
+                  </h3>
+                  <p className={`text-[11px] ${isAhmedSelected ? "text-gold/90 font-medium" : "text-gray-500"}`}>
+                    Fleet Performance Manager · Casablanca3
+                  </p>
+                </div>
+              </div>
+              <span className={`text-2xs font-black px-2.5 py-1 rounded-full border ${
+                isAhmedSelected
+                  ? "bg-gold text-navy border-gold font-black shadow-xs"
+                  : "bg-white text-navy border-gray-200"
+              }`}>
+                {portfolios?.ahmed?.vehicleCount ?? 0} Véhicules
+              </span>
+            </div>
+
+            <div className="pt-2.5 border-t border-white/10 flex items-center justify-between text-2xs">
+              <span className={isAhmedSelected ? "text-white/80" : "text-gray-500"}>
+                {portfolios?.ahmed?.driverCount ?? 0} Chauffeurs actifs sous gestion
+              </span>
+              <div className="text-right">
+                <span className={`font-mono font-bold block ${isAhmedSelected ? "text-emerald-300 font-black" : "text-emerald-700"}`}>
+                  {portfolios?.ahmed?.clearedMAD !== undefined ? `${portfolios.ahmed.clearedMAD.toLocaleString()} MAD` : ""}
+                </span>
+                {portfolios?.ahmed?.targetMAD ? (
+                  <span className={`text-[10px] block font-semibold ${
+                    isAhmedSelected ? "text-gold/90" : "text-indigo-600"
+                  }`}>
+                    Hebdo 85% : {Math.round(portfolios.ahmed.targetMAD * 0.85).toLocaleString()} MAD · Mois 95% : {Math.round(portfolios.ahmed.targetMAD * 0.95).toLocaleString()} MAD ({((portfolios.ahmed.clearedMAD / portfolios.ahmed.targetMAD) * 100).toFixed(0)}%)
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            {isAhmedSelected && (
+              <div className="absolute top-0 right-0 w-1.5 h-full bg-gold" />
+            )}
+          </button>
+
+          {/* Tab 4: Global / All */}
           <button
             type="button"
             onClick={() => handleSelectManager("ALL")}
@@ -1605,13 +1744,13 @@ export default function FleetPerformanceView({
                   ? "bg-gold text-navy border-gold font-black shadow-xs"
                   : "bg-white text-navy border-gray-200"
               }`}>
-                {(portfolios?.aziz?.vehicleCount ?? 62) + (portfolios?.mehdi?.vehicleCount ?? 40)} Véhicules
+                {totalFleetVehicleCount} Véhicules
               </span>
             </div>
 
             <div className="pt-2.5 border-t border-white/10 flex items-center justify-between text-2xs">
               <span className={selectedManager === "ALL" ? "text-white/80" : "text-gray-500"}>
-                Aziz ({portfolios?.aziz?.vehicleCount ?? 62}) + Mehdi ({portfolios?.mehdi?.vehicleCount ?? 40})
+                Aziz ({portfolios?.aziz?.vehicleCount ?? 0}) + Mehdi ({portfolios?.mehdi?.vehicleCount ?? 0}) + Ahmed ({portfolios?.ahmed?.vehicleCount ?? 0})
               </span>
               <div className="text-right">
                 <span className={`font-mono font-bold block ${selectedManager === "ALL" ? "text-emerald-300 font-black" : "text-emerald-700"}`}>
@@ -1635,70 +1774,92 @@ export default function FleetPerformanceView({
 
         {/* Contextual Status Banner */}
         <div className={`p-3.5 rounded-2xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-          selectedManager.toLowerCase().includes("aziz")
+          isAzizSelected
             ? "bg-blue-50/80 border-blue-200 text-blue-950"
-            : selectedManager.toLowerCase().includes("mehdi")
+            : isMehdiSelected
             ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+            : isAhmedSelected
+            ? "bg-purple-50/80 border-purple-200 text-purple-950"
             : "bg-amber-50/80 border-amber-200 text-amber-950"
         }`}>
           <div className="flex items-center gap-3">
             <span className="text-xl shrink-0">
-              {selectedManager.toLowerCase().includes("aziz") ? "👤" : selectedManager.toLowerCase().includes("mehdi") ? "👤" : "🌐"}
+              {selectedManager === "ALL" ? "🌐" : "👤"}
             </span>
             <div>
               <p className="font-black text-xs sm:text-sm">
-                {selectedManager.toLowerCase().includes("aziz") && (
-                  <>Portefeuille Actif : Mohamed Aziz ({portfolios?.aziz?.vehicleCount ?? 62} Véhicules — inclut les véhicules transférés de Hamza Rassid).</>
+                {isAzizSelected && (
+                  <>Portefeuille Actif : Mohamed Aziz ({portfolios?.aziz?.vehicleCount ?? 0} Véhicules).</>
                 )}
-                {selectedManager.toLowerCase().includes("mehdi") && (
-                  <>Portefeuille Actif : Mehdi Elyattouti ({portfolios?.mehdi?.vehicleCount ?? 40} Véhicules sous gestion directe).</>
+                {isMehdiSelected && (
+                  <>Portefeuille Actif : Mehdi Elyattouti ({portfolios?.mehdi?.vehicleCount ?? 0} Véhicules sous gestion directe).</>
+                )}
+                {isAhmedSelected && (
+                  <>Portefeuille Actif : Ahmed Elkabba — Casablanca3 ({portfolios?.ahmed?.vehicleCount ?? 0} Véhicules assignés).</>
                 )}
                 {selectedManager === "ALL" && (
-                  <>Vue Globale Flotte ({(portfolios?.aziz?.vehicleCount ?? 62) + (portfolios?.mehdi?.vehicleCount ?? 40)} Véhicules) — Cliquez sur Mohamed Aziz ou Mehdi Elyattouti ci-dessus pour isoler leur performance.</>
+                  <>Vue Globale Flotte ({totalFleetVehicleCount} Véhicules) — Cliquez sur Mohamed Aziz, Mehdi Elyattouti ou Ahmed Elkabba ci-dessus pour isoler leur performance.</>
                 )}
               </p>
               <p className="text-2xs opacity-80 mt-0.5">
-                {selectedManager.toLowerCase().includes("aziz") && "Les KPIs (Cible Journalière 50%-60%, Cible Hebdo 85%, Cible Mensuelle 95%, Encaissé, Impayés, Alerte 3e jour) et la liste ci-dessous sont exclusivement calculés pour Mohamed Aziz."}
-                {selectedManager.toLowerCase().includes("mehdi") && "Les KPIs (Cible Journalière 50%-60%, Cible Hebdo 85%, Cible Mensuelle 95%, Encaissé, Impayés, Alerte 3e jour) et la liste ci-dessous sont exclusivement calculés pour Mehdi Elyattouti."}
+                {isAzizSelected && "Les KPIs (Cible Journalière 50%-60%, Cible Hebdo 85%, Cible Mensuelle 95%, Encaissé, Impayés, Alerte 3e jour) et la liste ci-dessous sont exclusivement calculés pour Mohamed Aziz."}
+                {isMehdiSelected && "Les KPIs (Cible Journalière 50%-60%, Cible Hebdo 85%, Cible Mensuelle 95%, Encaissé, Impayés, Alerte 3e jour) et la liste ci-dessous sont exclusivement calculés pour Mehdi Elyattouti."}
+                {isAhmedSelected && "Les KPIs (Cible Journalière 50%-60%, Cible Hebdo 85%, Cible Mensuelle 95%, Encaissé, Impayés, Alerte 3e jour) et la liste ci-dessous sont exclusivement calculés pour Ahmed Elkabba (Casablanca3)."}
                 {selectedManager === "ALL" && "Les indicateurs ci-dessous agrègent l'ensemble des encaissements et les cibles (Hebdo 85%, Mensuelle 95%) de tous les gestionnaires réunis."}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {selectedManager.toLowerCase().includes("aziz") ? (
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {isAzizSelected ? (
               <button
                 type="button"
                 onClick={() => handleSelectManager("mehdi elyattouti")}
                 className="px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 font-black text-2xs rounded-xl border border-emerald-300 transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
               >
-                <span>Basculer vers Mehdi (26)</span>
+                <span>Basculer vers Mehdi ({portfolios?.mehdi?.vehicleCount ?? 0})</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
-            ) : selectedManager.toLowerCase().includes("mehdi") ? (
+            ) : isMehdiSelected ? (
               <button
                 type="button"
                 onClick={() => handleSelectManager("Mohamed Aziz")}
                 className="px-3 py-1.5 bg-white hover:bg-blue-50 text-blue-800 font-black text-2xs rounded-xl border border-blue-300 transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
               >
-                <span>Basculer vers Aziz (68)</span>
+                <span>Basculer vers Aziz ({portfolios?.aziz?.vehicleCount ?? 0})</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            ) : isAhmedSelected ? (
+              <button
+                type="button"
+                onClick={() => handleSelectManager("ALL")}
+                className="px-3 py-1.5 bg-white hover:bg-purple-50 text-purple-800 font-black text-2xs rounded-xl border border-purple-300 transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
+              >
+                <span>Voir Flotte Complète ({totalFleetVehicleCount})</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             ) : (
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <button
                   type="button"
                   onClick={() => handleSelectManager("Mohamed Aziz")}
                   className="px-3 py-1.5 bg-white hover:bg-blue-50 text-navy font-black text-2xs rounded-xl border border-gray-300 transition-colors cursor-pointer shadow-2xs"
                 >
-                  Voir Aziz ({portfolios?.aziz?.vehicleCount || 62})
+                  Voir Aziz ({portfolios?.aziz?.vehicleCount ?? 0})
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSelectManager("mehdi elyattouti")}
                   className="px-3 py-1.5 bg-white hover:bg-emerald-50 text-navy font-black text-2xs rounded-xl border border-gray-300 transition-colors cursor-pointer shadow-2xs"
                 >
-                  Voir Mehdi ({portfolios?.mehdi?.vehicleCount || 40})
+                  Voir Mehdi ({portfolios?.mehdi?.vehicleCount ?? 0})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectManager("Ahmed Elkabba")}
+                  className="px-3 py-1.5 bg-white hover:bg-purple-50 text-navy font-black text-2xs rounded-xl border border-gray-300 transition-colors cursor-pointer shadow-2xs"
+                >
+                  Voir Ahmed ({portfolios?.ahmed?.vehicleCount ?? 0})
                 </button>
               </div>
             )}
@@ -1714,10 +1875,12 @@ export default function FleetPerformanceView({
             <span className="text-2xs font-bold text-gray-500 uppercase">
               {isRangeMode
                 ? `Cible Période (${daysCount}j)`
-                : selectedManager.toLowerCase().includes("aziz")
+                : isAzizSelected
                 ? "Cible Matinale (Mohamed Aziz)"
-                : selectedManager.toLowerCase().includes("mehdi")
+                : isMehdiSelected
                 ? "Cible Matinale (Mehdi Elyattouti)"
+                : isAhmedSelected
+                ? "Cible Matinale (Ahmed Elkabba)"
                 : "Cible Matinale (100% Flotte)"}
             </span>
             <span
@@ -1795,10 +1958,12 @@ export default function FleetPerformanceView({
                 <span className="text-2xs font-bold text-gray-500 uppercase">
                   {isRangeMode
                     ? `Encaissé Période (${daysCount}j)`
-                    : selectedManager.toLowerCase().includes("aziz")
+                    : isAzizSelected
                     ? "Encaissé Aujourd'hui (Mohamed Aziz)"
-                    : selectedManager.toLowerCase().includes("mehdi")
+                    : isMehdiSelected
                     ? "Encaissé Aujourd'hui (Mehdi Elyattouti)"
+                    : isAhmedSelected
+                    ? "Encaissé Aujourd'hui (Ahmed Elkabba)"
                     : "Encaissé Aujourd'hui (Flotte)"}
                 </span>
                 <span
@@ -1920,10 +2085,12 @@ export default function FleetPerformanceView({
             <span className="text-2xs font-bold text-gray-500 uppercase">
               {isRangeMode
                 ? `Reste Période (${daysCount}j)`
-                : selectedManager.toLowerCase().includes("aziz")
+                : isAzizSelected
                 ? "Reste à Encaisser (Aziz)"
-                : selectedManager.toLowerCase().includes("mehdi")
+                : isMehdiSelected
                 ? "Reste à Encaisser (Mehdi)"
+                : isAhmedSelected
+                ? "Reste à Encaisser (Ahmed)"
                 : "Reste à Encaisser (Flotte)"}
             </span>
             <span
@@ -2008,10 +2175,12 @@ export default function FleetPerformanceView({
                   activeKPIs.hasMorningCsv && activeKPIs.redCount > 0 ? "text-red-600" : "text-gray-400"
                 }`}
               />
-              {selectedManager.toLowerCase().includes("aziz")
+              {isAzizSelected
                 ? "Alerte Rouge (Aziz)"
-                : selectedManager.toLowerCase().includes("mehdi")
+                : isMehdiSelected
                 ? "Alerte Rouge (Mehdi)"
+                : isAhmedSelected
+                ? "Alerte Rouge (Ahmed)"
                 : "Alerte Rouge (3e Jour)"}
             </span>
             <span
@@ -2156,14 +2325,18 @@ export default function FleetPerformanceView({
               onChange={(e) => handleSelectManager(e.target.value)}
               className="bg-transparent text-navy text-xs font-black focus:outline-none cursor-pointer"
             >
-              <option value="Mohamed Aziz">👤 Mohamed Aziz ({portfolios?.aziz?.vehicleCount || 62})</option>
-              <option value="mehdi elyattouti">👤 Mehdi Elyattouti ({portfolios?.mehdi?.vehicleCount || 40})</option>
-              <option value="ALL">🌐 Tous les gestionnaires ({(portfolios?.aziz?.vehicleCount || 62) + (portfolios?.mehdi?.vehicleCount || 40)})</option>
+              <option value="Mohamed Aziz">👤 Mohamed Aziz ({portfolios?.aziz?.vehicleCount ?? 0})</option>
+              <option value="mehdi elyattouti">👤 Mehdi Elyattouti ({portfolios?.mehdi?.vehicleCount ?? 0})</option>
+              <option value="Ahmed Elkabba">👤 Ahmed Elkabba ({portfolios?.ahmed?.vehicleCount ?? 0})</option>
+              <option value="ALL">🌐 Tous les gestionnaires ({totalFleetVehicleCount})</option>
               {availableManagers
                 .filter(
                   (m) =>
                     !m.name.toLowerCase().includes("mehdi") &&
-                    !m.name.toLowerCase().includes("aziz")
+                    !m.name.toLowerCase().includes("aziz") &&
+                    !m.name.toLowerCase().includes("elkabba") &&
+                    !m.name.toLowerCase().includes("kabba") &&
+                    !m.name.toLowerCase().includes("ahmed")
                 )
                 .map((m) => (
                   <option key={m.name} value={m.name}>
@@ -2281,10 +2454,12 @@ export default function FleetPerformanceView({
         <div className="flex items-center gap-2">
           <span className="w-2.5 h-2.5 rounded-full bg-gold shrink-0" />
           <h2 className="text-sm font-extrabold text-navy">
-            {selectedManager.toLowerCase().includes("aziz")
+            {isAzizSelected
               ? "📋 Liste des Chauffeurs & Véhicules — Portefeuille Mohamed Aziz"
-              : selectedManager.toLowerCase().includes("mehdi")
+              : isMehdiSelected
               ? "📋 Liste des Chauffeurs & Véhicules — Portefeuille Mehdi Elyattouti"
+              : isAhmedSelected
+              ? "📋 Liste des Chauffeurs & Véhicules — Portefeuille Ahmed Elkabba"
               : "📋 Liste des Chauffeurs & Véhicules — Flotte Complète (Vue Agrégée)"}
           </h2>
           <span className="text-2xs font-black text-navy bg-navy/10 px-2 py-0.5 rounded-full">
@@ -2308,10 +2483,12 @@ export default function FleetPerformanceView({
             </button>
           )}
           <p className="text-2xs text-gray-500">
-            {selectedManager.toLowerCase().includes("aziz")
-              ? `Affichage des ${portfolios?.aziz?.vehicleCount || 62} véhicules d'Aziz sous gestion directe`
-              : selectedManager.toLowerCase().includes("mehdi")
-              ? `Affichage des ${portfolios?.mehdi?.vehicleCount || 40} véhicules de Mehdi sous gestion directe`
+            {isAzizSelected
+              ? `Affichage des ${portfolios?.aziz?.vehicleCount ?? 0} véhicules d'Aziz sous gestion directe`
+              : isMehdiSelected
+              ? `Affichage des ${portfolios?.mehdi?.vehicleCount ?? 0} véhicules de Mehdi sous gestion directe`
+              : isAhmedSelected
+              ? `Affichage des ${portfolios?.ahmed?.vehicleCount ?? 0} véhicules d'Ahmed (Casablanca3) sous gestion directe`
               : "Affichage global de tous les chauffeurs de la flotte"}
           </p>
         </div>

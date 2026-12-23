@@ -1015,9 +1015,10 @@ export default function FleetView() {
               onChange={(e) => setSelectedManager(e.target.value)}
               className="border border-slate-200/90 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:outline-none bg-slate-50 font-medium text-slate-700 cursor-pointer"
             >
-              <option value="">Tous les gestionnaires ({vehicles.length || 102})</option>
-              <option value="aziz">👤 Mohamed Aziz ({vehicles.filter(v => !(v.assigned_collector || v.assigned_supervisor || "").toLowerCase().includes("mehdi")).length || 62})</option>
-              <option value="mehdi">👤 Mehdi Elyattouti ({vehicles.filter(v => (v.assigned_collector || v.assigned_supervisor || "").toLowerCase().includes("mehdi")).length || 40})</option>
+              <option value="">Tous les gestionnaires ({vehicles.length})</option>
+              <option value="aziz">👤 Mohamed Aziz ({vehicles.filter(v => { const m = (v.assigned_collector || v.assigned_supervisor || "").toLowerCase(); return !m.includes("mehdi") && !m.includes("elkabba") && !m.includes("kabba") && !m.includes("ahmed"); }).length})</option>
+              <option value="mehdi">👤 Mehdi Elyattouti ({vehicles.filter(v => (v.assigned_collector || v.assigned_supervisor || "").toLowerCase().includes("mehdi")).length})</option>
+              <option value="elkabba">👤 Ahmed Elkabba ({vehicles.filter(v => { const m = (v.assigned_collector || v.assigned_supervisor || "").toLowerCase(); return m.includes("elkabba") || m.includes("kabba") || m.includes("ahmed"); }).length})</option>
             </select>
 
             {hasActiveFilters && (
@@ -1192,9 +1193,14 @@ export default function FleetView() {
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] text-slate-700 font-bold">
                             <span>🛡️</span>
                             <span>
-                              {(v.assigned_collector || v.assigned_supervisor || "").toLowerCase().includes("mehdi")
-                                ? "Mehdi Elyattouti"
-                                : "Mohamed Aziz"}
+                              {(() => {
+                                const m = (v.assigned_collector || v.assigned_supervisor || "").toLowerCase();
+                                if (m.includes("elkabba") || m.includes("kabba") || m.includes("ahmed")) {
+                                  return "Ahmed Elkabba";
+                                }
+                                if (m.includes("mehdi")) return "Mehdi Elyattouti";
+                                return "Mohamed Aziz";
+                              })()}
                             </span>
                           </span>
                         </div>

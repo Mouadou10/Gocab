@@ -450,12 +450,16 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // Count total vehicles per manager from all active vehicles (unassigned default to Aziz, Mehdi has locked portfolio)
+    // Count total vehicles per manager from all active vehicles (live GoCab Fleet assignment)
     let azizVehiclesCount = 0;
     let mehdiVehiclesCount = 0;
+    let ahmedVehiclesCount = 0;
     for (const v of allVehicles) {
-      if (resolveVehicleFleetManager(v) === "mehdi elyattouti") {
+      const mgr = resolveVehicleFleetManagerDisplay(v).toLowerCase();
+      if (mgr.includes("mehdi")) {
         mehdiVehiclesCount++;
+      } else if (mgr.includes("elkabba") || mgr.includes("kabba") || mgr.includes("ahmed")) {
+        ahmedVehiclesCount++;
       } else {
         azizVehiclesCount++;
       }
@@ -469,24 +473,48 @@ export async function GET(request: NextRequest) {
         const key = rawM.toLowerCase();
         const isAziz = key.includes("aziz");
         const isMehdi = key.includes("mehdi");
+        const isAhmed = key.includes("elkabba") || key.includes("kabba") || key.includes("ahmed");
         const formattedName = isMehdi
           ? "Mehdi Elyattouti"
+          : isAhmed
+          ? "Ahmed Elkabba"
           : isAziz
           ? "Mohamed Aziz"
           : rawM
               .split(" ")
               .map((w: string) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
               .join(" ");
-        const curr = managerCounts.get(key) || {
+        const mapKey = isMehdi
+          ? "mehdi elyattouti"
+          : isAhmed
+          ? "ahmed elkabba"
+          : isAziz
+          ? "mohamed aziz"
+          : key;
+        const curr = managerCounts.get(mapKey) || {
           name: formattedName,
           count: 0,
-          vehicleCount: isAziz ? azizVehiclesCount : isMehdi ? mehdiVehiclesCount : 0,
+          vehicleCount: isAziz
+            ? azizVehiclesCount
+            : isMehdi
+            ? mehdiVehiclesCount
+            : isAhmed
+            ? ahmedVehiclesCount
+            : 0,
           arrears: 0,
         };
         curr.count += 1;
         curr.arrears += d.currentArrearsMAD || 0;
-        managerCounts.set(key, curr);
+        managerCounts.set(mapKey, curr);
       }
+    }
+    if (ahmedVehiclesCount > 0 && !managerCounts.has("ahmed elkabba")) {
+      managerCounts.set("ahmed elkabba", {
+        name: "Ahmed Elkabba",
+        count: 0,
+        vehicleCount: ahmedVehiclesCount,
+        arrears: 0,
+      });
     }
     const managers = Array.from(managerCounts.values()).sort((a, b) => b.count - a.count);
 
@@ -497,6 +525,11 @@ export async function GET(request: NextRequest) {
       const targetM = managerParam.trim().toLowerCase();
       if (targetM.includes("mehdi")) {
         targetDriverSet = driverList.filter((d) => (d.manager || "").toLowerCase().includes("mehdi"));
+      } else if (targetM.includes("elkabba") || targetM.includes("kabba") || targetM.includes("ahmed")) {
+        targetDriverSet = driverList.filter((d) => {
+          const m = (d.manager || "").toLowerCase();
+          return m.includes("elkabba") || m.includes("kabba") || m.includes("ahmed");
+        });
       } else if (targetM.includes("aziz")) {
         targetDriverSet = driverList.filter((d) => (d.manager || "").toLowerCase().includes("aziz"));
       } else {
@@ -504,9 +537,13 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Calculate individual portfolio stats for Aziz and Mehdi strictly from live GoCab Fleet assignment
+    // Calculate individual portfolio stats for Aziz, Mehdi, and Ahmed strictly from live GoCab Fleet assignment
     const azizDrivers = driverList.filter((d) => (d.manager || "").toLowerCase().includes("aziz"));
     const mehdiDrivers = driverList.filter((d) => (d.manager || "").toLowerCase().includes("mehdi"));
+    const ahmedDrivers = driverList.filter((d) => {
+      const m = (d.manager || "").toLowerCase();
+      return m.includes("elkabba") || m.includes("kabba") || m.includes("ahmed");
+    });
 
     const calcPortfolioMetrics = (subset: typeof driverList, totalVehicles: number) => {
       let mDebt = 0;
@@ -555,6 +592,7 @@ export async function GET(request: NextRequest) {
     const portfolios = {
       aziz: calcPortfolioMetrics(azizDrivers, azizVehiclesCount),
       mehdi: calcPortfolioMetrics(mehdiDrivers, mehdiVehiclesCount),
+      ahmed: calcPortfolioMetrics(ahmedDrivers, ahmedVehiclesCount),
     };
 
     // Calculate metrics for target set (filtered or global)

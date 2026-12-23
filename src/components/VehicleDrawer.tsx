@@ -729,7 +729,8 @@ export default function VehicleDrawer({
                 >
                   <option value="">-- Non assigné --</option>
                   <option value="Mohamed Aziz">Mohamed Aziz (Portefeuille Général)</option>
-                  <option value="mehdi elyattouti">Mehdi Elyattouti (26 Véhicules Dédiés)</option>
+                  <option value="mehdi elyattouti">Mehdi Elyattouti (Casablanca2)</option>
+                  <option value="Ahmed Elkabba">Ahmed Elkabba (Casablanca3)</option>
                   <option value="Salma Abouri">Salma Abouri</option>
                 </select>
               </div>
