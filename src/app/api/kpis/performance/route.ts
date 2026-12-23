@@ -447,11 +447,23 @@ export async function GET(request: NextRequest) {
 
     const attendedCount = trainingLeads.filter(isAttendedLead).length;
 
-    const assignedVehiclesCount = trainingLeads.filter(
-      (l) => l.board_column === "VEHICLE_ASSIGNMENT" || l.training_status === "Assign vehicle" || l.training_status === "Accept offer"
+    const isConversionDateInRange = (l: any) => {
+      const convTs = l.status_changed_at || l.reminder_date || l.created_at;
+      if (!convTs) return false;
+      const d = new Date(convTs);
+      return !isNaN(d.getTime()) && d >= startDate && d <= endDate;
+    };
+    const allTrainingPool = allLeads.filter(isTrainingPipelineLead);
+
+    const assignedVehiclesCount = allTrainingPool.filter(
+      (l) =>
+        isConversionDateInRange(l) &&
+        (l.board_column === "VEHICLE_ASSIGNMENT" || l.training_status === "Assign vehicle" || l.training_status === "Accept offer")
     ).length;
 
-    const preorders = trainingLeads.filter((l) => l.training_status === "Preorder");
+    const preorders = allTrainingPool.filter(
+      (l) => isConversionDateInRange(l) && l.training_status === "Preorder"
+    );
     const preordersCount = preorders.length;
     const totalPreorderMAD = preorders.reduce((acc, l) => acc + (Number(l.preorder_amount) || 0), 0);
 
@@ -610,9 +622,17 @@ export async function GET(request: NextRequest) {
 
     const onboardingAttendedCount = activeOnboardingLeads.filter(isAttendedLead).length;
 
-    const onboardingPreordersCount = activeOnboardingLeads.filter((l) => l.training_status === "Preorder").length;
-    const onboardingAssignedCount = activeOnboardingLeads.filter(
-      (l) => l.board_column === "VEHICLE_ASSIGNMENT" || l.training_status === "Assign vehicle" || l.training_status === "Accept offer"
+    const onboardingConversionPool = targetUser && targetUser.role === "ONBOARDING_SPECIALIST"
+      ? filteredLeadsInRange
+      : allTrainingPool;
+
+    const onboardingPreordersCount = onboardingConversionPool.filter(
+      (l) => isConversionDateInRange(l) && l.training_status === "Preorder"
+    ).length;
+    const onboardingAssignedCount = onboardingConversionPool.filter(
+      (l) =>
+        isConversionDateInRange(l) &&
+        (l.board_column === "VEHICLE_ASSIGNMENT" || l.training_status === "Assign vehicle" || l.training_status === "Accept offer")
     ).length;
     const onboardingPreorderAssignedTotal = onboardingPreordersCount + onboardingAssignedCount;
 

@@ -482,8 +482,15 @@ export async function GET(request: NextRequest) {
     const assignedLeadsAllTime = leads.filter(isAssignedLead);
     const preorderLeadsAllTime = leads.filter(isPreorderLead);
 
-    const assignedLeadsInPeriod = assignedLeadsAllTime.filter(isLeadInSelectedPeriod);
-    const preorderLeadsInPeriod = preorderLeadsAllTime.filter(isLeadInSelectedPeriod);
+    const isConversionLeadInSelectedPeriod = (l: any): boolean => {
+      const convTs = l.status_changed_at || l.reminder_date || l.created_at;
+      if (!convTs) return false;
+      const d = new Date(convTs);
+      return !isNaN(d.getTime()) && d >= startDate && d <= endDate;
+    };
+
+    const assignedLeadsInPeriod = assignedLeadsAllTime.filter(isConversionLeadInSelectedPeriod);
+    const preorderLeadsInPeriod = preorderLeadsAllTime.filter(isConversionLeadInSelectedPeriod);
 
     // Dual-source Assign Vehicle: combine CRM leads (Gsaib) + CSV Vehicles driver changes/reactivations (AuditLog)
     const normPersonKey = (s?: string | null) =>
@@ -1065,11 +1072,11 @@ export async function GET(request: NextRequest) {
       }).length;
 
       const dayAssigned = assignedLeadsInPeriod.filter((l) => {
-        const ts = l.status_changed_at || l.updated_at || l.created_at;
+        const ts = l.status_changed_at || l.reminder_date || l.created_at;
         return ts && new Date(ts).toISOString().split("T")[0] === dStr;
       }).length;
       const dayPreorders = preorderLeadsInPeriod.filter((l) => {
-        const ts = l.status_changed_at || l.updated_at || l.created_at;
+        const ts = l.status_changed_at || l.reminder_date || l.created_at;
         return ts && new Date(ts).toISOString().split("T")[0] === dStr;
       }).length;
       const actualAssignedAndPreorders = dayAssigned + dayPreorders;

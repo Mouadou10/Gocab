@@ -234,29 +234,29 @@ function TrainingScorecardComponent({
     return ts === 'attended' || Boolean(l.attended_at);
   };
 
+  const inRange = (dStr: string | null | undefined) => {
+    if (!dStr) return false;
+    try {
+      const d = new Date(dStr);
+      if (isNaN(d.getTime())) return false;
+      const iso = d.toISOString().split('T')[0];
+      const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const check = (ymd: string) => {
+        if (startDate && ymd < startDate) return false;
+        if (endDate && ymd > endDate) return false;
+        return true;
+      };
+      return check(iso) || check(local);
+    } catch {
+      return false;
+    }
+  };
+
   // Filter by date range: scheduled session date (reminder_date),
   // presence confirmation date, or attendance status change date.
   // Falls back to created_at if reminder_date is not set.
   const filteredLeads = trainingLeads.filter(lead => {
     if (!startDate && !endDate) return true;
-
-    const inRange = (dStr: string | null | undefined) => {
-      if (!dStr) return false;
-      try {
-        const d = new Date(dStr);
-        if (isNaN(d.getTime())) return false;
-        const iso = d.toISOString().split('T')[0];
-        const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        const check = (ymd: string) => {
-          if (startDate && ymd < startDate) return false;
-          if (endDate && ymd > endDate) return false;
-          return true;
-        };
-        return check(iso) || check(local);
-      } catch {
-        return false;
-      }
-    };
 
     // 1. Scheduled session date in range
     if (lead.reminder_date && inRange(lead.reminder_date)) return true;
@@ -321,9 +321,16 @@ function TrainingScorecardComponent({
   const presenceConfirmedCount = filteredLeads.filter(l => Boolean(l.presence_confirmed)).length;
   const presenceConfirmedPct = totalInTraining > 0 ? Math.round((presenceConfirmedCount / totalInTraining) * 100) : 0;
 
-  const converted = filteredLeads.filter(l =>
-    CONVERSION_STATUSES.includes(l.training_status) || l.board_column === 'VEHICLE_ASSIGNMENT'
-  );
+  const isConversionLead = (l: any) =>
+    CONVERSION_STATUSES.includes(l.training_status) || l.board_column === 'VEHICLE_ASSIGNMENT';
+
+  const isConversionInRange = (lead: any) => {
+    if (!startDate && !endDate) return true;
+    const convDate = lead.status_changed_at || lead.reminder_date || lead.created_at;
+    return inRange(convDate);
+  };
+
+  const converted = trainingLeads.filter(l => isConversionLead(l) && isConversionInRange(l));
   const totalConverted = converted.length;
 
   // Attendance count (counting Pending as physically present)
@@ -421,6 +428,8 @@ function TrainingScorecardComponent({
   // Status breakdown
   const statusCounts: Record<string, number> = {};
   filteredLeads.forEach(lead => {
+    // Count converted leads (Preorder / Assign vehicle) strictly by conversion date below
+    if (isConversionLead(lead)) return;
     const status = lead.training_status || lead.board_column;
     // For Scheduled leads, hide future dates if Today is selected
     if (status === 'Scheduled' || (!lead.training_status && lead.board_column === 'TRAINING_PIPELINE')) {
@@ -436,6 +445,10 @@ function TrainingScorecardComponent({
         } catch {}
       }
     }
+    statusCounts[status] = (statusCounts[status] || 0) + 1;
+  });
+  converted.forEach(lead => {
+    const status = lead.training_status || lead.board_column;
     statusCounts[status] = (statusCounts[status] || 0) + 1;
   });
 

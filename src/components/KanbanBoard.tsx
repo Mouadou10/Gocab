@@ -1230,6 +1230,13 @@ export default function KanbanBoard() {
       return false;
     };
 
+    // Helper: Match converted leads (Assign vehicle / Preorder) strictly by conversion date (status_changed_at)
+    const isLeadConversionMatchingTrainingFilter = (l: Lead, filter: string): boolean => {
+      if (!filter || filter === "ALL") return true;
+      const convDate = l.status_changed_at || l.reminder_date || (l as any).created_at;
+      return convDate ? matchesDate(convDate, filter) : false;
+    };
+
     // Helper: Match leads page columns to the current leadsDateFilter (single date or "YYYY-MM-DD..YYYY-MM-DD" range)
     const isLeadMatchingLeadsDateFilter = (l: Lead, filter: string): boolean => {
       if (!filter || filter === "ALL" || filter === "") return true;
@@ -1398,7 +1405,7 @@ export default function KanbanBoard() {
             (l.training_status || "").toLowerCase() === "accept offer";
           if (!isVehicleMatch) return false;
           if (isSearching) return true;
-          return isLeadStatusMatchingTrainingFilter(l, trainingDateFilter);
+          return isLeadConversionMatchingTrainingFilter(l, trainingDateFilter);
         });
       }
 
@@ -1428,6 +1435,9 @@ export default function KanbanBoard() {
           return false;
         }
         if (isSearching) return true;
+        if (column.toLowerCase() === "preorder") {
+          return isLeadConversionMatchingTrainingFilter(l, trainingDateFilter);
+        }
         return isLeadStatusMatchingTrainingFilter(l, trainingDateFilter);
       });
     }
