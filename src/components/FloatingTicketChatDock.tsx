@@ -127,6 +127,11 @@ export default function FloatingTicketChatDock({
   onOpenCountChange,
   hideLauncherWhenOnFullPage = false,
 }: FloatingTicketChatDockProps) {
+  const userEmailLower = (currentUserEmail || "").trim().toLowerCase();
+  // Only Salma regroups active conversations under the blue "Ticket Chat" icon.
+  // All other agents keep every active conversation visibly displayed on the bottom bar.
+  const groupChatsUnderBlueIcon = userEmailLower === "salma.abouri@gocab.io";
+
   const [threads, setThreads] = useState<TicketChatThread[]>([]);
   const [garages, setGarages] = useState<ServiceGarageItem[]>([]);
   const [isTrayOpen, setIsTrayOpen] = useState(false);
@@ -265,16 +270,66 @@ export default function FloatingTicketChatDock({
     setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 2800);
   };
 
+  const expandTabInList = useCallback(
+    (prev: OpenDockTab[], ticketId: string): OpenDockTab[] => {
+      if (groupChatsUnderBlueIcon) {
+        const exists = prev.find((t) => t.id === ticketId);
+        if (exists) {
+          return prev.map((t) => (t.id === ticketId ? { ...t, minimized: false } : t));
+        }
+        return [{ id: ticketId, minimized: false }, ...prev].slice(0, 3);
+      }
+      const exists = prev.some((t) => t.id === ticketId);
+      const next: OpenDockTab[] = exists
+        ? prev.map((t) => (t.id === ticketId ? { ...t, minimized: false } : t))
+        : [{ id: ticketId, minimized: false }, ...prev];
+      // Cap simultaneously expanded windows to 2; minimize older extras so every active chat stays visible as a pill
+      let expandedCount = 1;
+      return next.map((t) => {
+        if (t.id === ticketId) return t;
+        if (!t.minimized) {
+          if (expandedCount < 2) {
+            expandedCount += 1;
+            return t;
+          }
+          return { ...t, minimized: true };
+        }
+        return t;
+      });
+    },
+    [groupChatsUnderBlueIcon]
+  );
+
   // Restore open floating tabs from sessionStorage
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem("gocab_floating_chat_tabs");
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setOpenTabs(parsed.slice(0, 3));
+        if (Array.isArray(parsed)) {
+          setOpenTabs(groupChatsUnderBlueIcon ? parsed.slice(0, 3) : parsed);
+        }
       }
     } catch {}
-  }, []);
+  }, [groupChatsUnderBlueIcon]);
+
+  // For all agents except Salma, keep every active conversation visibly displayed on the bottom bar
+  useEffect(() => {
+    if (groupChatsUnderBlueIcon) return;
+    const activeIds = threads
+      .filter((t) => t.chat_status !== "COMPLETE")
+      .map((t) => t.id);
+    setOpenTabs((prev) => {
+      const activeSet = new Set(activeIds);
+      const kept = prev.filter((tab) => activeSet.has(tab.id));
+      const keptIds = new Set(kept.map((tab) => tab.id));
+      const missing = activeIds
+        .filter((id) => !keptIds.has(id))
+        .map((id) => ({ id, minimized: true }));
+      if (missing.length === 0 && kept.length === prev.length) return prev;
+      return [...kept, ...missing];
+    });
+  }, [threads, groupChatsUnderBlueIcon]);
 
   useEffect(() => {
     try {
@@ -328,7 +383,8 @@ export default function FloatingTicketChatDock({
             // Surface incoming conversation as a blue minimized tab if not already in the dock
             setOpenTabs((prev) => {
               if (prev.some((tab) => tab.id === t.id)) return prev;
-              return [{ id: t.id, minimized: true }, ...prev].slice(0, 3);
+              const next = [{ id: t.id, minimized: true }, ...prev];
+              return groupChatsUnderBlueIcon ? next.slice(0, 3) : next;
             });
           }
         }
@@ -360,7 +416,7 @@ export default function FloatingTicketChatDock({
       });
       if (onOpenCountChange) onOpenCountChange(data.openCount || 0);
     } catch {}
-  }, [onOpenCountChange, currentUserEmail]);
+  }, [onOpenCountChange, currentUserEmail, groupChatsUnderBlueIcon]);
 
   const fetchGarages = useCallback(async () => {
     try {
@@ -476,7 +532,8 @@ export default function FloatingTicketChatDock({
           });
           setOpenTabs((prev) => {
             if (prev.some((tab) => tab.id === ticketId)) return prev;
-            return [{ id: ticketId, minimized: true }, ...prev].slice(0, 3);
+            const next = [{ id: ticketId, minimized: true }, ...prev];
+            return groupChatsUnderBlueIcon ? next.slice(0, 3) : next;
           });
         } else {
           markMessageAlreadySeen(msg.id);
@@ -487,7 +544,7 @@ export default function FloatingTicketChatDock({
     return () => {
       es.close();
     };
-  }, [currentUserEmail, buildProvisionalThread, hydrateSingleThread]);
+  }, [currentUserEmail, buildProvisionalThread, hydrateSingleThread, groupChatsUnderBlueIcon]);
 
   // Safety fallback sync on window focus / visibility return
   useEffect(() => {
@@ -503,46 +560,34 @@ export default function FloatingTicketChatDock({
     if (!openRequest?.ticketId) return;
     const tid = openRequest.ticketId;
     fetchThreads();
-    setOpenTabs((prev) => {
-      const exists = prev.find((t) => t.id === tid);
-      if (exists) {
-        return prev.map((t) => (t.id === tid ? { ...t, minimized: false } : t));
-      }
-      return [{ id: tid, minimized: false }, ...prev].slice(0, 3);
-    });
+    setOpenTabs((prev) => expandTabInList(prev, tid));
     setIsTrayOpen(false);
-  }, [openRequest, fetchThreads]);
+  }, [openRequest, fetchThreads, expandTabInList]);
 
   const openChatTab = (ticketId: string) => {
     const found = threads.find((t) => t.id === ticketId);
     const latestIso = found?.messages?.[found.messages.length - 1]?.created_at;
     markThreadRead(ticketId, latestIso);
     setReadMap(getChatReadMap());
-    setOpenTabs((prev) => {
-      const exists = prev.find((t) => t.id === ticketId);
-      if (exists) {
-        return prev.map((t) => (t.id === ticketId ? { ...t, minimized: false } : t));
-      }
-      return [{ id: ticketId, minimized: false }, ...prev].slice(0, 3);
-    });
+    setOpenTabs((prev) => expandTabInList(prev, ticketId));
     setIsTrayOpen(false);
     scrollTabToBottom(ticketId);
   };
 
   const toggleMinimizeTab = (ticketId: string) => {
-    setOpenTabs((prev) =>
-      prev.map((t) => {
-        if (t.id !== ticketId) return t;
-        const nextMin = !t.minimized;
-        if (!nextMin) {
-          const found = threads.find((x) => x.id === ticketId);
-          markThreadRead(ticketId, found?.messages?.[found.messages.length - 1]?.created_at);
-          setReadMap(getChatReadMap());
-          scrollTabToBottom(ticketId);
-        }
-        return { ...t, minimized: nextMin };
-      })
-    );
+    const current = openTabs.find((t) => t.id === ticketId);
+    if (!current) return;
+    if (current.minimized) {
+      const found = threads.find((x) => x.id === ticketId);
+      markThreadRead(ticketId, found?.messages?.[found.messages.length - 1]?.created_at);
+      setReadMap(getChatReadMap());
+      scrollTabToBottom(ticketId);
+      setOpenTabs((prev) => expandTabInList(prev, ticketId));
+    } else {
+      setOpenTabs((prev) =>
+        prev.map((t) => (t.id === ticketId ? { ...t, minimized: true } : t))
+      );
+    }
   };
 
   // Auto-scroll all expanded floating chat tabs to the latest message whenever messages update
@@ -555,6 +600,12 @@ export default function FloatingTicketChatDock({
   }, [threads, openTabs, scrollTabToBottom]);
 
   const closeTab = (ticketId: string) => {
+    if (!groupChatsUnderBlueIcon) {
+      setOpenTabs((prev) =>
+        prev.map((t) => (t.id === ticketId ? { ...t, minimized: true } : t))
+      );
+      return;
+    }
     setOpenTabs((prev) => prev.filter((t) => t.id !== ticketId));
   };
 
@@ -855,7 +906,6 @@ export default function FloatingTicketChatDock({
     }
   };
 
-  const userEmailLower = currentUserEmail.toLowerCase();
   const isStrictAdmin =
     userEmailLower === "mouad.koudia@gocab.io" ||
     currentUserRole.toUpperCase() === "ADMIN";
@@ -949,94 +999,111 @@ export default function FloatingTicketChatDock({
 
   // For non-fleet roles, only show the dock when Admin has started a direct chat with them
   if (!isFleetRole && threads.length === 0 && openTabs.length === 0) return null;
-  if (hideLauncherWhenOnFullPage && openTabs.length === 0) return null;
+  if (hideLauncherWhenOnFullPage && (!groupChatsUnderBlueIcon || openTabs.length === 0)) return null;
+
+  const resolvedOpenTabs = openTabs
+    .map((tab) => {
+      const thread = threads.find((t) => t.id === tab.id);
+      if (!thread || thread.chat_status === "COMPLETE") return null;
+      return { tab, thread };
+    })
+    .filter((x): x is { tab: OpenDockTab; thread: TicketChatThread } => x !== null);
+  const minimizedTabs = resolvedOpenTabs.filter((x) => x.tab.minimized);
+  const expandedTabs = resolvedOpenTabs.filter((x) => !x.tab.minimized);
 
   return (
     <>
-    <div className="fixed bottom-0 right-4 z-[70] flex items-end gap-2.5 pointer-events-none">
+    <div className="fixed bottom-0 right-4 left-4 z-[70] flex items-end justify-end gap-2 pointer-events-none">
       {toastMsg && (
         <div className="fixed bottom-16 right-5 z-[95] bg-slate-900 text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow-xl border border-slate-700 pointer-events-auto">
           {toastMsg}
         </div>
       )}
 
-      {/* Open Floating Messenger Chat Tabs (up to 3 side-by-side, active only) */}
-      {openTabs.map((tab) => {
-        const thread = threads.find((t) => t.id === tab.id);
-        if (!thread || thread.chat_status === "COMPLETE") return null;
+      {/* Minimized Conversation Pills (always visible for all agents except Salma) */}
+      {minimizedTabs.length > 0 && (
+        <div className="flex flex-wrap-reverse items-end justify-end gap-1.5 min-w-0 pointer-events-none">
+          {minimizedTabs.map(({ tab, thread }) => {
+            const unreadCount = getUnreadCountForThread(thread, userEmailLower, readMap);
+            const hasUnread = unreadCount > 0;
 
+            return (
+              <div
+                key={tab.id}
+                className={`pointer-events-auto shrink-0 flex items-center gap-2 rounded-t-xl px-3 py-2 shadow-lg border border-b-0 cursor-pointer transition ${
+                  hasUnread
+                    ? "bg-blue-600 hover:bg-blue-700 text-white border-blue-500 ring-2 ring-blue-300"
+                    : "bg-white hover:bg-slate-50 text-slate-900 border-slate-300"
+                }`}
+                onClick={() => toggleMinimizeTab(tab.id)}
+              >
+                {thread.ticket_type === "TEAM_CHAT" ? (
+                  (() => {
+                    const peer = getTeamChatPeerName(thread, userEmailLower);
+                    const prof = teamMembers.find(
+                      (m) =>
+                        m.name.toLowerCase() === peer.toLowerCase() ||
+                        m.name.toLowerCase().includes(peer.toLowerCase())
+                    );
+                    return (
+                      <span className="inline-flex items-center gap-1.5 font-mono font-bold text-xs">
+                        <AgentAvatarBadge
+                          name={peer}
+                          email={prof?.email}
+                          avatarConfig={prof?.avatarConfig}
+                          signatureColor={prof?.signatureColor}
+                          size={20}
+                        />
+                        <span>{peer}</span>
+                      </span>
+                    );
+                  })()
+                ) : (
+                  <>
+                    <span className={`w-2 h-2 rounded-full ${statusDotColor(thread.chat_status)}`} />
+                    <span className="font-mono font-bold text-xs">{thread.plate_number}</span>
+                  </>
+                )}
+                {thread.ticket_type !== "TEAM_CHAT" && (
+                  <span
+                    className={`text-[11px] truncate max-w-[90px] ${
+                      hasUnread ? "text-blue-100" : "text-slate-500"
+                    }`}
+                  >
+                    {thread.service_label}
+                  </span>
+                )}
+                {hasUnread && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-white text-blue-700 text-[10px] font-black leading-none">
+                    {unreadCount}
+                  </span>
+                )}
+                {groupChatsUnderBlueIcon && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(tab.id);
+                    }}
+                    className={`p-0.5 rounded ${hasUnread ? "hover:bg-white/20" : "hover:bg-slate-200 text-slate-500"}`}
+                    title="Fermer l'onglet"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Expanded Floating Messenger Chat Windows (up to 2 side-by-side for non-Salma, 3 max tabs for Salma) */}
+      <div className="flex items-end gap-2 shrink-0 pointer-events-none">
+      {expandedTabs.map(({ tab, thread }) => {
         const isInitiator =
           userEmailLower === (thread.initiated_by_email || "").toLowerCase() || isAdmin;
         const unreadCount = getUnreadCountForThread(thread, userEmailLower, readMap);
         const hasUnread = unreadCount > 0;
-
-        // Minimized Facebook-style pill tab: White when all read, Blue when unread message received
-        if (tab.minimized) {
-          return (
-            <div
-              key={tab.id}
-              className={`pointer-events-auto flex items-center gap-2 rounded-t-xl px-3 py-2 shadow-lg border border-b-0 cursor-pointer transition ${
-                hasUnread
-                  ? "bg-blue-600 hover:bg-blue-700 text-white border-blue-500 ring-2 ring-blue-300"
-                  : "bg-white hover:bg-slate-50 text-slate-900 border-slate-300"
-              }`}
-              onClick={() => toggleMinimizeTab(tab.id)}
-            >
-              {thread.ticket_type === "TEAM_CHAT" ? (
-                (() => {
-                  const peer = getTeamChatPeerName(thread, userEmailLower);
-                  const prof = teamMembers.find(
-                    (m) =>
-                      m.name.toLowerCase() === peer.toLowerCase() ||
-                      m.name.toLowerCase().includes(peer.toLowerCase())
-                  );
-                  return (
-                    <span className="inline-flex items-center gap-1.5 font-mono font-bold text-xs">
-                      <AgentAvatarBadge
-                        name={peer}
-                        email={prof?.email}
-                        avatarConfig={prof?.avatarConfig}
-                        signatureColor={prof?.signatureColor}
-                        size={20}
-                      />
-                      <span>{peer}</span>
-                    </span>
-                  );
-                })()
-              ) : (
-                <>
-                  <span className={`w-2 h-2 rounded-full ${statusDotColor(thread.chat_status)}`} />
-                  <span className="font-mono font-bold text-xs">{thread.plate_number}</span>
-                </>
-              )}
-              {thread.ticket_type !== "TEAM_CHAT" && (
-                <span
-                  className={`text-[11px] truncate max-w-[90px] ${
-                    hasUnread ? "text-blue-100" : "text-slate-500"
-                  }`}
-                >
-                  {thread.service_label}
-                </span>
-              )}
-              {hasUnread && (
-                <span className="px-1.5 py-0.5 rounded-full bg-white text-blue-700 text-[10px] font-black leading-none">
-                  {unreadCount}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closeTab(tab.id);
-                }}
-                className={`p-0.5 rounded ${hasUnread ? "hover:bg-white/20" : "hover:bg-slate-200 text-slate-500"}`}
-                title="Fermer l'onglet"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          );
-        }
 
         const bcForm = getBcForm(thread);
         const isTeamChat = thread.ticket_type === "TEAM_CHAT";
@@ -1161,14 +1228,16 @@ export default function FloatingTicketChatDock({
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => closeTab(tab.id)}
-                  title="Fermer"
-                  className={`p-1 rounded-lg ${hasUnread ? "hover:bg-white/20" : "hover:bg-slate-100 text-slate-600"}`}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                {groupChatsUnderBlueIcon && (
+                  <button
+                    type="button"
+                    onClick={() => closeTab(tab.id)}
+                    title="Fermer"
+                    className={`p-1 rounded-lg ${hasUnread ? "hover:bg-white/20" : "hover:bg-slate-100 text-slate-600"}`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1647,79 +1716,175 @@ export default function FloatingTicketChatDock({
           </div>
         );
       })}
+      </div>
 
-      {/* Rightmost Messenger Launcher + Active Conversations Tray */}
+      {/* Rightmost Controls: Salma keeps the grouped blue "Ticket Chat" icon; all other agents get compact quick actions */}
       {!hideLauncherWhenOnFullPage && (
-        <div className="pointer-events-auto relative flex flex-col items-end">
-          {isTrayOpen && (
-            <div className="mb-2 w-[300px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
-              <div className="px-3.5 py-2.5 bg-slate-900 text-white flex items-center justify-between gap-2">
-                <span className="text-xs font-bold">Messenger ({openCount} actif)</span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !soundMuted;
-                      setSoundMuted(next);
-                      setChatSoundMuted(next);
-                      if (!next) playMessageNotificationSound();
-                    }}
-                    title={soundMuted ? "Activer le son des messages" : "Couper le son"}
-                    className="p-1 rounded hover:bg-white/15"
-                  >
-                    {soundMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-300" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-300" />}
-                  </button>
-                  {notifPermission !== "granted" && notifPermission !== "unsupported" && (
+        groupChatsUnderBlueIcon ? (
+          <div className="pointer-events-auto relative flex flex-col items-end shrink-0">
+            {isTrayOpen && (
+              <div className="mb-2 w-[300px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+                <div className="px-3.5 py-2.5 bg-slate-900 text-white flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">Messenger ({openCount} actif)</span>
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={async () => {
-                        const perm = await requestDesktopNotificationPermission();
-                        setNotifPermission(perm);
-                        if (perm === "granted") {
-                          playMessageNotificationSound();
-                          showToast("Notifications bureau activées !");
-                        }
+                      onClick={() => {
+                        const next = !soundMuted;
+                        setSoundMuted(next);
+                        setChatSoundMuted(next);
+                        if (!next) playMessageNotificationSound();
                       }}
-                      title="Activer les notifications sur l'ordinateur"
-                      className="px-1.5 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-bold inline-flex items-center gap-1"
+                      title={soundMuted ? "Activer le son des messages" : "Couper le son"}
+                      className="p-1 rounded hover:bg-white/15"
                     >
-                      <Bell className="w-3 h-3" /> Notifs
+                      {soundMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-300" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-300" />}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsTrayOpen(false);
-                      setShowNewTicketModal(true);
-                    }}
-                    className="px-2 py-0.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-white text-[10px] font-bold inline-flex items-center gap-0.5"
-                    title="Créer un nouveau Ticket Chat"
-                  >
-                    <Plus className="w-3 h-3" /> Ticket
-                  </button>
-                  {isStrictAdmin && (
+                    {notifPermission !== "granted" && notifPermission !== "unsupported" && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const perm = await requestDesktopNotificationPermission();
+                          setNotifPermission(perm);
+                          if (perm === "granted") {
+                            playMessageNotificationSound();
+                            showToast("Notifications bureau activées !");
+                          }
+                        }}
+                        title="Activer les notifications sur l'ordinateur"
+                        className="px-1.5 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-bold inline-flex items-center gap-1"
+                      >
+                        <Bell className="w-3 h-3" /> Notifs
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setShowTeamPicker((prev) => !prev)}
-                      className="px-2 py-0.5 rounded-md bg-indigo-500 hover:bg-indigo-400 text-white text-[10px] font-bold"
+                      onClick={() => {
+                        setIsTrayOpen(false);
+                        setShowNewTicketModal(true);
+                      }}
+                      className="px-2 py-0.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-white text-[10px] font-bold inline-flex items-center gap-0.5"
+                      title="Créer un nouveau Ticket Chat"
                     >
-                      {showTeamPicker ? "Retour" : "+ Équipe"}
+                      <Plus className="w-3 h-3" /> Ticket
                     </button>
-                  )}
+                    {isStrictAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setShowTeamPicker((prev) => !prev)}
+                        className="px-2 py-0.5 rounded-md bg-indigo-500 hover:bg-indigo-400 text-white text-[10px] font-bold"
+                      >
+                        {showTeamPicker ? "Retour" : "+ Équipe"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIsTrayOpen(false)}
+                      className="p-0.5 rounded hover:bg-white/15"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                {isStrictAdmin && showTeamPicker ? (
+                  <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100">
+                    <div className="px-3 py-2 bg-indigo-50 text-[11px] font-bold text-indigo-900">
+                      Choisir un membre de l&apos;équipe
+                    </div>
+                    {teamMembers.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-400">Chargement de l&apos;équipe...</div>
+                    ) : (
+                      teamMembers.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          disabled={creatingTeamChat}
+                          onClick={() => handleStartTeamChat(m)}
+                          className="w-full text-left px-3 py-2.5 hover:bg-indigo-50 transition flex items-center justify-between gap-2 disabled:opacity-50"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-900 truncate">{m.name}</div>
+                            <div className="text-[10px] text-slate-500 truncate">{m.email}</div>
+                          </div>
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                            {m.role}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                ) : (
+                  <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100">
+                    {activeThreads.length === 0 ? (
+                      <div className="p-5 text-center text-xs text-slate-400">
+                        Aucune discussion active.
+                      </div>
+                    ) : (
+                      activeThreads.slice(0, 15).map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => openChatTab(t.id)}
+                          className="w-full text-left px-3 py-2.5 hover:bg-indigo-50/60 transition flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${statusDotColor(
+                                  t.chat_status
+                                )}`}
+                              />
+                              <span className="font-mono font-bold text-xs text-slate-900 truncate">
+                                {t.ticket_type === "TEAM_CHAT"
+                                  ? `💬 ${getTeamChatPeerName(t, userEmailLower)}`
+                                  : `${t.plate_number} · ${t.service_label}`}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {t.ticket_type === "TEAM_CHAT" ? "Discussion directe" : t.driver_name}
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-bold text-slate-500 shrink-0">
+                            {t.chat_status}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsTrayOpen((prev) => !prev)}
+              className="mb-3 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-xl border border-indigo-400/40 text-xs font-bold transition cursor-pointer"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>Ticket Chat</span>
+              {openCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-white text-indigo-700 text-[10px] font-black">
+                  {openCount}
+                </span>
+              )}
+            </button>
+          </div>
+        ) : (
+          <div className="pointer-events-auto relative flex flex-col items-end shrink-0">
+            {isStrictAdmin && showTeamPicker && (
+              <div className="mb-2 w-[300px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+                <div className="px-3.5 py-2.5 bg-indigo-50 text-[11px] font-bold text-indigo-900 flex items-center justify-between gap-2 border-b border-indigo-100">
+                  <span>Choisir un membre de l&apos;équipe</span>
                   <button
                     type="button"
-                    onClick={() => setIsTrayOpen(false)}
-                    className="p-0.5 rounded hover:bg-white/15"
+                    onClick={() => setShowTeamPicker(false)}
+                    className="p-0.5 rounded hover:bg-indigo-100 text-indigo-700"
+                    title="Fermer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              </div>
-              {isStrictAdmin && showTeamPicker ? (
                 <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100">
-                  <div className="px-3 py-2 bg-indigo-50 text-[11px] font-bold text-indigo-900">
-                    Choisir un membre de l&apos;équipe
-                  </div>
                   {teamMembers.length === 0 ? (
                     <div className="p-4 text-center text-xs text-slate-400">Chargement de l&apos;équipe...</div>
                   ) : (
@@ -1742,62 +1907,66 @@ export default function FloatingTicketChatDock({
                     ))
                   )}
                 </div>
-              ) : (
-                <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100">
-                  {activeThreads.length === 0 ? (
-                    <div className="p-5 text-center text-xs text-slate-400">
-                      Aucune discussion active.
-                    </div>
-                  ) : (
-                    activeThreads.slice(0, 15).map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => openChatTab(t.id)}
-                        className="w-full text-left px-3 py-2.5 hover:bg-indigo-50/60 transition flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${statusDotColor(
-                                t.chat_status
-                              )}`}
-                            />
-                            <span className="font-mono font-bold text-xs text-slate-900 truncate">
-                              {t.ticket_type === "TEAM_CHAT"
-                                ? `💬 ${getTeamChatPeerName(t, userEmailLower)}`
-                                : `${t.plate_number} · ${t.service_label}`}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                            {t.ticket_type === "TEAM_CHAT" ? "Discussion directe" : t.driver_name}
-                          </div>
-                        </div>
-                        <span className="text-[10px] font-bold text-slate-500 shrink-0">
-                          {t.chat_status}
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </div>
+              </div>
+            )}
+
+            <div className="mb-3 inline-flex items-center gap-1.5 px-2.5 py-2 rounded-full bg-slate-900/95 text-white shadow-xl border border-slate-700/80">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !soundMuted;
+                  setSoundMuted(next);
+                  setChatSoundMuted(next);
+                  if (!next) playMessageNotificationSound();
+                }}
+                title={soundMuted ? "Activer le son des messages" : "Couper le son"}
+                className="p-1.5 rounded-full hover:bg-white/15 cursor-pointer transition"
+              >
+                {soundMuted ? (
+                  <VolumeX className="w-3.5 h-3.5 text-rose-300" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5 text-emerald-300" />
+                )}
+              </button>
+              {notifPermission !== "granted" && notifPermission !== "unsupported" && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const perm = await requestDesktopNotificationPermission();
+                    setNotifPermission(perm);
+                    if (perm === "granted") {
+                      playMessageNotificationSound();
+                      showToast("Notifications bureau activées !");
+                    }
+                  }}
+                  title="Activer les notifications sur l'ordinateur"
+                  className="px-2 py-1 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                >
+                  <Bell className="w-3 h-3" /> Notifs
+                </button>
+              )}
+              {isFleetRole && (
+                <button
+                  type="button"
+                  onClick={() => setShowNewTicketModal(true)}
+                  className="px-2.5 py-1 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer transition"
+                  title="Créer un nouveau Ticket Chat"
+                >
+                  <Plus className="w-3 h-3" /> Ticket
+                </button>
+              )}
+              {isStrictAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setShowTeamPicker((prev) => !prev)}
+                  className="px-2.5 py-1 rounded-full bg-indigo-500 hover:bg-indigo-400 text-white text-[10px] font-bold cursor-pointer transition"
+                >
+                  {showTeamPicker ? "Fermer" : "+ Équipe"}
+                </button>
               )}
             </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setIsTrayOpen((prev) => !prev)}
-            className="mb-3 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-xl border border-indigo-400/40 text-xs font-bold transition cursor-pointer"
-          >
-            <MessageCircle className="w-4 h-4" />
-            <span>Ticket Chat</span>
-            {openCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-white text-indigo-700 text-[10px] font-black">
-                {openCount}
-              </span>
-            )}
-          </button>
-        </div>
+          </div>
+        )
       )}
       <NewTicketChatModal
         isOpen={showNewTicketModal}
