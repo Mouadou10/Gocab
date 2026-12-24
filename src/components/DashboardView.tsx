@@ -95,6 +95,28 @@ interface FinancialSummary {
   assigned_vehicles_in_period: number;
   assigned_from_crm_in_period?: number;
   assigned_from_csv_in_period?: number;
+  assigned_vehicles_breakdown?: {
+    new_car_first_time: number;
+    garage_return: number;
+    old_car_driver_change: number;
+  };
+  assigned_vehicles_details?: {
+    id: string;
+    source: "CRM" | "CSV";
+    category: "NEW_CAR_FIRST_TIME" | "GARAGE_RETURN" | "OLD_CAR_DRIVER_CHANGE";
+    reason_code: "CSV_NEW" | "NEW_DELIVERED" | "GARAGE_STATUS" | "GARAGE_TICKET" | "DRIVER_SWAP" | "FLEET_REASSIGN";
+    driver_name: string;
+    driver_phone: string;
+    plate_number: string;
+    make_model: string;
+    fleet_manager: string;
+    assigned_at: string;
+    previous_driver_name: string | null;
+    previous_status: string | null;
+    ticket_type: string | null;
+    ticket_resolved_at: string | null;
+    vehicle_created_at: string | null;
+  }[];
   preorders_in_period: number;
   converted_from_attended_in_period?: number;
   acquisition_funnel?: {
@@ -305,6 +327,35 @@ export default function DashboardView() {
   const [directWhatsAppTarget, setDirectWhatsAppTarget] = useState<WhatsAppDirectTarget | null>(null);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
   const [showFiredLossModal, setShowFiredLossModal] = useState(false);
+  const [showAssignedModal, setShowAssignedModal] = useState(false);
+  const [assignedCategoryFilter, setAssignedCategoryFilter] = useState<
+    "ALL" | "NEW_CAR_FIRST_TIME" | "GARAGE_RETURN" | "OLD_CAR_DRIVER_CHANGE"
+  >("ALL");
+
+  const assignedDetailsAll = summary?.assigned_vehicles_details ?? [];
+  const assignedBreakdown = summary?.assigned_vehicles_breakdown ?? {
+    new_car_first_time: 0,
+    garage_return: 0,
+    old_car_driver_change: 0,
+  };
+  const assignedFilteredList = useMemo(() => {
+    if (assignedCategoryFilter === "ALL") return assignedDetailsAll;
+    return assignedDetailsAll.filter((i) => i.category === assignedCategoryFilter);
+  }, [assignedDetailsAll, assignedCategoryFilter]);
+
+  const formatAssignedReason = (item: NonNullable<FinancialSummary["assigned_vehicles_details"]>[number]) => {
+    const loc = execLang === "ru" ? "ru-RU" : execLang === "en" ? "en-US" : "fr-FR";
+    const fmtD = (iso?: string | null) =>
+      iso ? new Date(iso).toLocaleDateString(loc) : "—";
+    if (item.reason_code === "CSV_NEW") return ui.reasonNewCsv;
+    if (item.reason_code === "NEW_DELIVERED") return ui.reasonNewDelivered(fmtD(item.vehicle_created_at));
+    if (item.reason_code === "GARAGE_STATUS") return ui.reasonGarageStatus(trExecText(item.previous_status || "", execLang));
+    if (item.reason_code === "GARAGE_TICKET")
+      return ui.reasonGarageTicket(trExecText(item.ticket_type || "Garage", execLang), fmtD(item.ticket_resolved_at));
+    if (item.reason_code === "DRIVER_SWAP" && item.previous_driver_name)
+      return ui.reasonDriverSwap(item.previous_driver_name);
+    return ui.reasonFleetReassign;
+  };
 
   const firedWithDebtList = useMemo(
     () =>
@@ -949,15 +1000,39 @@ export default function DashboardView() {
                 </div>
 
                 <div className="mt-3 grid grid-cols-2 gap-2">
-                  <div className="rounded-2xl bg-slate-50 border border-slate-100 p-2.5">
-                    <span className="text-[11px] font-medium text-slate-500 block">{ui.assignedVehicles}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssignedCategoryFilter("ALL");
+                      setShowAssignedModal(true);
+                    }}
+                    className="rounded-2xl bg-slate-50 hover:bg-emerald-50/60 border border-slate-100 hover:border-emerald-200 p-2.5 text-left transition-all cursor-pointer group"
+                    title={ui.assignedModalTitle}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-medium text-slate-500">{ui.assignedVehicles}</span>
+                      <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 group-hover:bg-emerald-100 px-1.5 py-0.5 rounded-md border border-emerald-200/70 transition-colors">
+                        {ui.detailsShort} →
+                      </span>
+                    </div>
                     <span className="text-base font-black font-mono tabular-nums text-emerald-700">
                       {summary?.assigned_vehicles_in_period ?? 0}
                     </span>
                     <span className="text-[10px] text-slate-400 block">
                       CRM: {summary?.assigned_from_crm_in_period ?? 0} · CSV: {summary?.assigned_from_csv_in_period ?? 0}
                     </span>
-                  </div>
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200/70 tabular-nums">
+                        🆕 {ui.assignedCatNewShort}: {assignedBreakdown.new_car_first_time}
+                      </span>
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200/70 tabular-nums">
+                        🔧 {ui.assignedCatGarageShort}: {assignedBreakdown.garage_return}
+                      </span>
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200/70 tabular-nums">
+                        🔄 {ui.assignedCatSwapShort}: {assignedBreakdown.old_car_driver_change}
+                      </span>
+                    </div>
+                  </button>
                   <div className="rounded-2xl bg-slate-50 border border-slate-100 p-2.5">
                     <span className="text-[11px] font-medium text-slate-500 block">{ui.preorders}</span>
                     <span className="text-base font-black font-mono tabular-nums text-indigo-700">
@@ -2753,6 +2828,189 @@ export default function DashboardView() {
                         </td>
                       </tr>
                     ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Assigned Vehicles Detail Modal */}
+      {showAssignedModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          onClick={() => setShowAssignedModal(false)}
+        >
+          <div
+            className="bg-white rounded-[28px] border border-slate-200 shadow-2xl max-w-5xl w-full max-h-[88vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-5 border-b border-slate-100 flex items-start justify-between gap-4 bg-gradient-to-r from-slate-900 to-[#1E3A5F] text-white">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-300 block">
+                  {ui.assignedModalOverline}
+                </span>
+                <h3 className="text-lg font-black mt-0.5">{ui.assignedModalTitle}</h3>
+                <p className="text-xs text-slate-300 mt-1">{ui.assignedModalSub}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAssignedModal(false)}
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer"
+              >
+                {ui.closeBtn}
+              </button>
+            </div>
+
+            {/* 4 Interactive Category Filter KPI Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-5 bg-slate-50 border-b border-slate-100">
+              <button
+                type="button"
+                onClick={() => setAssignedCategoryFilter("ALL")}
+                className={`rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+                  assignedCategoryFilter === "ALL"
+                    ? "bg-slate-900 text-white border-slate-900 shadow-sm"
+                    : "bg-white hover:bg-slate-100/80 text-slate-900 border-slate-200/80"
+                }`}
+              >
+                <span className={`text-[10px] font-bold uppercase block ${assignedCategoryFilter === "ALL" ? "text-slate-300" : "text-slate-400"}`}>
+                  {ui.assignedFilterAll}
+                </span>
+                <strong className="text-2xl font-black font-mono tabular-nums mt-0.5 block">
+                  {assignedDetailsAll.length}
+                </strong>
+                <span className={`text-[10px] font-semibold ${assignedCategoryFilter === "ALL" ? "text-slate-300" : "text-slate-500"}`}>
+                  CRM: {summary?.assigned_from_crm_in_period ?? 0} · CSV: {summary?.assigned_from_csv_in_period ?? 0}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAssignedCategoryFilter("NEW_CAR_FIRST_TIME")}
+                className={`rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+                  assignedCategoryFilter === "NEW_CAR_FIRST_TIME"
+                    ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                    : "bg-white hover:bg-emerald-50/70 text-emerald-900 border-emerald-200/80"
+                }`}
+              >
+                <span className={`text-[10px] font-bold uppercase block ${assignedCategoryFilter === "NEW_CAR_FIRST_TIME" ? "text-emerald-100" : "text-emerald-600"}`}>
+                  🆕 {ui.assignedCatNewTitle}
+                </span>
+                <strong className="text-2xl font-black font-mono tabular-nums mt-0.5 block">
+                  {assignedBreakdown.new_car_first_time}
+                </strong>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAssignedCategoryFilter("GARAGE_RETURN")}
+                className={`rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+                  assignedCategoryFilter === "GARAGE_RETURN"
+                    ? "bg-amber-500 text-white border-amber-500 shadow-sm"
+                    : "bg-white hover:bg-amber-50/70 text-amber-900 border-amber-200/80"
+                }`}
+              >
+                <span className={`text-[10px] font-bold uppercase block ${assignedCategoryFilter === "GARAGE_RETURN" ? "text-amber-100" : "text-amber-600"}`}>
+                  🔧 {ui.assignedCatGarageTitle}
+                </span>
+                <strong className="text-2xl font-black font-mono tabular-nums mt-0.5 block">
+                  {assignedBreakdown.garage_return}
+                </strong>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAssignedCategoryFilter("OLD_CAR_DRIVER_CHANGE")}
+                className={`rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+                  assignedCategoryFilter === "OLD_CAR_DRIVER_CHANGE"
+                    ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                    : "bg-white hover:bg-indigo-50/70 text-indigo-900 border-indigo-200/80"
+                }`}
+              >
+                <span className={`text-[10px] font-bold uppercase block ${assignedCategoryFilter === "OLD_CAR_DRIVER_CHANGE" ? "text-indigo-100" : "text-indigo-600"}`}>
+                  🔄 {ui.assignedCatSwapTitle}
+                </span>
+                <strong className="text-2xl font-black font-mono tabular-nums mt-0.5 block">
+                  {assignedBreakdown.old_car_driver_change}
+                </strong>
+              </button>
+            </div>
+
+            {/* Detailed Table */}
+            <div className="overflow-auto flex-1 p-5">
+              <table className="w-full text-left text-xs text-slate-700 border border-slate-100 rounded-2xl overflow-hidden">
+                <thead className="bg-slate-50 uppercase text-[10px] tracking-wider text-slate-500 border-b border-slate-200 font-bold sticky top-0">
+                  <tr>
+                    <th className="py-3 px-4">{ui.colAssignDate}</th>
+                    <th className="py-3 px-4">{ui.colDriver}</th>
+                    <th className="py-3 px-4">{ui.colPlate}</th>
+                    <th className="py-3 px-4">{ui.colPortfolio}</th>
+                    <th className="py-3 px-4">{ui.colCategory}</th>
+                    <th className="py-3 px-4">{ui.colSource}</th>
+                    <th className="py-3 px-4">{ui.colAssignDetail}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {assignedFilteredList.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                        {ui.noAssignedEntries}
+                      </td>
+                    </tr>
+                  ) : (
+                    assignedFilteredList.map((item) => {
+                      const loc = execLang === "ru" ? "ru-RU" : execLang === "en" ? "en-US" : "fr-FR";
+                      const badgeCls =
+                        item.category === "NEW_CAR_FIRST_TIME"
+                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                          : item.category === "GARAGE_RETURN"
+                          ? "bg-amber-50 text-amber-800 border-amber-200"
+                          : "bg-indigo-50 text-indigo-800 border-indigo-200";
+                      const badgeLabel =
+                        item.category === "NEW_CAR_FIRST_TIME"
+                          ? `🆕 ${ui.assignedCatNewShort}`
+                          : item.category === "GARAGE_RETURN"
+                          ? `🔧 ${ui.assignedCatGarageShort}`
+                          : `🔄 ${ui.assignedCatSwapShort}`;
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                            {new Date(item.assigned_at).toLocaleDateString(loc)}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-bold text-slate-900">{item.driver_name}</div>
+                            {item.driver_phone && (
+                              <div className="text-[11px] font-mono text-slate-400">{item.driver_phone}</div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            <div className="font-mono font-bold text-slate-800">{item.plate_number}</div>
+                            <div className="text-[10px] text-slate-400">{item.make_model}</div>
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap text-slate-600 font-semibold">
+                            {item.fleet_manager}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeCls}`}>
+                              {badgeLabel}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            <span className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-black border ${
+                              item.source === "CRM"
+                                ? "bg-blue-50 text-blue-700 border-blue-200"
+                                : "bg-slate-100 text-slate-700 border-slate-200"
+                            }`}>
+                              {item.source}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-600">
+                            {formatAssignedReason(item)}
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

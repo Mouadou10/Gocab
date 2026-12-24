@@ -20,7 +20,7 @@ import { prisma } from "@/lib/prisma";
 import { getSyncState } from "@/lib/sync";
 import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
 import { getMoroccanWorkingDays } from "@/lib/moroccoCalendar";
-import { resolveVehicleFleetManager } from "@/lib/fleet-managers";
+import { resolveVehicleFleetManager, resolveVehicleFleetManagerDisplay } from "@/lib/fleet-managers";
 import { getTargetsForRange, parseTargetHistory, getTargetForDate } from "@/lib/target-history";
 import { computeWeeklyCollectionMetrics } from "@/lib/collection-logic";
 
@@ -94,7 +94,7 @@ export async function GET(request: NextRequest) {
     const dateFilter = { gte: startDate, lte: endDate };
 
     const syncState = await getSyncState();
-    const cacheKey = `${startDate.toISOString()}|${endDate.toISOString()}|${periodPreset}`;
+    const cacheKey = `${startDate.toISOString()}|${endDate.toISOString()}|${periodPreset}|v2`;
     if (!gFinReportCache.__finReportCache) {
       gFinReportCache.__finReportCache = new Map();
     }
@@ -196,6 +196,7 @@ export async function GET(request: NextRequest) {
           started_at: true,
           created_at: true,
           resolved_at: true,
+          updated_at: true,
         },
       }),
       prisma.fieldInspectionNew.findMany({
@@ -524,6 +525,253 @@ export async function GET(request: NextRequest) {
     const assignedFromCrmCount = assignedLeadsInPeriod.length;
     const assignedFromCsvCount = csvAssignedDriversInPeriod.length;
     const totalAssignedVehiclesInPeriod = assignedFromCrmCount + assignedFromCsvCount;
+
+    // 3-way operational classification of Assigned Vehicles:
+    // 1) NEW_CAR_FIRST_TIME     (brand new vehicle assigned for the first time)
+    // 2) GARAGE_RETURN          (vehicle returning from garage / maintenance / accident / police)
+    // 3) OLD_CAR_DRIVER_CHANGE  (existing vehicle swapped to a different driver)
+    const tokenSortedPersonKey = (s?: string | null) =>
+      (s || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, " ")
+        .split(/\s+/)
+        .filter(Boolean)
+        .sort()
+        .join(" ");
+    const last9PhoneKey = (s?: string | null) => (s || "").replace(/\D/g, "").slice(-9);
+
+    const resolvedGarageTicketsByVehicle = new Map<string, typeof tickets>();
+    for (const t of tickets) {
+      if (t.status !== "RESOLVED") continue;
+      const tt = (t.ticket_type || "").toLowerCase();
+      if (tt.includes("recovery") || tt.includes("clé") || tt.includes("cle") || tt.includes("key")) {
+        continue;
+      }
+      const list = resolvedGarageTicketsByVehicle.get(t.vehicle_id) || [];
+      list.push(t);
+      resolvedGarageTicketsByVehicle.set(t.vehicle_id, list);
+    }
+
+    const isGarageLikeStatus = (st?: string | null) => {
+      const s = (st || "").toLowerCase();
+      return (
+        s.includes("repair") ||
+        s.includes("maint") ||
+        s.includes("garage") ||
+        s.includes("accident") ||
+        s.includes("police") ||
+        s.includes("impound")
+      );
+    };
+
+    const matchVehicleForDriver = (driverName: string, driverPhone?: string | null, plateHint?: string | null, entityId?: string | null) => {
+      if (entityId) {
+        const byId = vehicles.find((v) => v.id === entityId);
+        if (byId) return byId;
+      }
+      if (plateHint) {
+        const pk = normPersonKey(plateHint);
+        const byPlate = vehicles.find((v) => normPersonKey(v.plate_number) === pk);
+        if (byPlate) return byPlate;
+      }
+      const pKey = last9PhoneKey(driverPhone);
+      const tKey = tokenSortedPersonKey(driverName);
+      const rKey = normPersonKey(driverName);
+      const activeFirst = [
+        ...vehicles.filter((v) => v.status === "Actif"),
+        ...vehicles.filter((v) => v.status !== "Actif"),
+      ];
+      return (
+        activeFirst.find((v) => {
+          const vp = last9PhoneKey(v.assigned_driver_phone);
+          if (pKey && vp && pKey === vp) return true;
+          if (tKey && tokenSortedPersonKey(v.assigned_driver_name) === tKey) return true;
+          if (rKey && normPersonKey(v.assigned_driver_name) === rKey) return true;
+          return false;
+        }) || null
+      );
+    };
+
+    type AssignedCategory = "NEW_CAR_FIRST_TIME" | "GARAGE_RETURN" | "OLD_CAR_DRIVER_CHANGE";
+    interface AssignedVehicleDetailItem {
+      id: string;
+      source: "CRM" | "CSV";
+      category: AssignedCategory;
+      reason_code: "CSV_NEW" | "NEW_DELIVERED" | "GARAGE_STATUS" | "GARAGE_TICKET" | "DRIVER_SWAP" | "FLEET_REASSIGN";
+      driver_name: string;
+      driver_phone: string;
+      plate_number: string;
+      make_model: string;
+      fleet_manager: string;
+      assigned_at: string;
+      previous_driver_name: string | null;
+      previous_status: string | null;
+      ticket_type: string | null;
+      ticket_resolved_at: string | null;
+      vehicle_created_at: string | null;
+    }
+
+    const classifyAssignment = (args: {
+      driverName: string;
+      assignedDate: Date;
+      vehicle: typeof vehicles[number] | null;
+      auditParsed?: any | null;
+    }): Pick<
+      AssignedVehicleDetailItem,
+      "category" | "reason_code" | "previous_driver_name" | "previous_status" | "ticket_type" | "ticket_resolved_at" | "vehicle_created_at"
+    > => {
+      const { driverName, assignedDate, vehicle, auditParsed } = args;
+      const drvToken = tokenSortedPersonKey(driverName);
+      const prevDrv = (auditParsed?.previous_driver_name || vehicle?.historical_driver_name || null) as string | null;
+      const prevToken = tokenSortedPersonKey(prevDrv);
+      const prevStatus = (auditParsed?.previous_status || null) as string | null;
+      const vCreatedIso = vehicle?.created_at ? vehicle.created_at.toISOString() : null;
+
+      if (auditParsed?.source === "CSV_NEW_VEHICLE") {
+        return {
+          category: "NEW_CAR_FIRST_TIME",
+          reason_code: "CSV_NEW",
+          previous_driver_name: null,
+          previous_status: null,
+          ticket_type: null,
+          ticket_resolved_at: null,
+          vehicle_created_at: vCreatedIso,
+        };
+      }
+
+      if (isGarageLikeStatus(prevStatus)) {
+        return {
+          category: "GARAGE_RETURN",
+          reason_code: "GARAGE_STATUS",
+          previous_driver_name: prevDrv,
+          previous_status: prevStatus,
+          ticket_type: null,
+          ticket_resolved_at: null,
+          vehicle_created_at: vCreatedIso,
+        };
+      }
+
+      if (vehicle) {
+        const vTickets = resolvedGarageTicketsByVehicle.get(vehicle.id) || [];
+        const matchedTicket = vTickets
+          .map((t) => ({ t, ts: t.resolved_at || t.updated_at }))
+          .filter(({ ts }) => {
+            const diffDays = (assignedDate.getTime() - ts.getTime()) / (1000 * 60 * 60 * 24);
+            return diffDays >= -1 && diffDays <= 14;
+          })
+          .sort((a, b) => b.ts.getTime() - a.ts.getTime())[0];
+
+        if (matchedTicket) {
+          return {
+            category: "GARAGE_RETURN",
+            reason_code: "GARAGE_TICKET",
+            previous_driver_name: prevDrv,
+            previous_status: prevStatus,
+            ticket_type: matchedTicket.t.ticket_type,
+            ticket_resolved_at: matchedTicket.ts.toISOString(),
+            vehicle_created_at: vCreatedIso,
+          };
+        }
+
+        const hasDifferentPrev = Boolean(prevToken) && prevToken !== drvToken;
+        const ageDays = Math.abs(assignedDate.getTime() - vehicle.created_at.getTime()) / (1000 * 60 * 60 * 24);
+        if (!hasDifferentPrev && ageDays <= 14) {
+          return {
+            category: "NEW_CAR_FIRST_TIME",
+            reason_code: "NEW_DELIVERED",
+            previous_driver_name: null,
+            previous_status: prevStatus,
+            ticket_type: null,
+            ticket_resolved_at: null,
+            vehicle_created_at: vCreatedIso,
+          };
+        }
+        if (hasDifferentPrev) {
+          return {
+            category: "OLD_CAR_DRIVER_CHANGE",
+            reason_code: "DRIVER_SWAP",
+            previous_driver_name: prevDrv,
+            previous_status: prevStatus,
+            ticket_type: null,
+            ticket_resolved_at: null,
+            vehicle_created_at: vCreatedIso,
+          };
+        }
+      }
+
+      return {
+        category: "OLD_CAR_DRIVER_CHANGE",
+        reason_code: "FLEET_REASSIGN",
+        previous_driver_name: prevDrv,
+        previous_status: prevStatus,
+        ticket_type: null,
+        ticket_resolved_at: null,
+        vehicle_created_at: vCreatedIso,
+      };
+    };
+
+    const assignedVehiclesDetails: AssignedVehicleDetailItem[] = [];
+    for (const al of assignedLeadsInPeriod) {
+      const assignedDate = new Date(al.status_changed_at || al.reminder_date || al.created_at);
+      const matchedVehicle = matchVehicleForDriver(al.raw_name, al.sanitized_phone);
+      const cls = classifyAssignment({
+        driverName: al.raw_name,
+        assignedDate,
+        vehicle: matchedVehicle,
+      });
+      assignedVehiclesDetails.push({
+        id: `crm-${al.id}`,
+        source: "CRM",
+        driver_name: al.raw_name,
+        driver_phone: al.sanitized_phone || "",
+        plate_number: matchedVehicle?.plate_number || "—",
+        make_model: matchedVehicle?.make_model || "—",
+        fleet_manager: matchedVehicle ? resolveVehicleFleetManagerDisplay(matchedVehicle) : "—",
+        assigned_at: assignedDate.toISOString(),
+        ...cls,
+      });
+    }
+
+    const detailSeenCsvKeys = new Set<string>(
+      assignedLeadsInPeriod.map((al) => normPersonKey(al.raw_name) || al.sanitized_phone || al.id).filter(Boolean)
+    );
+    for (const log of vehicleAssignmentLogs) {
+      try {
+        const parsed = JSON.parse(log.changes || "{}");
+        const dName = String(parsed.driver_name || "").trim();
+        const k = normPersonKey(dName);
+        if (!k || detailSeenCsvKeys.has(k)) continue;
+        detailSeenCsvKeys.add(k);
+        const matchedVehicle = matchVehicleForDriver(dName, null, parsed.plate_number, log.entity_id);
+        const cls = classifyAssignment({
+          driverName: dName,
+          assignedDate: log.created_at,
+          vehicle: matchedVehicle,
+          auditParsed: parsed,
+        });
+        assignedVehiclesDetails.push({
+          id: `csv-${log.id}`,
+          source: "CSV",
+          driver_name: dName,
+          driver_phone: matchedVehicle?.assigned_driver_phone || "",
+          plate_number: String(parsed.plate_number || matchedVehicle?.plate_number || "—"),
+          make_model: matchedVehicle?.make_model || "—",
+          fleet_manager: matchedVehicle ? resolveVehicleFleetManagerDisplay(matchedVehicle) : "—",
+          assigned_at: log.created_at.toISOString(),
+          ...cls,
+        });
+      } catch {}
+    }
+
+    assignedVehiclesDetails.sort(
+      (a, b) => new Date(b.assigned_at).getTime() - new Date(a.assigned_at).getTime()
+    );
+
+    const assignedBreakdown = {
+      new_car_first_time: assignedVehiclesDetails.filter((i) => i.category === "NEW_CAR_FIRST_TIME").length,
+      garage_return: assignedVehiclesDetails.filter((i) => i.category === "GARAGE_RETURN").length,
+      old_car_driver_change: assignedVehiclesDetails.filter((i) => i.category === "OLD_CAR_DRIVER_CHANGE").length,
+    };
 
     const preorderAmountInPeriodMAD = preorderLeadsInPeriod.reduce(
       (sum, l) => sum + (Number(l.preorder_amount) || 0),
@@ -1606,6 +1854,8 @@ export async function GET(request: NextRequest) {
         assigned_vehicles_in_period: totalAssignedVehiclesInPeriod,
         assigned_from_crm_in_period: assignedFromCrmCount,
         assigned_from_csv_in_period: assignedFromCsvCount,
+        assigned_vehicles_breakdown: assignedBreakdown,
+        assigned_vehicles_details: assignedVehiclesDetails,
         preorders_in_period: preorderLeadsInPeriod.length,
         assigned_and_preorders_in_period: totalAssignedAndPreordersInPeriod,
         preorder_amount_in_period_mad: preorderAmountInPeriodMAD,
