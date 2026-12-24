@@ -2062,7 +2062,7 @@ export default function FleetPerformanceView({
               {(activeKPIs.positiveCollected > 0 || (summary?.positiveStartBalanceMAD ?? 0) > 0) && (
                 <div className="pt-2 mt-1.5 border-t border-gray-100 space-y-1 text-2xs">
                   <div className="flex items-center justify-between">
-                    <span className="text-gray-500">Solde positif (≥ +1, à part) :</span>
+                    <span className="text-gray-500">Solde positif (≥ +1 &amp; nouveaux 1 800) :</span>
                     <span className="font-bold font-mono text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded-md">
                       +{activeKPIs.positiveCollected.toLocaleString()} MAD
                     </span>

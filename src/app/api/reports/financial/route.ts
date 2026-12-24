@@ -22,7 +22,7 @@ import { getActiveRedFlagsLookup } from "@/lib/services/redFlagService";
 import { getMoroccanWorkingDays } from "@/lib/moroccoCalendar";
 import { resolveVehicleFleetManager, resolveVehicleFleetManagerDisplay } from "@/lib/fleet-managers";
 import { getTargetsForRange, parseTargetHistory, getTargetForDate } from "@/lib/target-history";
-import { computeWeeklyCollectionMetrics } from "@/lib/collection-logic";
+import { computeWeeklyCollectionMetrics, toUtcDateKey } from "@/lib/collection-logic";
 
 export const dynamic = "force-dynamic";
 
@@ -94,7 +94,7 @@ export async function GET(request: NextRequest) {
     const dateFilter = { gte: startDate, lte: endDate };
 
     const syncState = await getSyncState();
-    const cacheKey = `${startDate.toISOString()}|${endDate.toISOString()}|${periodPreset}|v3`;
+    const cacheKey = `${startDate.toISOString()}|${endDate.toISOString()}|${periodPreset}|v4`;
     if (!gFinReportCache.__finReportCache) {
       gFinReportCache.__finReportCache = new Map();
     }
@@ -123,6 +123,7 @@ export async function GET(request: NextRequest) {
       targetHistoryRecord,
       redFlagsLookup,
       vehicleAssignmentLogs,
+      firstLedgerGroups,
     ] = await Promise.all([
       prisma.vehicle.findMany({
         where: { is_archived: false },
@@ -241,6 +242,7 @@ export async function GET(request: NextRequest) {
           morningBalance: true,
           eveningBalance: true,
           calculatedDelta: true,
+          notes: true,
         },
       }),
       prisma.setting.findUnique({ where: { key: "department_weekly_targets" } }),
@@ -259,7 +261,18 @@ export async function GET(request: NextRequest) {
           created_at: true,
         },
       }),
+      prisma.paymentLedger.groupBy({
+        by: ["driverId"],
+        _min: { paymentDate: true },
+      }),
     ]);
+
+    const firstLedgerDateByDriverId = new Map<string, string>();
+    for (const grp of firstLedgerGroups) {
+      if (grp._min?.paymentDate) {
+        firstLedgerDateByDriverId.set(grp.driverId, toUtcDateKey(grp._min.paymentDate));
+      }
+    }
 
     // Parse custom department targets & date-effective daily target history
     let customTargets: any = {};
@@ -1170,7 +1183,14 @@ export async function GET(request: NextRequest) {
 
     // Period Collection Performance (Monday CSV baseline + 300 MAD/day daily plan, excluding mid-week 1800 MAD new drivers)
     const driversByIdForCol = new Map(
-      drivers.map((d) => [d.id, { id: d.id, contractType: d.contractType }])
+      drivers.map((d) => [
+        d.id,
+        {
+          id: d.id,
+          contractType: d.contractType,
+          firstLedgerDateKey: firstLedgerDateByDriverId.get(d.id) || null,
+        },
+      ])
     );
     const isMultiDayCollectionRange = startDate.toISOString().split("T")[0] !== endDate.toISOString().split("T")[0];
     const globalColMetrics = computeWeeklyCollectionMetrics({

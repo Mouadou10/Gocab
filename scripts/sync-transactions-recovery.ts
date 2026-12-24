@@ -71,7 +71,7 @@ async function main() {
       continue;
     }
 
-    if (cat !== "cashin" || /bail/i.test(lbl)) {
+    if (cat !== "cashin" || /bail|caution/i.test(lbl)) {
       nonCashin.push({ driver: ledger.driver.fullName, amt, cat });
       continue;
     }

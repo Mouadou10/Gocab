@@ -4,7 +4,7 @@ import { getSyncState } from "@/lib/sync";
 import { getMoroccanWorkingDays, getWorkingDaysInFullMonth } from "@/lib/moroccoCalendar";
 import { getTargetsForRange, parseTargetHistory, getTargetForDate } from "@/lib/target-history";
 import { resolveVehicleFleetManager } from "@/lib/fleet-managers";
-import { computeWeeklyCollectionMetrics } from "@/lib/collection-logic";
+import { computeWeeklyCollectionMetrics, toUtcDateKey } from "@/lib/collection-logic";
 
 export const dynamic = "force-dynamic";
 
@@ -804,6 +804,7 @@ export async function GET(request: NextRequest) {
       allRepairReminders,
       periodLeadActivityLogs,
       resolvedGarageTickets,
+      firstLedgerGroups,
     ] = await Promise.all([
       prisma.vehicle.findMany({
         where: { is_archived: false },
@@ -958,7 +959,18 @@ export async function GET(request: NextRequest) {
           },
         })
         .catch(() => []),
+      prisma.paymentLedger.groupBy({
+        by: ["driverId"],
+        _min: { paymentDate: true },
+      }),
     ]);
+
+    const firstLedgerDateByDriverId = new Map<string, string>();
+    for (const grp of firstLedgerGroups) {
+      if (grp._min?.paymentDate) {
+        firstLedgerDateByDriverId.set(grp.driverId, toUtcDateKey(grp._min.paymentDate));
+      }
+    }
 
     // Map vehicles to assigned Fleet Performance Manager ("aziz" vs "mehdi", Mehdi has dedicated locked portfolio)
     const vehicleCollectorMap = new Map<string, string>();
@@ -1063,6 +1075,7 @@ export async function GET(request: NextRequest) {
             {
               id: r.driver.id,
               contractType: r.driver.contractType,
+              firstLedgerDateKey: firstLedgerDateByDriverId.get(r.driver.id) || null,
             },
           ])
       );

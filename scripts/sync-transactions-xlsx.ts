@@ -148,10 +148,10 @@ async function main() {
     };
 
     if (type === "credit") {
-      if (cat === "cashin" && !/bail/i.test(lbl)) {
+      if (cat === "cashin" && !/bail|caution/i.test(lbl)) {
         entry.cashinMAD += amt;
         entry.cashinCount += 1;
-      } else if (cat === "bail_payment" || /bail/i.test(lbl)) {
+      } else if (cat === "bail_payment" || /bail|caution/i.test(lbl)) {
         entry.bailMAD += amt;
       }
     } else if (type === "debit" && RENT_DEBIT_CATS.has(cat)) {

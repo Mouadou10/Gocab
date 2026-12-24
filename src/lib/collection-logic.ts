@@ -55,14 +55,42 @@ export interface LedgerRowLike {
 export interface DriverLike {
   id: string;
   contractType?: string | null;
+  firstLedgerDateKey?: string | null;
+}
+
+export function isNewDriver1800Advance(
+  row: LedgerRowLike,
+  delta: number,
+  firstLedgerDateKey?: string | null
+): boolean {
+  const hasMb = row.morningBalance !== null && row.morningBalance !== undefined;
+  if (!hasMb || Number(row.morningBalance) !== 0) return false;
+  if (delta < 1800) return false;
+
+  const notes = (row.notes || "").trim();
+  if (isTransactionVerifiedRow(row)) {
+    const hasRentDebit = /loyer\s*=/i.test(notes);
+    const hasCaution = /caution\s*=/i.test(notes);
+    if (!hasRentDebit || hasCaution) return true;
+  }
+
+  if (firstLedgerDateKey) {
+    const rowDateKey = toUtcDateKey(row.paymentDate);
+    if (rowDateKey === firstLedgerDateKey && Number(row.eveningBalance ?? 0) >= 1800) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export function computeDriverRangeTargetAndCollection<T extends LedgerRowLike>(params: {
   rows: T[];
   contractType?: string | null;
   isMultiDay: boolean;
+  firstLedgerDateKey?: string | null;
 }) {
-  const { rows, contractType, isMultiDay } = params;
+  const { rows, contractType, isMultiDay, firstLedgerDateKey } = params;
   const contract = (contractType || "DAILY").toUpperCase();
 
   if (rows.length === 0) {
@@ -104,6 +132,16 @@ export function computeDriverRangeTargetAndCollection<T extends LedgerRowLike>(p
         targetMAD: 0,
         mainCollectedMAD: 0,
         positiveStartBalanceMAD: mb,
+        positiveStartCollectedMAD: delta,
+        hasPositiveStart: true,
+      };
+    }
+
+    if (isNewDriver1800Advance(r, delta, firstLedgerDateKey)) {
+      return {
+        targetMAD: 0,
+        mainCollectedMAD: 0,
+        positiveStartBalanceMAD: 0,
         positiveStartCollectedMAD: delta,
         hasPositiveStart: true,
       };
@@ -167,8 +205,9 @@ export function computeDriverRangeTargetAndCollection<T extends LedgerRowLike>(p
 
     // Collection separation:
     // - morningBalance <= 0 (including 0): Main Collection
-    // - morningBalance >= 1 (> 0): Positive-Start Collection (kept apart)
-    if (rowMb > 0) {
+    // - morningBalance >= 1 (> 0) OR new-driver 1,800 MAD onboarding advance: Positive-Start Collection (kept apart)
+    const isNewDriverAdv = isNewDriver1800Advance(r, delta, firstLedgerDateKey);
+    if (rowMb > 0 || isNewDriverAdv) {
       hasPositiveStart = true;
       positiveStartCollectedMAD += delta;
     } else {
@@ -225,6 +264,7 @@ export function computeWeeklyCollectionMetrics<T extends LedgerRowLike>(params: 
       rows,
       contractType: driver?.contractType,
       isMultiDay,
+      firstLedgerDateKey: driver?.firstLedgerDateKey,
     });
     totalTargetMAD += res.targetMAD;
     totalCollectedMAD += res.mainCollectedMAD;

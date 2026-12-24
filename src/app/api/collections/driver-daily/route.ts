@@ -24,6 +24,7 @@ import {
   computeDriverRangeTargetAndCollection,
   computeWeeklyCollectionMetrics,
   isTransactionVerifiedRow,
+  toUtcDateKey,
 } from "@/lib/collection-logic";
 
 const gDriverDailyCache = globalThis as unknown as {
@@ -84,7 +85,7 @@ export async function GET(request: NextRequest) {
     const daysCount = daysInRange.length;
 
     // Single parallel Turso round-trip (eliminates sequential waterfall)
-    const [syncState, allDrivers, rangePayments, allVehicles, allComments, unassignedDebtAgg] =
+    const [syncState, allDrivers, rangePayments, allVehicles, allComments, unassignedDebtAgg, firstLedgerGroups] =
       await Promise.all([
         getSyncState(),
         prisma.driverProfile.findMany({
@@ -136,7 +137,18 @@ export async function GET(request: NextRequest) {
           _sum: { currentArrearsMAD: true },
           _count: { id: true },
         }),
+        prisma.paymentLedger.groupBy({
+          by: ["driverId"],
+          _min: { paymentDate: true },
+        }),
       ]);
+
+    const firstLedgerDateByDriverId = new Map<string, string>();
+    for (const grp of firstLedgerGroups) {
+      if (grp._min?.paymentDate) {
+        firstLedgerDateByDriverId.set(grp.driverId, toUtcDateKey(grp._min.paymentDate));
+      }
+    }
 
     // Check cache again against resolved syncState (in case fastSync was cold)
     if (
@@ -329,6 +341,7 @@ export async function GET(request: NextRequest) {
         rows: driver.payments,
         contractType: contract,
         isMultiDay: isRange,
+        firstLedgerDateKey: firstLedgerDateByDriverId.get(driver.id) || null,
       });
 
       const actualPaidMAD =
