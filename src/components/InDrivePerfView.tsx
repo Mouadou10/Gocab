@@ -19,6 +19,17 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import InDriveIcon from "./icons/InDriveIcon";
+import { useLanguage } from "@/context/LanguageContext";
+import { normalizeExecLang } from "@/lib/executive-i18n";
+import {
+  INDRIVE_PERF_I18N,
+  formatInDriveDate,
+  formatInDriveDecimal,
+  formatInDriveMoney,
+  formatInDriveShortDate,
+  formatInDriveSupply,
+  getInDriveLocale,
+} from "@/lib/indrive-perf-i18n";
 
 interface DailyBreakdownItem {
   dateKey: string;
@@ -166,6 +177,11 @@ function getManagerBadgeClass(mgr: string): string {
 }
 
 export default function InDrivePerfView() {
+  const { language, setLanguage } = useLanguage();
+  const lang = normalizeExecLang(language);
+  const copy = INDRIVE_PERF_I18N[lang];
+  const locale = getInDriveLocale(lang);
+
   const [data, setData] = useState<PerfResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -214,7 +230,7 @@ export default function InDrivePerfView() {
           signal: ctrl.signal,
         });
         const json = await res.json();
-        if (!res.ok) throw new Error(json?.error || "Erreur de chargement");
+        if (!res.ok) throw new Error(json?.error || copy.loadError);
         setData(json);
 
         if (!initializedDatesRef.current && json?.meta?.from && json?.meta?.to) {
@@ -224,12 +240,12 @@ export default function InDrivePerfView() {
         }
       } catch (err: any) {
         if (err?.name === "AbortError") return;
-        setError(err?.message || "Erreur réseau");
+        setError(err?.message || copy.networkError);
       } finally {
         if (!ctrl.signal.aborted) setLoading(false);
       }
     },
-    [fromDate, toDate, selectedManager, statusFilter, searchQuery]
+    [fromDate, toDate, selectedManager, statusFilter, searchQuery, copy.loadError, copy.networkError]
   );
 
   // Initial load & reactive reload when filters change
@@ -284,13 +300,13 @@ export default function InDrivePerfView() {
         body: fd,
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Échec de l'importation");
+      if (!res.ok) throw new Error(json?.error || copy.importFailed);
       toast.success(
-        `${json.syncedRecords} lignes importées (${json.uniqueDrivers} chauffeurs · ${json.dateMin} → ${json.dateMax})`
+        copy.importSuccess(json.syncedRecords, json.uniqueDrivers, json.dateMin, json.dateMax)
       );
       await fetchPerf();
     } catch (err: any) {
-      toast.error(err?.message || "Erreur import inDrive");
+      toast.error(err?.message || copy.importError);
     } finally {
       setIsImporting(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -329,38 +345,20 @@ export default function InDrivePerfView() {
 
   const handleExportCsv = () => {
     if (!sortedDrivers.length) return;
-    const header = [
-      "Chauffeur",
-      "Téléphone",
-      "Matricule",
-      "Véhicule",
-      "Fleet Manager",
-      "Statut GoCab",
-      "Courses (Trips)",
-      "Orders",
-      "Completion %",
-      "Net GMV (MAD)",
-      "Gross GMV (MAD)",
-      "Supply Hours",
-      "Supply Minutes",
-      "Distance (km)",
-      "MAD/Heure",
-      "MAD/km",
-      "Jours Actifs",
-    ];
+    const header = copy.csvHeaders;
     const rows = sortedDrivers.map((d) => [
       `"${d.driverName.replace(/"/g, '""')}"`,
       d.phone,
       d.plateNumber,
       `"${d.vehicleModel.replace(/"/g, '""')}"`,
-      `"${d.fleetManager}"`,
+      `"${(d.fleetManager === "Non assigné" ? copy.unassignedManager : d.fleetManager).replace(/"/g, '""')}"`,
       d.gocabStatus,
       d.trips,
       d.orders,
       d.completionRatePct,
       d.netGmvMad,
       d.gmvMad,
-      d.supplyHoursFormatted,
+      formatInDriveSupply(d.supplyMinutes, lang),
       d.supplyMinutes,
       d.distanceKm,
       d.avgNetGmvPerHour,
@@ -390,10 +388,10 @@ export default function InDrivePerfView() {
   const meta = data?.meta;
 
   const metricConfig: Record<ChartMetric, { label: string; unit: string; color: string; bgActive: string }> = {
-    netGmvMad: { label: "Net GMV", unit: "MAD", color: "bg-emerald-500 hover:bg-emerald-600", bgActive: "bg-emerald-600 text-white" },
-    trips: { label: "Courses", unit: "trips", color: "bg-indigo-500 hover:bg-indigo-600", bgActive: "bg-indigo-600 text-white" },
-    supplyHours: { label: "Supply Hours", unit: "h", color: "bg-sky-500 hover:bg-sky-600", bgActive: "bg-sky-600 text-white" },
-    distanceKm: { label: "Distance", unit: "km", color: "bg-amber-500 hover:bg-amber-600", bgActive: "bg-amber-600 text-white" },
+    netGmvMad: { label: copy.metrics.netGmvMad, unit: "MAD", color: "bg-emerald-500 hover:bg-emerald-600", bgActive: "bg-emerald-600 text-white" },
+    trips: { label: copy.metrics.trips, unit: copy.tripsUnit, color: "bg-indigo-500 hover:bg-indigo-600", bgActive: "bg-indigo-600 text-white" },
+    supplyHours: { label: copy.metrics.supplyHours, unit: copy.hourUnit, color: "bg-sky-500 hover:bg-sky-600", bgActive: "bg-sky-600 text-white" },
+    distanceKm: { label: copy.metrics.distanceKm, unit: copy.kmUnit, color: "bg-amber-500 hover:bg-amber-600", bgActive: "bg-amber-600 text-white" },
   };
 
   const SortHeader = ({ field, label, align = "right" }: { field: SortField; label: string; align?: "left" | "right" }) => {
@@ -425,10 +423,10 @@ export default function InDrivePerfView() {
               <InDriveIcon className="w-10 h-10 shrink-0 rounded-2xl shadow-sm" />
               <div>
                 <h1 className="text-xl font-black text-slate-900 tracking-tight">
-                  inDrive Performance
+                  {copy.title}
                 </h1>
                 <p className="text-xs text-slate-500 font-medium">
-                  Suivi interactif des courses, Net GMV, heures en ligne (Supply Hours) et distance par chauffeur.
+                  {copy.subtitle}
                 </p>
               </div>
             </div>
@@ -437,17 +435,27 @@ export default function InDrivePerfView() {
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200">
                   <Calendar className="w-3 h-3 text-slate-500" />
                   {meta.availableDateMin && meta.availableDateMax
-                    ? `Données disponibles : ${formatFrDate(meta.availableDateMin)} → ${formatFrDate(meta.availableDateMax)}`
-                    : "Aucune donnée importée"}
+                    ? copy.availableData(
+                        formatInDriveDate(meta.availableDateMin, lang),
+                        formatInDriveDate(meta.availableDateMax, lang)
+                      )
+                    : copy.noDataImported}
                 </span>
                 {meta.lastSyncedAt && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    Synchro : {new Date(meta.lastSyncedAt).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                    {copy.synced(
+                      new Date(meta.lastSyncedAt).toLocaleString(locale, {
+                        day: "2-digit",
+                        month: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    )}
                   </span>
                 )}
                 {meta.scopedManager && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                    Portefeuille : {meta.scopedManager}
+                    {copy.portfolio(meta.scopedManager)}
                   </span>
                 )}
               </div>
@@ -455,6 +463,26 @@ export default function InDrivePerfView() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <div
+              className="inline-flex items-center bg-slate-100 border border-slate-200 rounded-xl p-0.5"
+              role="group"
+              aria-label={copy.languageAria}
+            >
+              {(["fr", "en", "ru"] as const).map((lng) => (
+                <button
+                  key={lng}
+                  type="button"
+                  onClick={() => setLanguage(lng)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold uppercase transition-all cursor-pointer ${
+                    lang === lng
+                      ? "bg-slate-900 text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {lng.toUpperCase()}
+                </button>
+              ))}
+            </div>
             <input
               ref={fileInputRef}
               type="file"
@@ -469,7 +497,7 @@ export default function InDrivePerfView() {
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
-              {isImporting ? "Importation..." : "Importer inFleet"}
+              {isImporting ? copy.importing : copy.importInFleet}
             </button>
             <button
               type="button"
@@ -478,14 +506,14 @@ export default function InDrivePerfView() {
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold disabled:opacity-50 transition cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              CSV
+              {copy.csv}
             </button>
             <button
               type="button"
               onClick={() => fetchPerf()}
               disabled={loading}
               className="p-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 transition cursor-pointer"
-              title="Rafraîchir"
+              title={copy.refresh}
             >
               <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin text-emerald-600" : ""}`} />
             </button>
@@ -497,11 +525,11 @@ export default function InDrivePerfView() {
           <div className="flex items-center gap-1.5 flex-wrap">
             {(
               [
-                { id: "YESTERDAY", label: "Dernier jour" },
-                { id: "7D", label: "7 jours" },
-                { id: "THIS_WEEK", label: "Cette semaine" },
-                { id: "THIS_MONTH", label: "Ce mois" },
-                { id: "30D", label: "30 jours" },
+                { id: "YESTERDAY", label: copy.presets.YESTERDAY },
+                { id: "7D", label: copy.presets["7D"] },
+                { id: "THIS_WEEK", label: copy.presets.THIS_WEEK },
+                { id: "THIS_MONTH", label: copy.presets.THIS_MONTH },
+                { id: "30D", label: copy.presets["30D"] },
               ] as const
             ).map((p) => (
               <button
@@ -521,7 +549,7 @@ export default function InDrivePerfView() {
 
           <div className="flex items-center gap-2 flex-wrap">
             <label className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
-              <span>Du</span>
+              <span>{copy.from}</span>
               <input
                 type="date"
                 value={fromDate}
@@ -535,7 +563,7 @@ export default function InDrivePerfView() {
               />
             </label>
             <label className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
-              <span>Au</span>
+              <span>{copy.to}</span>
               <input
                 type="date"
                 value={toDate}
@@ -555,7 +583,7 @@ export default function InDrivePerfView() {
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold cursor-pointer"
               >
                 <X className="w-3 h-3" />
-                Vue période
+                {copy.resetZoom}
               </button>
             )}
           </div>
@@ -573,19 +601,19 @@ export default function InDrivePerfView() {
         <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-5 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-              Courses (Trips)
+              {copy.tripsTitle}
             </span>
             <span className="w-9 h-9 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
               <TrendingUp className="w-4 h-4" />
             </span>
           </div>
           <div className="text-3xl font-black text-slate-900 tabular-nums">
-            {(summary?.totalTrips ?? 0).toLocaleString("fr-FR")}
+            {(summary?.totalTrips ?? 0).toLocaleString(locale)}
           </div>
           <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-            <span>{(summary?.totalOrders ?? 0).toLocaleString("fr-FR")} commandes</span>
+            <span>{(summary?.totalOrders ?? 0).toLocaleString(locale)} {copy.orders}</span>
             <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold">
-              {summary?.completionRatePct ?? 0}% complétées
+              {formatInDriveDecimal(summary?.completionRatePct ?? 0, 1, lang)}% {copy.completed}
             </span>
           </div>
         </div>
@@ -593,20 +621,20 @@ export default function InDrivePerfView() {
         <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-5 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-              Net GMV
+              {copy.netGmvTitle}
             </span>
             <span className="w-9 h-9 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
               <Wallet className="w-4 h-4" />
             </span>
           </div>
           <div className="text-3xl font-black text-emerald-700 tabular-nums">
-            {fmtMoney(summary?.totalNetGmvMad ?? 0)}{" "}
+            {formatInDriveMoney(summary?.totalNetGmvMad ?? 0, lang)}{" "}
             <span className="text-base font-extrabold text-emerald-600">MAD</span>
           </div>
           <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-            <span>Brut : {fmtMoney(summary?.totalGmvMad ?? 0)} MAD</span>
+            <span>{copy.gross} {formatInDriveMoney(summary?.totalGmvMad ?? 0, lang)} MAD</span>
             <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold">
-              {(summary?.avgNetGmvPerTrip ?? 0).toFixed(1)} MAD/trip
+              {formatInDriveDecimal(summary?.avgNetGmvPerTrip ?? 0, 1, lang)} {copy.madPerTrip}
             </span>
           </div>
         </div>
@@ -614,19 +642,19 @@ export default function InDrivePerfView() {
         <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-5 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-              Supply Hours
+              {copy.supplyHoursTitle}
             </span>
             <span className="w-9 h-9 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center">
               <Clock className="w-4 h-4" />
             </span>
           </div>
           <div className="text-3xl font-black text-slate-900 tabular-nums">
-            {summary?.totalSupplyHoursFormatted || "0h 00m"}
+            {formatInDriveSupply(summary?.totalSupplyMinutes ?? 0, lang)}
           </div>
           <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-            <span>{summary?.activeDriversCount ?? 0} actifs</span>
+            <span>{summary?.activeDriversCount ?? 0} {copy.active}</span>
             <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 font-bold">
-              {(summary?.avgNetGmvPerHour ?? 0).toFixed(1)} MAD/h
+              {formatInDriveDecimal(summary?.avgNetGmvPerHour ?? 0, 1, lang)} {copy.madPerHour}
             </span>
           </div>
         </div>
@@ -634,20 +662,20 @@ export default function InDrivePerfView() {
         <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-5 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-              Distance
+              {copy.distanceTitle}
             </span>
             <span className="w-9 h-9 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center">
               <Navigation className="w-4 h-4" />
             </span>
           </div>
           <div className="text-3xl font-black text-slate-900 tabular-nums">
-            {(summary?.totalDistanceKm ?? 0).toLocaleString("fr-FR", { maximumFractionDigits: 1 })}{" "}
-            <span className="text-base font-extrabold text-slate-500">km</span>
+            {formatInDriveDecimal(summary?.totalDistanceKm ?? 0, 1, lang)}{" "}
+            <span className="text-base font-extrabold text-slate-500">{copy.kmUnit}</span>
           </div>
           <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-            <span>{summary?.inactiveDriversCount ?? 0} à 0 activité</span>
+            <span>{summary?.inactiveDriversCount ?? 0} {copy.zeroActivity}</span>
             <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 font-bold">
-              {(summary?.avgNetGmvPerKm ?? 0).toFixed(2)} MAD/km
+              {formatInDriveDecimal(summary?.avgNetGmvPerKm ?? 0, 2, lang)} {copy.madPerKm}
             </span>
           </div>
         </div>
@@ -659,10 +687,10 @@ export default function InDrivePerfView() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-black text-slate-900">
-                Évolution journalière — {metricConfig[chartMetric].label}
+                {copy.dailyTrendPrefix} {metricConfig[chartMetric].label}
               </h2>
               <p className="text-[11px] text-slate-500 font-medium">
-                Cliquez sur une barre pour zoomer sur une journée précise.
+                {copy.dailyTrendHint}
               </p>
             </div>
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -693,17 +721,17 @@ export default function InDrivePerfView() {
                   key={pt.dateKey}
                   type="button"
                   onClick={() => handleBarClick(pt.dateKey)}
-                  title={`${formatFrDate(pt.dateKey)} · ${pt.trips} courses · ${fmtMoney(pt.netGmvMad)} MAD · ${pt.supplyHoursFormatted} · ${pt.distanceKm.toFixed(1)} km · ${pt.activeDrivers} chauffeurs`}
+                  title={`${formatInDriveDate(pt.dateKey, lang)} · ${pt.trips} ${copy.tripsUnit} · ${formatInDriveMoney(pt.netGmvMad, lang)} MAD · ${formatInDriveSupply(pt.supplyMinutes, lang)} · ${formatInDriveDecimal(pt.distanceKm, 1, lang)} ${copy.kmUnit} · ${pt.activeDrivers} ${copy.driversUnit}`}
                   className="flex-1 min-w-[26px] h-full flex flex-col items-center justify-end gap-1 group cursor-pointer"
                 >
                   <span className="text-[9px] font-bold text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity tabular-nums whitespace-nowrap">
                     {chartMetric === "netGmvMad"
-                      ? fmtMoney(rawVal)
+                      ? formatInDriveMoney(rawVal, lang)
                       : chartMetric === "supplyHours"
-                      ? `${rawVal.toFixed(1)}h`
+                      ? `${formatInDriveDecimal(rawVal, 1, lang)}${copy.hourUnit}`
                       : chartMetric === "distanceKm"
-                      ? Math.round(rawVal)
-                      : rawVal}
+                      ? Math.round(rawVal).toLocaleString(locale)
+                      : rawVal.toLocaleString(locale)}
                   </span>
                   <div className="w-full flex-1 flex items-end">
                     <div
@@ -722,7 +750,7 @@ export default function InDrivePerfView() {
                       isSelectedSingleDay ? "text-slate-900" : "text-slate-400"
                     }`}
                   >
-                    {formatShortDate(pt.dateKey)}
+                    {formatInDriveShortDate(pt.dateKey, lang)}
                   </span>
                 </button>
               );
@@ -740,7 +768,7 @@ export default function InDrivePerfView() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Rechercher chauffeur, téléphone, matricule..."
+              placeholder={copy.searchPlaceholder}
               className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-emerald-500 focus:outline-none"
             />
           </div>
@@ -753,7 +781,7 @@ export default function InDrivePerfView() {
                 statusFilter === "ALL" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-500 hover:text-slate-800"
               }`}
             >
-              Tous ({(summary?.activeDriversCount ?? 0) + (summary?.inactiveDriversCount ?? 0)})
+              {copy.all} ({(summary?.activeDriversCount ?? 0) + (summary?.inactiveDriversCount ?? 0)})
             </button>
             <button
               type="button"
@@ -762,7 +790,7 @@ export default function InDrivePerfView() {
                 statusFilter === "ACTIVE" ? "bg-emerald-600 text-white shadow-2xs" : "text-slate-500 hover:text-slate-800"
               }`}
             >
-              Actifs ({summary?.activeDriversCount ?? 0})
+              {copy.activeFilter} ({summary?.activeDriversCount ?? 0})
             </button>
             <button
               type="button"
@@ -771,7 +799,7 @@ export default function InDrivePerfView() {
                 statusFilter === "ZERO" ? "bg-rose-600 text-white shadow-2xs" : "text-slate-500 hover:text-slate-800"
               }`}
             >
-              0 activité ({summary?.inactiveDriversCount ?? 0})
+              {copy.zeroFilter} ({summary?.inactiveDriversCount ?? 0})
             </button>
           </div>
         </div>
@@ -788,7 +816,7 @@ export default function InDrivePerfView() {
                   : "bg-white hover:bg-slate-50 text-slate-600 border-slate-200"
               }`}
             >
-              Tous managers
+              {copy.allManagers}
             </button>
             {meta!.managersList.map((mgr) => (
               <button
@@ -815,14 +843,14 @@ export default function InDrivePerfView() {
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
                 <th className="w-8 px-2" />
-                <SortHeader field="driverName" label="Chauffeur & Véhicule" align="left" />
-                <SortHeader field="fleetManager" label="Fleet Manager" align="left" />
-                <SortHeader field="trips" label="Courses" />
-                <SortHeader field="netGmvMad" label="Net GMV (MAD)" />
-                <SortHeader field="supplyMinutes" label="Supply Hours" />
-                <SortHeader field="distanceKm" label="Distance (km)" />
-                <SortHeader field="avgNetGmvPerHour" label="MAD / h" />
-                <SortHeader field="activeDays" label="Jours Actifs" />
+                <SortHeader field="driverName" label={copy.colDriverVehicle} align="left" />
+                <SortHeader field="fleetManager" label={copy.colManager} align="left" />
+                <SortHeader field="trips" label={copy.colTrips} />
+                <SortHeader field="netGmvMad" label={copy.colNetGmv} />
+                <SortHeader field="supplyMinutes" label={copy.colSupplyHours} />
+                <SortHeader field="distanceKm" label={copy.colDistance} />
+                <SortHeader field="avgNetGmvPerHour" label={copy.colMadPerHour} />
+                <SortHeader field="activeDays" label={copy.colActiveDays} />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -837,9 +865,7 @@ export default function InDrivePerfView() {
               ) : sortedDrivers.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-6 py-12 text-center text-slate-400 font-semibold">
-                    {meta?.totalStoredRows === 0
-                      ? "Aucune donnée inDrive importée pour le moment. Cliquez sur « Importer inFleet » pour charger le rapport."
-                      : "Aucun chauffeur trouvé pour cette période et ces filtres."}
+                    {meta?.totalStoredRows === 0 ? copy.emptyNoData : copy.emptyFiltered}
                   </td>
                 </tr>
               ) : (
@@ -877,7 +903,7 @@ export default function InDrivePerfView() {
                                 <span>{d.phone || "—"}</span>
                                 {d.inFleetPhoneAliases && d.inFleetPhoneAliases.length > 0 && (
                                   <span
-                                    title="Numéro lié sur inDrive / inFleet"
+                                    title={copy.inFleetAliasTitle}
                                     className="inline-flex items-center px-1.5 py-0.2 rounded bg-lime-100 text-slate-900 border border-lime-300 font-bold"
                                   >
                                     inFleet: {d.inFleetPhoneAliases.join(", ")}
@@ -897,37 +923,37 @@ export default function InDrivePerfView() {
                               d.fleetManager
                             )}`}
                           >
-                            {d.fleetManager}
+                            {d.fleetManager === "Non assigné" ? copy.unassignedManager : d.fleetManager}
                           </span>
                         </td>
                         <td className="px-3.5 py-3 text-right tabular-nums">
                           <div className={`font-black ${d.trips === 0 ? "text-rose-600" : "text-slate-900"}`}>
-                            {d.trips}
+                            {d.trips.toLocaleString(locale)}
                           </div>
                           {d.orders > 0 && (
                             <div className="text-[10px] text-slate-400">
-                              {d.orders} cmd · {d.completionRatePct}%
+                              {d.orders.toLocaleString(locale)} {copy.ordersShort} · {formatInDriveDecimal(d.completionRatePct, 1, lang)}%
                             </div>
                           )}
                         </td>
                         <td className="px-3.5 py-3 text-right tabular-nums">
                           <span className={`font-black ${d.netGmvMad === 0 ? "text-slate-400" : "text-emerald-700"}`}>
-                            {fmtMoney(d.netGmvMad)}
+                            {formatInDriveMoney(d.netGmvMad, lang)}
                           </span>
                           {d.gmvMad > 0 && (
                             <div className="text-[10px] text-slate-400">
-                              Brut {fmtMoney(d.gmvMad)}
+                              {copy.grossShort} {formatInDriveMoney(d.gmvMad, lang)}
                             </div>
                           )}
                         </td>
                         <td className="px-3.5 py-3 text-right font-mono font-bold text-slate-800 tabular-nums whitespace-nowrap">
-                          {d.supplyHoursFormatted}
+                          {formatInDriveSupply(d.supplyMinutes, lang)}
                         </td>
                         <td className="px-3.5 py-3 text-right font-mono font-bold text-slate-800 tabular-nums whitespace-nowrap">
-                          {d.distanceKm.toFixed(1)} km
+                          {formatInDriveDecimal(d.distanceKm, 1, lang)} {copy.kmUnit}
                         </td>
                         <td className="px-3.5 py-3 text-right tabular-nums font-bold text-sky-700 whitespace-nowrap">
-                          {d.avgNetGmvPerHour > 0 ? `${d.avgNetGmvPerHour.toFixed(1)}` : "—"}
+                          {d.avgNetGmvPerHour > 0 ? formatInDriveDecimal(d.avgNetGmvPerHour, 1, lang) : "—"}
                         </td>
                         <td className="px-3.5 py-3 text-right tabular-nums">
                           <span
@@ -937,7 +963,7 @@ export default function InDrivePerfView() {
                                 : "bg-emerald-50 text-emerald-700"
                             }`}
                           >
-                            {d.activeDays} j
+                            {d.activeDays} {copy.dayUnit}
                           </span>
                         </td>
                       </tr>
@@ -947,49 +973,52 @@ export default function InDrivePerfView() {
                           <td colSpan={9} className="px-6 py-3">
                             {d.dailyBreakdown.length === 0 ? (
                               <div className="text-xs text-rose-600 font-semibold py-2">
-                                Aucune course ni heure en ligne enregistrée sur inDrive du {formatFrDate(fromDate)} au {formatFrDate(toDate)}.
+                                {copy.noActivityRange(
+                                  formatInDriveDate(fromDate, lang),
+                                  formatInDriveDate(toDate, lang)
+                                )}
                               </div>
                             ) : (
                               <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
                                 <table className="w-full text-[11px]">
                                   <thead className="bg-slate-100/80 text-slate-500 uppercase text-[10px] font-bold">
                                     <tr>
-                                      <th className="px-3 py-2 text-left">Date</th>
-                                      <th className="px-3 py-2 text-left">Matricule inDrive</th>
-                                      <th className="px-3 py-2 text-right">Courses</th>
-                                      <th className="px-3 py-2 text-right">Orders</th>
-                                      <th className="px-3 py-2 text-right">Net GMV (MAD)</th>
-                                      <th className="px-3 py-2 text-right">Gross GMV</th>
-                                      <th className="px-3 py-2 text-right">Supply Hours</th>
-                                      <th className="px-3 py-2 text-right">Distance</th>
+                                      <th className="px-3 py-2 text-left">{copy.subDate}</th>
+                                      <th className="px-3 py-2 text-left">{copy.subInDrivePlate}</th>
+                                      <th className="px-3 py-2 text-right">{copy.subTrips}</th>
+                                      <th className="px-3 py-2 text-right">{copy.subOrders}</th>
+                                      <th className="px-3 py-2 text-right">{copy.subNetGmv}</th>
+                                      <th className="px-3 py-2 text-right">{copy.subGrossGmv}</th>
+                                      <th className="px-3 py-2 text-right">{copy.subSupplyHours}</th>
+                                      <th className="px-3 py-2 text-right">{copy.subDistance}</th>
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-slate-100">
                                     {d.dailyBreakdown.map((day) => (
                                       <tr key={`${d.key}-${day.dateKey}`}>
                                         <td className="px-3 py-1.5 font-mono font-bold text-slate-700">
-                                          {formatFrDate(day.dateKey)}
+                                          {formatInDriveDate(day.dateKey, lang)}
                                         </td>
                                         <td className="px-3 py-1.5 font-mono text-slate-500">
                                           {day.plateNumber || "—"}
                                         </td>
                                         <td className="px-3 py-1.5 text-right font-bold tabular-nums">
-                                          {day.trips}
+                                          {day.trips.toLocaleString(locale)}
                                         </td>
                                         <td className="px-3 py-1.5 text-right text-slate-500 tabular-nums">
-                                          {day.orders}
+                                          {day.orders.toLocaleString(locale)}
                                         </td>
                                         <td className="px-3 py-1.5 text-right font-bold text-emerald-700 tabular-nums">
-                                          {fmtMoney(day.netGmvMad)} MAD
+                                          {formatInDriveMoney(day.netGmvMad, lang)} MAD
                                         </td>
                                         <td className="px-3 py-1.5 text-right text-slate-500 tabular-nums">
-                                          {fmtMoney(day.gmvMad)} MAD
+                                          {formatInDriveMoney(day.gmvMad, lang)} MAD
                                         </td>
                                         <td className="px-3 py-1.5 text-right font-mono tabular-nums">
-                                          {day.supplyHoursFormatted}
+                                          {formatInDriveSupply(day.supplyMinutes, lang)}
                                         </td>
                                         <td className="px-3 py-1.5 text-right font-mono tabular-nums">
-                                          {day.distanceKm.toFixed(1)} km
+                                          {formatInDriveDecimal(day.distanceKm, 1, lang)} {copy.kmUnit}
                                         </td>
                                       </tr>
                                     ))}
