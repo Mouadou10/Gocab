@@ -803,6 +803,7 @@ export async function GET(request: NextRequest) {
       allAccidentClaims,
       allRepairReminders,
       periodLeadActivityLogs,
+      resolvedGarageTickets,
     ] = await Promise.all([
       prisma.vehicle.findMany({
         where: { is_archived: false },
@@ -940,6 +941,20 @@ export async function GET(request: NextRequest) {
             action: true,
             detail: true,
             created_at: true,
+          },
+        })
+        .catch(() => []),
+      prisma.maintenanceTicket
+        .findMany({
+          where: {
+            is_archived: false,
+            status: "RESOLVED",
+          },
+          select: {
+            vehicle_id: true,
+            ticket_type: true,
+            resolved_at: true,
+            updated_at: true,
           },
         })
         .catch(() => []),
@@ -1126,12 +1141,39 @@ export async function GET(request: NextRequest) {
         }
       });
 
+      const garageReturnVehIds = new Set<string>();
+      const windowStartMs = startDate.getTime() - 14 * 86400000;
+      const windowEndMs = endDate.getTime() + 86400000;
+      resolvedGarageTickets.forEach((t) => {
+        const tt = (t.ticket_type || "").toLowerCase();
+        if (tt.includes("recovery") || tt.includes("clé") || tt.includes("cle") || tt.includes("key")) return;
+        const ts = (t.resolved_at || t.updated_at).getTime();
+        if (ts >= windowStartMs && ts <= windowEndMs) {
+          garageReturnVehIds.add(t.vehicle_id);
+        }
+      });
+
       const mgrChurnEvents = churnEvents.filter((c) => {
         const col = vehicleCollectorMap.get(c.vehicle_id) || plateCollectorMap.get(c.plate_number) || "unassigned";
         if (!isMgr(col)) return false;
         const dName = normName(c.driver_name);
         if (!dName || activeNamesSet.has(dName)) return false;
         if (maintPlateDrivers.has(`${dName}|${c.plate_number}`)) return false;
+        const rLower = (c.reason || "").toLowerCase();
+        if (
+          rLower.includes("remplacement après immobilisation") ||
+          rLower.includes("remplacement apres immobilisation") ||
+          rLower.includes("après maintenance") ||
+          rLower.includes("apres maintenance") ||
+          rLower.includes("retour garage")
+        ) {
+          return false;
+        }
+        if (garageReturnVehIds.has(c.vehicle_id)) {
+          const v = allFleetVehicles.find((fv) => fv.id === c.vehicle_id);
+          const isActifNow = v && ["actif", "in service", "en service", "working"].includes((v.status || "").toLowerCase());
+          if (isActifNow && normName(v.assigned_driver_name) !== dName) return false;
+        }
         return true;
       });
       const churnCount = mgrChurnEvents.length;

@@ -94,7 +94,7 @@ export async function GET(request: NextRequest) {
     const dateFilter = { gte: startDate, lte: endDate };
 
     const syncState = await getSyncState();
-    const cacheKey = `${startDate.toISOString()}|${endDate.toISOString()}|${periodPreset}|v2`;
+    const cacheKey = `${startDate.toISOString()}|${endDate.toISOString()}|${periodPreset}|v3`;
     if (!gFinReportCache.__finReportCache) {
       gFinReportCache.__finReportCache = new Map();
     }
@@ -1063,11 +1063,40 @@ export async function GET(request: NextRequest) {
       if (n2) maintenanceDriverPlates.add(`${n2}|${v.plate_number}`);
     }
 
+    // Exclude vehicles that returned from garage/maintenance/immobilization to a new driver from Churn
+    const garageReturnVehicleIds = new Set<string>();
+    const garageReturnPlates = new Set<string>();
+    for (const item of assignedVehiclesDetails) {
+      if (item.category !== "GARAGE_RETURN") continue;
+      const pk = normPersonKey(item.plate_number);
+      if (pk) garageReturnPlates.add(pk);
+      const mv = matchVehicleForDriver(item.driver_name, item.driver_phone, item.plate_number);
+      if (mv) garageReturnVehicleIds.add(mv.id);
+    }
+
     const verifiedChurnLedger = enrichedChurnLedger.filter((c) => {
       const dName = normalizeDriverName(c.driver_name);
       if (!dName) return false;
       // Still driving an active vehicle in our driver list -> NOT churn
       if (stillActiveDriverNames.has(dName)) return false;
+
+      // Cars returning from garage/maintenance/immobilization to a new driver are NOT counted as churn
+      const reasonLower = (c.reason || "").toLowerCase();
+      if (
+        reasonLower.includes("remplacement après immobilisation") ||
+        reasonLower.includes("remplacement apres immobilisation") ||
+        reasonLower.includes("après maintenance") ||
+        reasonLower.includes("apres maintenance") ||
+        reasonLower.includes("retour garage")
+      ) {
+        return false;
+      }
+      if (
+        garageReturnVehicleIds.has(c.vehicle_id) ||
+        garageReturnPlates.has(normPersonKey(c.plate_number))
+      ) {
+        return false;
+      }
 
       // Car is currently in maintenance with this same driver and driver is not archived -> NOT churn
       const matchedDriver =
@@ -1083,6 +1112,17 @@ export async function GET(request: NextRequest) {
       // Car returned from maintenance to the SAME previous driver -> NOT churn
       const veh = vehicleById.get(c.vehicle_id);
       if (veh && isActifStatus(veh.status) && normalizeDriverName(veh.assigned_driver_name) === dName) {
+        return false;
+      }
+
+      // Vehicle has a resolved garage/maintenance/accident/police ticket within ±14d of churnEvent
+      const cTickets = resolvedGarageTicketsByVehicle.get(c.vehicle_id) || [];
+      const churnMs = new Date(c.churned_at).getTime();
+      const hasNearbyGarageTicket = cTickets.some((t) => {
+        const ts = (t.resolved_at || t.updated_at).getTime();
+        return Math.abs(churnMs - ts) <= 14 * 86400000;
+      });
+      if (hasNearbyGarageTicket && veh && isActifStatus(veh.status) && normalizeDriverName(veh.assigned_driver_name) !== dName) {
         return false;
       }
 

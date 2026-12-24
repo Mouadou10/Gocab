@@ -47,7 +47,20 @@ export async function GET() {
     const avgDowntimePerVehicle = totalFleet > 0 ? Number((totalDowntimeDays / totalFleet).toFixed(1)) : 0;
     const waivedTickets = tickets.filter((t) => t.payment_waived);
     const totalWaivedDays = waivedTickets.reduce((sum, t) => sum + (t.waived_days || 0), 0);
-    const recentChurnCount = churnEvents.filter((c) => new Date(c.churned_at) >= startOfWeek).length;
+    const recentChurnCount = churnEvents.filter((c) => {
+      if (new Date(c.churned_at) < startOfWeek) return false;
+      const r = (c.reason || "").toLowerCase();
+      if (
+        r.includes("remplacement après immobilisation") ||
+        r.includes("remplacement apres immobilisation") ||
+        r.includes("après maintenance") ||
+        r.includes("apres maintenance") ||
+        r.includes("retour garage")
+      ) {
+        return false;
+      }
+      return true;
+    }).length;
 
     // --- PILLAR 3: SAFETY, FLEET & COMPLIANCE ---
     const totalTickets = tickets.length;

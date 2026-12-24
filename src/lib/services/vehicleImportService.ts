@@ -612,27 +612,22 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
               }),
             });
 
-            // Churn check: only log churn if the previous driver was replaced by a DIFFERENT driver
-            // AND that previous driver is no longer driving any Actif vehicle in our fleet.
-            // Never log churn when a car simply goes to maintenance or when the same driver returns.
-            const replacedName =
-              prevDriverNorm && prevDriverNorm !== newDriverNorm
-                ? existing.assigned_driver_name
-                : prevHistNorm && prevHistNorm !== newDriverNorm
-                ? existing.historical_driver_name
-                : null;
-            const replacedNorm = normPersonName(replacedName);
-            if (replacedName && replacedNorm && !activeDriversInCsv.has(replacedNorm)) {
-              churnEventsToCreate.push({
-                vehicle_id: existing.id,
-                plate_number: item.plate_number,
-                driver_name: replacedName,
-                driver_phone: existing.assigned_driver_phone || existing.historical_driver_phone || "N/A",
-                reason: isReactivatedWithNewDriver
-                  ? `Remplacement après immobilisation/maintenance par ${newAssignedDriverName}`
-                  : `Changement de chauffeur sur véhicule (${newAssignedDriverName})`,
-                churned_at: new Date(),
-              });
+            // Churn check: ONLY log churn on a direct active-to-active driver swap
+            // where the previous driver is no longer driving any Actif vehicle in our fleet.
+            // Never log churn when a vehicle returns from garage/maintenance/immobilization to a new driver.
+            if (isDriverChanged && !isReactivatedWithNewDriver) {
+              const replacedName = existing.assigned_driver_name;
+              const replacedNorm = normPersonName(replacedName);
+              if (replacedName && replacedNorm && !activeDriversInCsv.has(replacedNorm)) {
+                churnEventsToCreate.push({
+                  vehicle_id: existing.id,
+                  plate_number: item.plate_number,
+                  driver_name: replacedName,
+                  driver_phone: existing.assigned_driver_phone || existing.historical_driver_phone || "N/A",
+                  reason: `Changement de chauffeur sur véhicule (${newAssignedDriverName})`,
+                  churned_at: new Date(),
+                });
+              }
             }
           }
 
