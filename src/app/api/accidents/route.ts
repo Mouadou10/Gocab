@@ -91,6 +91,7 @@ export async function GET() {
               vin: true,
               hub_city: true,
               status: true,
+              total_downtime_days: true,
               insurance_expiry_date: true,
               insurance_policy_number: true,
               assigned_driver_name: true,

@@ -312,6 +312,7 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       hub_city: string;
       manager: string | null;
       downtimeDays: number;
+      hasDowntimeDays: boolean;
       notes: string | null;
     }
 
@@ -357,9 +358,13 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
 
       const rawDuration = getField(row, ["duration status", "duration", "duree statut", "durée"]);
       let downtimeDays = 0;
+      let hasDowntimeDays = false;
       if (rawDuration) {
         const match = rawDuration.match(/\d+/);
-        if (match) downtimeDays = parseInt(match[0], 10);
+        if (match) {
+          downtimeDays = parseInt(match[0], 10);
+          hasDowntimeDays = true;
+        }
       }
 
       const color = getField(row, ["color", "couleur"]);
@@ -392,6 +397,7 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
         hub_city,
         manager,
         downtimeDays,
+        hasDowntimeDays,
         notes,
       });
     }
@@ -560,7 +566,11 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             hub_city: item.hub_city,
             status: newStatus,
             is_archived: false,
-            total_downtime_days: item.downtimeDays || existing.total_downtime_days,
+            total_downtime_days: item.hasDowntimeDays
+              ? item.downtimeDays
+              : item.status === "Actif" || item.status === "Available"
+              ? 0
+              : existing.total_downtime_days,
             insurance_policy_number: item.insurancePolicy || existing.insurance_policy_number,
             isInsuranceActive: item.isInsuranceActive || existing.isInsuranceActive,
             assigned_driver_name: newAssignedDriverName,
@@ -992,6 +1002,35 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             const primaryClaim = sortedClaims[0];
             const extraDuplicates = sortedClaims.slice(1);
 
+            let parsedComments: any[] = [];
+            try {
+              const p = primaryClaim.comments ? JSON.parse(primaryClaim.comments) : [];
+              if (Array.isArray(p)) parsedComments = p;
+            } catch {
+              parsedComments = [];
+            }
+            const statusStartIsoDate = statusStartDate.toISOString().split("T")[0];
+            const resetComments = parsedComments.map((c: any) =>
+              c && c.id === "INSURANCE_DOSSIER_META"
+                ? {
+                    ...c,
+                    declaration_date: statusStartIsoDate,
+                    fleet_created_on_gocab_fleet: false,
+                    fleet_whatsapp_notified: false,
+                  }
+                : c
+            );
+            const updatedComments = [
+              {
+                id: crypto.randomUUID(),
+                timeline_step: "CAR_IN_GARAGE",
+                comment: `🔄 Nouvelle entrée en maintenance/garage détectée via import Flotte (${item.downtimeDays} jour(s)) — compteur réinitialisé.`,
+                author: "Import Flotte",
+                created_at: statusStartDate.toISOString(),
+              },
+              ...resetComments,
+            ];
+
             claimsToUpdate.set(primaryClaim.id, {
               timeline_step: "CAR_IN_GARAGE",
               created_at: statusStartDate,
@@ -999,6 +1038,7 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
               driver_id: matchedDriver?.id || null,
               driver_name: item.driverName || matchedDriver?.fullName || primaryClaim.driver_name,
               driver_phone: matchedDriver?.phoneSanitized || primaryClaim.driver_phone,
+              comments: JSON.stringify(updatedComments),
             });
 
             if (extraDuplicates.length > 0) {
