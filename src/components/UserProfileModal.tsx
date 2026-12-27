@@ -226,7 +226,12 @@ export default function UserProfileModal({
     .toUpperCase();
 
   const isPreset = avatarImage && avatarImage.length <= 4;
-  const isCustomImage = avatarImage && avatarImage.startsWith("data:image");
+  const isCustomImage = Boolean(
+    avatarImage &&
+      (avatarImage.startsWith("data:image") ||
+        avatarImage.startsWith("/") ||
+        avatarImage.startsWith("http"))
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy/70 backdrop-blur-sm animate-fadeIn">
@@ -267,7 +272,7 @@ export default function UserProfileModal({
                   <img
                     src={avatarImage!}
                     alt="Avatar"
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-cover object-top"
                   />
                 ) : isPreset ? (
                   <span className="text-4xl select-none">{avatarImage}</span>

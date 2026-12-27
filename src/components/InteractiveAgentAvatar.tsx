@@ -336,6 +336,74 @@ export default function InteractiveAgentAvatar({
       ? "rgba(245, 158, 11, 0.30)"
       : "rgba(244, 63, 94, 0.34)";
 
+  if (persona.id === "nour") {
+    const tiltY = look.x * 11;
+    const tiltX = -look.y * 8;
+    const borderGlow =
+      mood === "thriving"
+        ? "rgba(235, 254, 129, 0.85)"
+        : mood === "good"
+        ? "rgba(110, 162, 245, 0.75)"
+        : mood === "concerned"
+        ? "rgba(245, 158, 11, 0.80)"
+        : "rgba(244, 63, 94, 0.85)";
+    return (
+      <div
+        ref={containerRef}
+        className="relative w-full h-full flex items-end justify-center select-none pointer-events-none"
+      >
+        {/* Dynamic Mood Aura Glow */}
+        <div
+          style={{
+            background: `radial-gradient(circle, ${moodGlowColor} 0%, transparent 68%)`,
+            transform: `translate3d(${ringX}px, ${ringY}px, 0)`,
+          }}
+          className="absolute inset-x-4 top-2 bottom-6 rounded-full blur-2xl transition-colors duration-500"
+        />
+
+        {/* Concentric Radar Halo Rings behind custom 3D avatar */}
+        <svg
+          viewBox="0 0 320 330"
+          className="absolute inset-0 w-full h-full overflow-visible pointer-events-none"
+        >
+          <g
+            transform={`translate(${ringX}, ${ringY})`}
+            stroke="rgba(255,255,255,0.10)"
+            fill="none"
+          >
+            <circle cx="160" cy="165" r="102" strokeWidth="1" />
+            <circle cx="160" cy="165" r="132" strokeWidth="1" strokeDasharray="4 6" />
+            <circle cx="160" cy="165" r="158" strokeWidth="1" opacity="0.55" />
+          </g>
+        </svg>
+
+        {/* Custom 3D Pixar Presenter Portrait with Live 2.5D Mouse Parallax */}
+        <div
+          className="relative z-10 mb-2 w-[238px] sm:w-[258px] h-[296px] sm:h-[316px] rounded-[2.25rem] overflow-hidden shadow-[0_24px_48px_rgba(0,0,0,0.52)] transition-transform duration-100 ease-out"
+          style={{
+            transform: `perspective(800px) translate3d(${headX * 0.55}px, ${headY * 0.45}px, 0) rotateY(${tiltY}deg) rotateX(${tiltX}deg)`,
+            border: `3px solid ${borderGlow}`,
+            background: "#F3F9FC",
+          }}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/images/nour-avatar-full.jpg"
+            alt={agentName}
+            draggable={false}
+            className="w-full h-full object-cover object-top scale-[1.02]"
+          />
+          <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-transparent" />
+          <div className="absolute bottom-2.5 inset-x-0 flex items-center justify-center">
+            <span className="px-3 py-1 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/25 text-[10px] font-extrabold tracking-widest text-[#EBFE81] uppercase">
+              {persona.roleBadgeText} · {Math.round(attainmentPct)}%
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const renderBackHair = () => {
     if (persona.gender !== "female") return null;
     if (persona.id === "nour") {

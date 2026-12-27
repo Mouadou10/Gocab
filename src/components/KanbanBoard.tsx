@@ -403,7 +403,12 @@ export default function KanbanBoard() {
   const effectiveUserName = customName || userName;
   const effectiveAvatar = customAvatar || (session?.user as any)?.image || null;
   const isPresetAvatar = Boolean(effectiveAvatar && effectiveAvatar.length <= 4);
-  const isCustomAvatar = Boolean(effectiveAvatar && effectiveAvatar.startsWith("data:image"));
+  const isCustomAvatar = Boolean(
+    effectiveAvatar &&
+      (effectiveAvatar.startsWith("data:image") ||
+        effectiveAvatar.startsWith("/") ||
+        effectiveAvatar.startsWith("http"))
+  );
   const userInitials = (effectiveUserName || "Agent")
     .split(" ")
     .map((n: string) => n[0])

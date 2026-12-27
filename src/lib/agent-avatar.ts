@@ -96,6 +96,7 @@ export interface AgentAvatarConfig {
   eyewear: AvatarEyewear;
   accessory: AvatarAccessory;
   signatureColor: string;
+  customImageUrl?: string;
   updatedAt?: string;
 }
 
@@ -279,6 +280,7 @@ export function getDefaultAvatarForUser(
     hairStyle: key.includes("salma") ? "waves" : "bob_streak",
     hairHighlightColor: sigColor,
     signatureColor: sigColor,
+    ...(key.includes("nour") ? { customImageUrl: "/images/nour-avatar.jpg" } : {}),
   };
 }
 

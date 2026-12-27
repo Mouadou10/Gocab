@@ -76,6 +76,28 @@ export default function AgentAvatarRenderer({
   const eyeScale = 0.88 + ((config.eyeSize ?? 52) / 100) * 0.24;
   const eyeRy = config.eyeShape === "round" ? 8.6 : config.eyeShape === "sharp" ? 6.5 : config.eyeShape === "hooded" ? 6.8 : 7.6;
 
+  if (config.customImageUrl) {
+    return (
+      <div
+        className={`select-none transition-transform duration-150 ease-out overflow-hidden ${className}`}
+        style={{
+          width: size,
+          height: size,
+          transform: tiltTransform,
+          borderRadius: size >= 180 ? "1.75rem" : "9999px",
+        }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={config.customImageUrl}
+          alt="Agent Avatar"
+          draggable={false}
+          className="w-full h-full object-cover object-top drop-shadow-[0_12px_24px_rgba(15,23,42,0.18)]"
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       className={`select-none transition-transform duration-150 ease-out ${className}`}
