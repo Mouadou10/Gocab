@@ -1474,8 +1474,8 @@ export default function DashboardView() {
                       onChange={(e) => {
                         const c = Math.max(1, Number(e.target.value) || 0);
                         const f = Math.round(c * 0.3);
-                        const a = Math.round(f * 0.65);
-                        const p = Math.round(f * 0.25);
+                        const a = Math.round(f * 0.50);
+                        const p = Math.round(a * 0.30);
                         setTargetEditCalls(c);
                         setTargetEditFixed(f);
                         setTargetEditAttended(a);

@@ -148,12 +148,12 @@ export const DEFAULT_TARGET_HISTORY: TargetSnapshot[] = [
     effective_date: "2026-10-01",
     target_daily_calls: 50,
     target_daily_training_fixed: 15,
-    target_daily_attended: 10,
-    target_daily_preorders: 4,
+    target_daily_attended: 8,
+    target_daily_preorders: 2,
     target_daily_tasks: 10,
     target_lead_conversion_rate: 30,
-    target_training_showup_rate: 65,
-    target_preorder_conversion_rate: 25,
+    target_training_showup_rate: 50,
+    target_preorder_conversion_rate: 30,
     target_min_collection_rate: 50,
     target_collection_rate: 60,
     target_monthly_churn_rate: 20,
@@ -186,12 +186,12 @@ export const DEFAULT_TARGET_HISTORY: TargetSnapshot[] = [
     effective_date: "2026-10-21",
     target_daily_calls: 80,
     target_daily_training_fixed: 24,
-    target_daily_attended: 16,
-    target_daily_preorders: 6,
+    target_daily_attended: 12,
+    target_daily_preorders: 4,
     target_daily_tasks: 10,
     target_lead_conversion_rate: 30,
-    target_training_showup_rate: 65,
-    target_preorder_conversion_rate: 25,
+    target_training_showup_rate: 50,
+    target_preorder_conversion_rate: 30,
     target_min_collection_rate: 50,
     target_collection_rate: 60,
     target_monthly_churn_rate: 20,
@@ -208,12 +208,12 @@ export const DEFAULT_TARGET_HISTORY: TargetSnapshot[] = [
     effective_date: "2026-10-22",
     target_daily_calls: 133,
     target_daily_training_fixed: 40,
-    target_daily_attended: 26,
-    target_daily_preorders: 10,
+    target_daily_attended: 20,
+    target_daily_preorders: 6,
     target_daily_tasks: 10,
     target_lead_conversion_rate: 30,
-    target_training_showup_rate: 65,
-    target_preorder_conversion_rate: 25,
+    target_training_showup_rate: 50,
+    target_preorder_conversion_rate: 30,
     target_min_collection_rate: 50,
     target_collection_rate: 60,
     target_monthly_churn_rate: 20,
@@ -230,12 +230,12 @@ export const DEFAULT_TARGET_HISTORY: TargetSnapshot[] = [
     effective_date: "2026-11-02",
     target_daily_calls: 153,
     target_daily_training_fixed: 46,
-    target_daily_attended: 30,
-    target_daily_preorders: 12,
+    target_daily_attended: 23,
+    target_daily_preorders: 7,
     target_daily_tasks: 10,
     target_lead_conversion_rate: 30,
-    target_training_showup_rate: 65,
-    target_preorder_conversion_rate: 25,
+    target_training_showup_rate: 50,
+    target_preorder_conversion_rate: 30,
     target_min_collection_rate: 50,
     target_collection_rate: 60,
     target_monthly_churn_rate: 20,
@@ -275,12 +275,12 @@ function normalizeSnapshot(raw: any, prevSnapshot?: TargetSnapshot): TargetSnaps
     ? Number(raw.target_daily_attended)
     : isFiniteNumeric(prevSnapshot?.target_daily_attended)
     ? Number(prevSnapshot!.target_daily_attended)
-    : Math.round(fixed * 0.65);
+    : Math.round(fixed * 0.5);
   const preorders = isFiniteNumeric(raw?.target_daily_preorders)
     ? Number(raw.target_daily_preorders)
     : isFiniteNumeric(prevSnapshot?.target_daily_preorders)
     ? Number(prevSnapshot!.target_daily_preorders)
-    : Math.round(fixed * 0.25);
+    : Math.round(attended * 0.3);
 
   const wFieldMission = pickNum(
     raw?.weight_field_mission,
@@ -323,12 +323,12 @@ function normalizeSnapshot(raw: any, prevSnapshot?: TargetSnapshot): TargetSnaps
     target_training_showup_rate: pickNum(
       raw?.target_training_showup_rate,
       prevSnapshot?.target_training_showup_rate,
-      65
+      50
     ),
     target_preorder_conversion_rate: pickNum(
       raw?.target_preorder_conversion_rate,
       prevSnapshot?.target_preorder_conversion_rate,
-      25
+      30
     ),
     target_min_collection_rate: pickNum(
       raw?.target_min_collection_rate,
@@ -663,8 +663,8 @@ export function getTargetsForRange(
       target_daily_preorders: dayTarget.target_daily_preorders,
       target_daily_tasks: dayTarget.target_daily_tasks ?? 10,
       target_lead_conversion_rate: dayTarget.target_lead_conversion_rate ?? 30,
-      target_training_showup_rate: dayTarget.target_training_showup_rate ?? 65,
-      target_preorder_conversion_rate: dayTarget.target_preorder_conversion_rate ?? 25,
+      target_training_showup_rate: dayTarget.target_training_showup_rate ?? 50,
+      target_preorder_conversion_rate: dayTarget.target_preorder_conversion_rate ?? 30,
     });
 
     if (isWorkingDay) {
@@ -786,13 +786,13 @@ export function getTargetsForRange(
   );
   const showupRate = summarizeFieldRegimes(
     workingDaysList,
-    (s) => s.target_training_showup_rate ?? 65,
+    (s) => s.target_training_showup_rate ?? 50,
     "avg",
     "%"
   );
   const preorderConvRate = summarizeFieldRegimes(
     workingDaysList,
-    (s) => s.target_preorder_conversion_rate ?? 25,
+    (s) => s.target_preorder_conversion_rate ?? 30,
     "avg",
     "%"
   );

@@ -114,12 +114,12 @@ const DEFAULT_TARGETS: DepartmentTargets = {
   target_daily_calls: 50,
   target_daily_training_fixed: 15,
   target_weekly_leads: 100,
-  target_daily_preorders: 4,
-  target_daily_attended: 10,
-  target_training_showup_rate: 65,
+  target_daily_preorders: 2,
+  target_daily_attended: 8,
+  target_training_showup_rate: 50,
   target_kyc_completion_rate: 25,
   target_lead_conversion_rate: 30,
-  target_preorder_conversion_rate: 25,
+  target_preorder_conversion_rate: 30,
   target_active_fleet_rate: 85,
   target_max_downtime_days: 10,
   target_weekly_churn_limit: 2,
@@ -584,12 +584,12 @@ export default function SettingsView() {
   }, [targets.weight_field_mission, targets.weight_field_attestation, targets.weight_field_tickets]);
 
   // Bi-directional Funnel Handlers:
-  // 1. Changing Daily Calls -> auto recalculates Training Fixed (30%), Attended (65%), Preorders (25%)
+  // 1. Changing Daily Calls -> auto recalculates Training Fixed (30%), Attended (50% of fixed), Preorders (30% of attended)
   function handleDailyCallsChange(val: number) {
     const calls = Math.max(0, val);
     const fixed = Math.round(calls * 0.30);
-    const attended = Math.round(fixed * 0.65);
-    const preorders = Math.round(fixed * 0.25);
+    const attended = Math.round(fixed * 0.50);
+    const preorders = Math.round(attended * 0.30);
     setTargets((prev) => ({
       ...prev,
       target_daily_calls: calls,
@@ -597,17 +597,17 @@ export default function SettingsView() {
       target_daily_attended: attended,
       target_daily_preorders: preorders,
       target_lead_conversion_rate: 30,
-      target_training_showup_rate: 65,
-      target_preorder_conversion_rate: 25,
+      target_training_showup_rate: 50,
+      target_preorder_conversion_rate: 30,
     }));
   }
 
-  // 2. Changing Daily Preorders -> reverse calculates Training Fixed (/25%) and Calls (/30%)
+  // 2. Changing Daily Preorders -> reverse calculates Attended (/30%), Training Fixed (/50%) and Calls (/30%)
   function handleDailyPreordersChange(val: number) {
     const preorders = Math.max(0, val);
-    const fixed = Math.round(preorders / 0.25);
+    const attended = Math.round(preorders / 0.30);
+    const fixed = Math.round(attended / 0.50);
     const calls = Math.round(fixed / 0.30);
-    const attended = Math.round(fixed * 0.65);
     setTargets((prev) => ({
       ...prev,
       target_daily_preorders: preorders,
@@ -615,17 +615,17 @@ export default function SettingsView() {
       target_daily_calls: calls,
       target_daily_attended: attended,
       target_lead_conversion_rate: 30,
-      target_training_showup_rate: 65,
-      target_preorder_conversion_rate: 25,
+      target_training_showup_rate: 50,
+      target_preorder_conversion_rate: 30,
     }));
   }
 
-  // 3. Changing Training Fixed -> auto calculates Calls (/30%), Attended (65%), Preorders (25%)
+  // 3. Changing Training Fixed -> auto calculates Calls (/30%), Attended (50% of fixed), Preorders (30% of attended)
   function handleTrainingFixedChange(val: number) {
     const fixed = Math.max(0, val);
     const calls = Math.round(fixed / 0.30);
-    const attended = Math.round(fixed * 0.65);
-    const preorders = Math.round(fixed * 0.25);
+    const attended = Math.round(fixed * 0.50);
+    const preorders = Math.round(attended * 0.30);
     setTargets((prev) => ({
       ...prev,
       target_daily_training_fixed: fixed,
@@ -633,8 +633,8 @@ export default function SettingsView() {
       target_daily_attended: attended,
       target_daily_preorders: preorders,
       target_lead_conversion_rate: 30,
-      target_training_showup_rate: 65,
-      target_preorder_conversion_rate: 25,
+      target_training_showup_rate: 50,
+      target_preorder_conversion_rate: 30,
     }));
   }
 
@@ -1303,14 +1303,14 @@ export default function SettingsView() {
                     <p className="text-white/50">{targets.target_daily_training_fixed * 5} / sem · {targets.target_daily_training_fixed * workingDaysMonth} / mois</p>
                   </div>
                   <div className="bg-white/5 p-2 rounded-lg border border-white/5">
-                    <p className="text-white/60">🎓 3. Présents (65%)</p>
-                    <p className="text-emerald-300 font-bold text-xs mt-0.5">{targets.target_daily_attended || 10} / jour</p>
-                    <p className="text-white/50">{(targets.target_daily_attended || 10) * 5} / sem · {(targets.target_daily_attended || 10) * workingDaysMonth} / mois</p>
+                    <p className="text-white/60">🎓 3. Présents (50%)</p>
+                    <p className="text-emerald-300 font-bold text-xs mt-0.5">{targets.target_daily_attended || 8} / jour</p>
+                    <p className="text-white/50">{(targets.target_daily_attended || 8) * 5} / sem · {(targets.target_daily_attended || 8) * workingDaysMonth} / mois</p>
                   </div>
                   <div className="bg-white/5 p-2 rounded-lg border border-white/5">
-                    <p className="text-white/60">🚗 4. Précommandes (25%)</p>
-                    <p className="text-purple-300 font-bold text-xs mt-0.5">{targets.target_daily_preorders || 4} / jour</p>
-                    <p className="text-white/50">{(targets.target_daily_preorders || 4) * 5} / sem · {(targets.target_daily_preorders || 4) * workingDaysMonth} / mois</p>
+                    <p className="text-white/60">🚗 4. Précommandes (30% prés.)</p>
+                    <p className="text-purple-300 font-bold text-xs mt-0.5">{targets.target_daily_preorders || 2} / jour</p>
+                    <p className="text-white/50">{(targets.target_daily_preorders || 2) * 5} / sem · {(targets.target_daily_preorders || 2) * workingDaysMonth} / mois</p>
                   </div>
                 </div>
               </div>
@@ -1573,7 +1573,7 @@ export default function SettingsView() {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-semibold text-gray-700">
-                        1. Objectif Présence Candidats (65% des fixées)
+                        1. Objectif Présence Candidats (50% des fixées)
                       </label>
                       <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-purple-200 shadow-2xs">
                         <span className="text-3xs text-purple-700 font-bold uppercase tracking-wider">Poids :</span>

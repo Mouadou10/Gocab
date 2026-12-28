@@ -1493,46 +1493,56 @@ export default function PowerBiDashboardView() {
                   </div>
 
                   {/* 3. Attended Show-up from their fixed */}
-                  <div className="bg-slate-50/70 border border-slate-200 rounded-2xl p-4 space-y-2">
-                    <p className="text-3xs font-black uppercase tracking-wider text-teal-700">3. Présents en Formation (65%)</p>
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-2xl font-black text-gray-900 font-mono">{traffic?.attendedPersons ?? 0}</span>
-                      <span className="text-2xs text-gray-500 font-medium">issus de leurs fixées</span>
-                    </div>
-                    <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
-                      <div
-                        className="bg-teal-600 h-full rounded-full transition-all"
-                        style={{ width: `${Math.min(100, ((traffic?.attendedPersons ?? 0) / Math.max(1, (traffic?.trainingFixed ?? 1) * 0.65)) * 100)}%` }}
-                      />
-                    </div>
-                    <div className="flex justify-between text-3xs font-semibold">
-                      <span className="text-gray-500">Tx Présence :</span>
-                      <strong className={traffic?.attendedRate && traffic.attendedRate >= 65 ? "text-emerald-700" : "text-teal-700"}>
-                        {traffic?.attendedRate ?? 0}% (Cible 65%)
-                      </strong>
-                    </div>
-                  </div>
+                  {(() => {
+                    const showupTgt = traffic?.targetAttendedRate ?? 50;
+                    return (
+                      <div className="bg-slate-50/70 border border-slate-200 rounded-2xl p-4 space-y-2">
+                        <p className="text-3xs font-black uppercase tracking-wider text-teal-700">3. Présents en Formation ({showupTgt}%)</p>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-2xl font-black text-gray-900 font-mono">{traffic?.attendedPersons ?? 0}</span>
+                          <span className="text-2xs text-gray-500 font-medium">issus de leurs fixées</span>
+                        </div>
+                        <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className="bg-teal-600 h-full rounded-full transition-all"
+                            style={{ width: `${Math.min(100, ((traffic?.attendedPersons ?? 0) / Math.max(1, (traffic?.trainingFixed ?? 1) * (showupTgt / 100))) * 100)}%` }}
+                          />
+                        </div>
+                        <div className="flex justify-between text-3xs font-semibold">
+                          <span className="text-gray-500">Tx Présence :</span>
+                          <strong className={traffic?.attendedRate && traffic.attendedRate >= showupTgt ? "text-emerald-700" : "text-teal-700"}>
+                            {traffic?.attendedRate ?? 0}% (Cible {showupTgt}%)
+                          </strong>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* 4. Preorders / Assigned from their fixed */}
-                  <div className="bg-slate-50/70 border border-slate-200 rounded-2xl p-4 space-y-2">
-                    <p className="text-3xs font-black uppercase tracking-wider text-purple-700">4. Précommandes & Affectations (25%)</p>
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-2xl font-black text-gray-900 font-mono">{traffic?.preordersAssigned ?? 0}</span>
-                      <span className="text-2xs text-gray-500 font-medium">fin d&apos;entonnoir</span>
-                    </div>
-                    <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
-                      <div
-                        className="bg-purple-600 h-full rounded-full transition-all"
-                        style={{ width: `${Math.min(100, ((traffic?.preordersAssigned ?? 0) / Math.max(1, (traffic?.trainingFixed ?? 1) * 0.25)) * 100)}%` }}
-                      />
-                    </div>
-                    <div className="flex justify-between text-3xs font-semibold">
-                      <span className="text-gray-500">Tx Conversion Finale :</span>
-                      <strong className={traffic?.preorderAssignedRate && traffic.preorderAssignedRate >= 25 ? "text-emerald-700" : "text-purple-700"}>
-                        {traffic?.preorderAssignedRate ?? 0}% (Cible 25%)
-                      </strong>
-                    </div>
-                  </div>
+                  {(() => {
+                    const finalTgt = traffic?.targetPreorderAssignedRate ?? 15;
+                    return (
+                      <div className="bg-slate-50/70 border border-slate-200 rounded-2xl p-4 space-y-2">
+                        <p className="text-3xs font-black uppercase tracking-wider text-purple-700">4. Précommandes & Affectations ({finalTgt}%)</p>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-2xl font-black text-gray-900 font-mono">{traffic?.preordersAssigned ?? 0}</span>
+                          <span className="text-2xs text-gray-500 font-medium">fin d&apos;entonnoir</span>
+                        </div>
+                        <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className="bg-purple-600 h-full rounded-full transition-all"
+                            style={{ width: `${Math.min(100, ((traffic?.preordersAssigned ?? 0) / Math.max(1, (traffic?.trainingFixed ?? 1) * (finalTgt / 100))) * 100)}%` }}
+                          />
+                        </div>
+                        <div className="flex justify-between text-3xs font-semibold">
+                          <span className="text-gray-500">Tx Conversion Finale :</span>
+                          <strong className={traffic?.preorderAssignedRate && traffic.preorderAssignedRate >= finalTgt ? "text-emerald-700" : "text-purple-700"}>
+                            {traffic?.preorderAssignedRate ?? 0}% (Cible {finalTgt}%)
+                          </strong>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* ── Visual Analytics Grid: Donut + Funnel ──────────── */}
@@ -1788,8 +1798,8 @@ export default function PowerBiDashboardView() {
                     </div>
                     <div className="flex justify-between text-3xs font-semibold">
                       <span className="text-gray-500">Tx de Présence :</span>
-                      <strong className={onboarding?.showupRate && onboarding.showupRate >= (onboarding?.targetShowupRate ?? 65) ? "text-emerald-700" : "text-amber-700"}>
-                        {onboarding?.showupRate ?? 0}% (Cible {onboarding?.targetShowupRate ?? 65}%)
+                      <strong className={onboarding?.showupRate && onboarding.showupRate >= (onboarding?.targetShowupRate ?? 50) ? "text-emerald-700" : "text-amber-700"}>
+                        {onboarding?.showupRate ?? 0}% (Cible {onboarding?.targetShowupRate ?? 50}%)
                       </strong>
                     </div>
                   </div>
@@ -1810,20 +1820,26 @@ export default function PowerBiDashboardView() {
                     <div className="space-y-1 pt-0.5">
                       <div className="flex justify-between text-3xs font-semibold">
                         <span className="text-gray-500">Tx Conv. / Inscrits :</span>
-                        <strong className={onboarding?.preorderAssignedRate && onboarding.preorderAssignedRate >= (onboarding?.targetPreorderAssignedRate ?? 25) ? "text-emerald-700" : "text-emerald-600"}>
-                          {onboarding?.preorderAssignedRate ?? 0}% <span className="text-3xs text-gray-400 font-normal">/ {onboarding?.targetPreorderAssignedRate ?? 25}%</span>
+                        <strong className={onboarding?.preorderAssignedRate && onboarding.preorderAssignedRate >= (onboarding?.targetPreorderAssignedRate ?? 15) ? "text-emerald-700" : "text-emerald-600"}>
+                          {onboarding?.preorderAssignedRate ?? 0}% <span className="text-3xs text-gray-400 font-normal">/ {onboarding?.targetPreorderAssignedRate ?? 15}%</span>
                         </strong>
                       </div>
-                      <div className="flex justify-between items-center text-3xs font-semibold bg-white px-2 py-1 rounded-lg border border-slate-200">
-                        <span className="text-purple-800 font-bold">Tx Conv. / Présents :</span>
-                        <span className={`px-1.5 py-0.5 rounded font-black font-mono text-3xs ${
-                          (onboarding?.conversionPerAttendedRate ?? 0) >= 20
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-rose-100 text-rose-800"
-                        }`}>
-                          {onboarding?.conversionPerAttendedRate ?? 0}% {(onboarding?.conversionPerAttendedRate ?? 0) >= 20 ? "✓" : "⚠️"} (Cible &gt; 20%)
-                        </span>
-                      </div>
+                      {(() => {
+                        const convAttTgt = onboarding?.targetConversionPerAttendedRate ?? 30;
+                        const convAttVal = onboarding?.conversionPerAttendedRate ?? 0;
+                        return (
+                          <div className="flex justify-between items-center text-3xs font-semibold bg-white px-2 py-1 rounded-lg border border-slate-200">
+                            <span className="text-purple-800 font-bold">Tx Conv. / Présents :</span>
+                            <span className={`px-1.5 py-0.5 rounded font-black font-mono text-3xs ${
+                              convAttVal >= convAttTgt
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-rose-100 text-rose-800"
+                            }`}>
+                              {convAttVal}% {convAttVal >= convAttTgt ? "✓" : "⚠️"} (Cible &ge; {convAttTgt}%)
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -2150,7 +2166,7 @@ export default function PowerBiDashboardView() {
                               <td className="py-2.5 text-center font-black text-gray-900 font-mono">{session.preordersAssignedTotal}</td>
                               <td className="py-2.5 text-center">
                                 <span className={`inline-block px-2 py-0.5 rounded-md font-black font-mono text-xs ${
-                                  session.conversionPerAttendedPct >= 20
+                                  session.conversionPerAttendedPct >= (session.targetConversionPct ?? 30)
                                     ? "bg-emerald-100 text-emerald-800"
                                     : session.attendedCount === 0
                                     ? "bg-gray-100 text-gray-500"
@@ -2166,11 +2182,11 @@ export default function PowerBiDashboardView() {
                                   </span>
                                 ) : session.isCompliant ? (
                                   <span className="text-3xs px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full font-black border border-emerald-300">
-                                    ✅ Conforme (&gt; 20%)
+                                    ✅ Conforme (&ge; {session.targetConversionPct ?? 30}%)
                                   </span>
                                 ) : (
                                   <span className="text-3xs px-2 py-0.5 bg-rose-100 text-rose-800 rounded-full font-black border border-rose-300">
-                                    ⚠️ Sous objectif (&le; 20%)
+                                    ⚠️ Sous objectif (&lt; {session.targetConversionPct ?? 30}%)
                                   </span>
                                 )}
                               </td>

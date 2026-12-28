@@ -658,21 +658,21 @@ function TrainingScorecardComponent({
           </p>
         </div>
 
-        {/* Card 4: Conversion Rate per Convoqués (> 20% Target) & Preorder-Assign / Présents */}
+        {/* Card 4: Conversion Rate per Convoqués (>= 15% Target) & Preorder-Assign / Présents (>= 30% Target) */}
         <div className="bg-slate-50/70 rounded-xl p-4 border border-slate-200/70 flex flex-col justify-between">
           {/* Top Metric: Tx Conversion / Convoqués */}
           <div>
             <div className="flex items-center justify-between mb-1">
               <span className="text-xs font-bold text-slate-600">Tx Conversion / Convoqués</span>
               <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                Number(conversionRate) >= 20 ? "bg-emerald-100 text-emerald-800 font-black" : "bg-purple-100 text-purple-800"
+                Number(conversionRate) >= 15 ? "bg-emerald-100 text-emerald-800 font-black" : "bg-purple-100 text-purple-800"
               }`}>
-                Cible &gt; 20%
+                Cible &ge; 15%
               </span>
             </div>
             <div className="flex items-baseline gap-2 mb-1.5">
               <span className={`text-xl font-black ${
-                Number(conversionRate) >= 20 ? "text-emerald-700" : "text-purple-700"
+                Number(conversionRate) >= 15 ? "text-emerald-700" : "text-purple-700"
               }`}>{conversionRate}%</span>
               <span className="text-[11px] text-slate-500 font-semibold">
                 ({totalConverted} / {totalInTraining} convoqués)
@@ -681,9 +681,9 @@ function TrainingScorecardComponent({
             <div className="w-full bg-slate-200 rounded-full h-1.5">
               <div
                 className={`h-1.5 rounded-full transition-all duration-500 ${
-                  Number(conversionRate) >= 20 ? 'bg-emerald-500' : 'bg-purple-500'
+                  Number(conversionRate) >= 15 ? 'bg-emerald-500' : 'bg-purple-500'
                 }`}
-                style={{ width: `${Math.min(100, (Number(conversionRate) / 20) * 100)}%` }}
+                style={{ width: `${Math.min(100, (Number(conversionRate) / 15) * 100)}%` }}
               />
             </div>
             <p className="text-[10px] text-slate-500 mt-1">
@@ -696,14 +696,14 @@ function TrainingScorecardComponent({
             <div className="flex items-center justify-between mb-1">
               <span className="text-xs font-bold text-slate-600">% Preorder-Assign / Présents</span>
               <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                Number(conversionPerAttendedRate) >= 50 ? "bg-emerald-100 text-emerald-800 font-black" : "bg-indigo-100 text-indigo-800"
+                Number(conversionPerAttendedRate) >= 30 ? "bg-emerald-100 text-emerald-800 font-black" : "bg-indigo-100 text-indigo-800"
               }`}>
-                {conversionPerAttendedRate}%
+                Cible &ge; 30%
               </span>
             </div>
             <div className="flex items-baseline gap-2 mb-1.5">
               <span className={`text-xl font-black ${
-                Number(conversionPerAttendedRate) >= 50 ? "text-emerald-700" : "text-indigo-700"
+                Number(conversionPerAttendedRate) >= 30 ? "text-emerald-700" : "text-indigo-700"
               }`}>{conversionPerAttendedRate}%</span>
               <span className="text-[11px] text-slate-500 font-semibold">
                 ({totalConverted} / {attendedCount} présents)
@@ -712,9 +712,9 @@ function TrainingScorecardComponent({
             <div className="w-full bg-slate-200 rounded-full h-1.5">
               <div
                 className={`h-1.5 rounded-full transition-all duration-500 ${
-                  Number(conversionPerAttendedRate) >= 50 ? 'bg-emerald-500' : 'bg-indigo-500'
+                  Number(conversionPerAttendedRate) >= 30 ? 'bg-emerald-500' : 'bg-indigo-500'
                 }`}
-                style={{ width: `${Math.min(100, Number(conversionPerAttendedRate))}%` }}
+                style={{ width: `${Math.min(100, (Number(conversionPerAttendedRate) / 30) * 100)}%` }}
               />
             </div>
             <p className="text-[10px] text-slate-500 mt-1">

@@ -72,12 +72,12 @@ const DEFAULT_TARGETS: DepartmentTargets = {
   target_daily_calls: 50,
   target_daily_training_fixed: 15, // 30% of calls
   target_weekly_leads: 100,
-  target_daily_preorders: 4, // 25% of training fixed
-  target_daily_attended: 10, // 65% of training fixed
-  target_training_showup_rate: 65, // 65% show-up rate
+  target_daily_preorders: 2, // 30% of attended (15% of training fixed)
+  target_daily_attended: 8, // 50% of training fixed
+  target_training_showup_rate: 50, // 50% show-up rate
   target_kyc_completion_rate: 25,
   target_lead_conversion_rate: 30, // 30% conversion rate
-  target_preorder_conversion_rate: 25, // 25% preorder rate
+  target_preorder_conversion_rate: 30, // 30% of presence rate
   target_active_fleet_rate: 85,
   target_max_downtime_days: 10, // AVG of cars staying in maintenance <= 10 days
   target_weekly_churn_limit: 2,
@@ -204,26 +204,28 @@ export async function GET(request: NextRequest) {
           ? 0
           : DEFAULT_TARGETS.weight_field_missing_docs;
 
+        const parsedAttended = isNum(parsed.target_daily_attended)
+          ? Number(parsed.target_daily_attended)
+          : Math.round(fixed * 0.5);
+
         targets = {
           ...DEFAULT_TARGETS,
           ...parsed,
           target_daily_calls: calls,
           target_daily_training_fixed: fixed,
-          target_daily_attended: isNum(parsed.target_daily_attended)
-            ? Number(parsed.target_daily_attended)
-            : Math.round(fixed * 0.65),
+          target_daily_attended: parsedAttended,
           target_daily_preorders: isNum(parsed.target_daily_preorders)
             ? Number(parsed.target_daily_preorders)
-            : Math.round(fixed * 0.25),
+            : Math.round(parsedAttended * 0.3),
           target_training_showup_rate: isNum(parsed.target_training_showup_rate)
             ? Number(parsed.target_training_showup_rate)
-            : 65,
+            : 50,
           target_lead_conversion_rate: isNum(parsed.target_lead_conversion_rate)
             ? Number(parsed.target_lead_conversion_rate)
             : 30,
           target_preorder_conversion_rate: isNum(parsed.target_preorder_conversion_rate)
             ? Number(parsed.target_preorder_conversion_rate)
-            : 25,
+            : 30,
           target_avg_available_days: isNum(parsed.target_avg_available_days)
             ? Number(parsed.target_avg_available_days)
             : 1.0,
@@ -340,8 +342,11 @@ export async function GET(request: NextRequest) {
     const scaledTasksTarget = targetRangeInfo.scaledTasksTarget;
 
     const effectiveLeadConvRate = targetRangeInfo.targetLeadConversionRate || 30;
-    const effectiveShowupRate = targetRangeInfo.targetTrainingShowupRate || 65;
-    const effectivePreorderConvRate = targetRangeInfo.targetPreorderConversionRate || 25;
+    const effectiveShowupRate = targetRangeInfo.targetTrainingShowupRate || 50;
+    const effectivePreorderConvRate = targetRangeInfo.targetPreorderConversionRate || 30;
+    const effectivePreorderOfScheduledRate = Number(
+      ((effectiveShowupRate * effectivePreorderConvRate) / 100).toFixed(1)
+    );
     const effectiveMaxAvailableDays = targetRangeInfo.targetMaxAvailableDays || 1.0;
 
     const wTrafficCalls = targetRangeInfo.weights.traffic.calls;
@@ -756,7 +761,7 @@ export async function GET(request: NextRequest) {
     const onboardingShowupRate = scheduledTrainingCount > 0 ? Number(((onboardingAttendedCount / scheduledTrainingCount) * 100).toFixed(1)) : 0;
     const onboardingConversionRate = scheduledTrainingCount > 0 ? Number(((onboardingPreorderAssignedTotal / scheduledTrainingCount) * 100).toFixed(1)) : 0;
 
-    // Conversion rate specifically of attended candidates: % preorder-assign / attended (Target: > 20% in each session)
+    // Conversion rate specifically of attended candidates: % preorder-assign / attended (Target: >= effectivePreorderConvRate%)
     const onboardingAttendedConversionRate = onboardingAttendedCount > 0
       ? Number(((onboardingPreorderAssignedTotal / onboardingAttendedCount) * 100).toFixed(1))
       : 0;
@@ -844,7 +849,7 @@ export async function GET(request: NextRequest) {
         const conversionPerAttendedPct = s.attendedCount > 0
           ? Number(((totalPreordersAssigned / s.attendedCount) * 100).toFixed(1))
           : 0;
-        const isCompliant = s.attendedCount > 0 && conversionPerAttendedPct >= 20.0;
+        const isCompliant = s.attendedCount > 0 && conversionPerAttendedPct >= effectivePreorderConvRate;
         return {
           date: s.date,
           convokedCount: s.convokedCount,
@@ -854,7 +859,7 @@ export async function GET(request: NextRequest) {
           assignedCount: s.assignedCount,
           preordersAssignedTotal: totalPreordersAssigned,
           conversionPerAttendedPct,
-          targetConversionPct: 20.0,
+          targetConversionPct: effectivePreorderConvRate,
           isCompliant,
         };
       })
@@ -2582,7 +2587,7 @@ export async function GET(request: NextRequest) {
             weightPct: wOnbAttended,
           },
           {
-            title: `Précommandes & Véhicules Affectés (${effectivePreorderConvRate}%)`,
+            title: `Précommandes & Véhicules Affectés (${effectivePreorderConvRate}% des présents)`,
             subtitle: `Pondération ${wOnbPreorders}% · Conversion Contrats`,
             actualLabel: `${onboardingPreorderAssignedTotal} (${onboardingAssignedCount} affect. + ${onboardingPreordersCount} précom.)`,
             targetLabel: `Cible ${scaledPreordersTarget} (${Number(preordersAttainment.toFixed(1))}%)`,
@@ -2904,7 +2909,7 @@ export async function GET(request: NextRequest) {
         targetAttendedRate: effectiveShowupRate,
         preordersAssigned: trafficPreordersAssigned,
         preorderAssignedRate: trafficPreorderAssignedRate,
-        targetPreorderAssignedRate: effectivePreorderConvRate,
+        targetPreorderAssignedRate: effectivePreorderOfScheduledRate,
         teamAttainmentPct: trafficTeamAttainmentPct,
         monthlyBonusBudgetMAD: 1000,
         bonusEarnedMAD: trafficTeamBonusEarnedMAD,
@@ -2963,9 +2968,9 @@ export async function GET(request: NextRequest) {
         showupRate: onboardingShowupRate,
         targetShowupRate: effectiveShowupRate,
         preorderAssignedRate: onboardingConversionRate,
-        targetPreorderAssignedRate: effectivePreorderConvRate,
+        targetPreorderAssignedRate: effectivePreorderOfScheduledRate,
         conversionPerAttendedRate: onboardingAttendedConversionRate,
-        targetConversionPerAttendedRate: 20.0,
+        targetConversionPerAttendedRate: effectivePreorderConvRate,
         avgDaysCarAvailable,
         targetAvgDaysCarAvailable: effectiveMaxAvailableDays,
         velocityScorePct,
@@ -2995,7 +3000,7 @@ export async function GET(request: NextRequest) {
             contributionPct: Number(((wOnbAttended * Math.min(150, attendedAttainment)) / onboardingWeightSum).toFixed(1)),
           },
           {
-            kpi: `Précommandes & Affectations (${effectivePreorderConvRate}%)`,
+            kpi: `Précommandes & Affectations (${effectivePreorderConvRate}% des présents)`,
             actual: `${onboardingPreorderAssignedTotal} précommandes`,
             target: `${scaledPreordersTarget} précommandes`,
             targetFormula: targetRangeInfo.kpiFormulas.preorders,
