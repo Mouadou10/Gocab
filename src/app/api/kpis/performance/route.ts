@@ -180,58 +180,201 @@ export async function GET(request: NextRequest) {
       targetHistorySetting = historySetting;
       if (setting?.value) {
         const parsed = JSON.parse(setting.value);
-        const calls = Number(parsed.target_daily_calls) || DEFAULT_TARGETS.target_daily_calls;
-        const fixed = Number(parsed.target_daily_training_fixed) || Math.round(calls * 0.30);
+        const isNum = (v: any) =>
+          v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v));
+        const calls = isNum(parsed.target_daily_calls)
+          ? Number(parsed.target_daily_calls)
+          : DEFAULT_TARGETS.target_daily_calls;
+        const fixed = isNum(parsed.target_daily_training_fixed)
+          ? Number(parsed.target_daily_training_fixed)
+          : Math.round(calls * 0.30);
+        const wFieldMission = isNum(parsed.weight_field_mission)
+          ? Number(parsed.weight_field_mission)
+          : DEFAULT_TARGETS.weight_field_mission;
+        const wFieldAttestation = isNum(parsed.weight_field_attestation)
+          ? Number(parsed.weight_field_attestation)
+          : DEFAULT_TARGETS.weight_field_attestation;
+        const wFieldTickets = isNum(parsed.weight_field_tickets)
+          ? Number(parsed.weight_field_tickets)
+          : DEFAULT_TARGETS.weight_field_tickets;
+        const fieldThreeSum = wFieldMission + wFieldAttestation + wFieldTickets;
+        const wFieldMissingDocs = isNum(parsed.weight_field_missing_docs)
+          ? Number(parsed.weight_field_missing_docs)
+          : fieldThreeSum >= 99.5
+          ? 0
+          : DEFAULT_TARGETS.weight_field_missing_docs;
+
         targets = {
           ...DEFAULT_TARGETS,
           ...parsed,
           target_daily_calls: calls,
           target_daily_training_fixed: fixed,
-          target_daily_attended: Math.round(fixed * 0.65),
-          target_daily_preorders: Math.round(fixed * 0.25),
-          target_training_showup_rate: Number(parsed.target_training_showup_rate) || 65,
-          target_lead_conversion_rate: Number(parsed.target_lead_conversion_rate) || 30,
-          target_preorder_conversion_rate: Number(parsed.target_preorder_conversion_rate) || 25,
-          target_avg_available_days: Number(parsed.target_avg_available_days) || 1.0,
-          monthly_bonus_amount_mad: Number(parsed.monthly_bonus_amount_mad) || 1000,
-          target_min_collection_rate: Number(parsed.target_min_collection_rate) || 50,
-          target_collection_rate: Number(parsed.target_collection_rate) >= 50 && Number(parsed.target_collection_rate) <= 65 ? Number(parsed.target_collection_rate) : 60,
-          target_max_downtime_days: Number(parsed.target_max_downtime_days) || 10,
-          target_weekly_churn_limit: Number(parsed.target_weekly_churn_limit) || DEFAULT_TARGETS.target_weekly_churn_limit,
-          target_monthly_churn_rate: Number(parsed.target_monthly_churn_rate) || 20,
-          target_max_vidange_hours: Number(parsed.target_max_vidange_hours) || 1.0,
-          target_max_field_mission_hours: Number(parsed.target_max_field_mission_hours) || 3.0,
-          target_monthly_inspection_rate: Number(parsed.target_monthly_inspection_rate) || 90,
-          target_sla_resolution_rate: Number(parsed.target_sla_resolution_rate) || 95,
-          target_daily_tasks: Number(parsed.target_daily_tasks) || DEFAULT_TARGETS.target_daily_tasks,
-          target_fleet_uptime: Number(parsed.target_fleet_uptime) || DEFAULT_TARGETS.target_fleet_uptime,
-          target_ticket_resolution_rate: Number(parsed.target_ticket_resolution_rate) || Number(parsed.target_sla_resolution_rate) || 95,
+          target_daily_attended: isNum(parsed.target_daily_attended)
+            ? Number(parsed.target_daily_attended)
+            : Math.round(fixed * 0.65),
+          target_daily_preorders: isNum(parsed.target_daily_preorders)
+            ? Number(parsed.target_daily_preorders)
+            : Math.round(fixed * 0.25),
+          target_training_showup_rate: isNum(parsed.target_training_showup_rate)
+            ? Number(parsed.target_training_showup_rate)
+            : 65,
+          target_lead_conversion_rate: isNum(parsed.target_lead_conversion_rate)
+            ? Number(parsed.target_lead_conversion_rate)
+            : 30,
+          target_preorder_conversion_rate: isNum(parsed.target_preorder_conversion_rate)
+            ? Number(parsed.target_preorder_conversion_rate)
+            : 25,
+          target_avg_available_days: isNum(parsed.target_avg_available_days)
+            ? Number(parsed.target_avg_available_days)
+            : 1.0,
+          monthly_bonus_amount_mad: isNum(parsed.monthly_bonus_amount_mad)
+            ? Number(parsed.monthly_bonus_amount_mad)
+            : 1000,
+          target_min_collection_rate: isNum(parsed.target_min_collection_rate)
+            ? Number(parsed.target_min_collection_rate)
+            : 50,
+          target_collection_rate:
+            isNum(parsed.target_collection_rate) &&
+            Number(parsed.target_collection_rate) > 0 &&
+            Number(parsed.target_collection_rate) <= 100
+              ? Number(parsed.target_collection_rate)
+              : 60,
+          target_max_downtime_days: isNum(parsed.target_max_downtime_days)
+            ? Number(parsed.target_max_downtime_days)
+            : 10,
+          target_weekly_churn_limit: isNum(parsed.target_weekly_churn_limit)
+            ? Number(parsed.target_weekly_churn_limit)
+            : DEFAULT_TARGETS.target_weekly_churn_limit,
+          target_monthly_churn_rate: isNum(parsed.target_monthly_churn_rate)
+            ? Number(parsed.target_monthly_churn_rate)
+            : 20,
+          target_max_vidange_hours: isNum(parsed.target_max_vidange_hours)
+            ? Number(parsed.target_max_vidange_hours)
+            : 1.0,
+          target_max_field_mission_hours: isNum(parsed.target_max_field_mission_hours)
+            ? Number(parsed.target_max_field_mission_hours)
+            : 3.0,
+          target_monthly_inspection_rate: isNum(parsed.target_monthly_inspection_rate)
+            ? Number(parsed.target_monthly_inspection_rate)
+            : 90,
+          target_sla_resolution_rate: isNum(parsed.target_sla_resolution_rate)
+            ? Number(parsed.target_sla_resolution_rate)
+            : 95,
+          target_daily_tasks: isNum(parsed.target_daily_tasks)
+            ? Number(parsed.target_daily_tasks)
+            : DEFAULT_TARGETS.target_daily_tasks,
+          target_fleet_uptime: isNum(parsed.target_fleet_uptime)
+            ? Number(parsed.target_fleet_uptime)
+            : DEFAULT_TARGETS.target_fleet_uptime,
+          target_ticket_resolution_rate: isNum(parsed.target_ticket_resolution_rate)
+            ? Number(parsed.target_ticket_resolution_rate)
+            : isNum(parsed.target_sla_resolution_rate)
+            ? Number(parsed.target_sla_resolution_rate)
+            : 95,
 
-          // Dynamic Weights Parsing
-          weight_traffic_calls: parsed.weight_traffic_calls !== undefined ? Number(parsed.weight_traffic_calls) : DEFAULT_TARGETS.weight_traffic_calls,
-          weight_traffic_training: parsed.weight_traffic_training !== undefined ? Number(parsed.weight_traffic_training) : DEFAULT_TARGETS.weight_traffic_training,
-          weight_traffic_conversion: parsed.weight_traffic_conversion !== undefined ? Number(parsed.weight_traffic_conversion) : DEFAULT_TARGETS.weight_traffic_conversion,
+          // Dynamic Weights Parsing (preserving explicit 0 values)
+          weight_traffic_calls: isNum(parsed.weight_traffic_calls)
+            ? Number(parsed.weight_traffic_calls)
+            : DEFAULT_TARGETS.weight_traffic_calls,
+          weight_traffic_training: isNum(parsed.weight_traffic_training)
+            ? Number(parsed.weight_traffic_training)
+            : DEFAULT_TARGETS.weight_traffic_training,
+          weight_traffic_conversion: isNum(parsed.weight_traffic_conversion)
+            ? Number(parsed.weight_traffic_conversion)
+            : DEFAULT_TARGETS.weight_traffic_conversion,
 
-          weight_onboarding_attended: parsed.weight_onboarding_attended !== undefined ? Number(parsed.weight_onboarding_attended) : DEFAULT_TARGETS.weight_onboarding_attended,
-          weight_onboarding_preorders: parsed.weight_onboarding_preorders !== undefined ? Number(parsed.weight_onboarding_preorders) : DEFAULT_TARGETS.weight_onboarding_preorders,
-          weight_onboarding_velocity: parsed.weight_onboarding_velocity !== undefined ? Number(parsed.weight_onboarding_velocity) : DEFAULT_TARGETS.weight_onboarding_velocity,
+          weight_onboarding_attended: isNum(parsed.weight_onboarding_attended)
+            ? Number(parsed.weight_onboarding_attended)
+            : DEFAULT_TARGETS.weight_onboarding_attended,
+          weight_onboarding_preorders: isNum(parsed.weight_onboarding_preorders)
+            ? Number(parsed.weight_onboarding_preorders)
+            : DEFAULT_TARGETS.weight_onboarding_preorders,
+          weight_onboarding_velocity: isNum(parsed.weight_onboarding_velocity)
+            ? Number(parsed.weight_onboarding_velocity)
+            : DEFAULT_TARGETS.weight_onboarding_velocity,
 
-          weight_fleet_cash: parsed.weight_fleet_cash !== undefined ? Number(parsed.weight_fleet_cash) : DEFAULT_TARGETS.weight_fleet_cash,
-          weight_fleet_churn: parsed.weight_fleet_churn !== undefined ? Number(parsed.weight_fleet_churn) : DEFAULT_TARGETS.weight_fleet_churn,
-          weight_fleet_maintenance: parsed.weight_fleet_maintenance !== undefined ? Number(parsed.weight_fleet_maintenance) : DEFAULT_TARGETS.weight_fleet_maintenance,
-          weight_fleet_vidange: parsed.weight_fleet_vidange !== undefined ? Number(parsed.weight_fleet_vidange) : DEFAULT_TARGETS.weight_fleet_vidange,
-          weight_fleet_mission: parsed.weight_fleet_mission !== undefined ? Number(parsed.weight_fleet_mission) : DEFAULT_TARGETS.weight_fleet_mission,
+          weight_fleet_cash: isNum(parsed.weight_fleet_cash)
+            ? Number(parsed.weight_fleet_cash)
+            : DEFAULT_TARGETS.weight_fleet_cash,
+          weight_fleet_churn: isNum(parsed.weight_fleet_churn)
+            ? Number(parsed.weight_fleet_churn)
+            : DEFAULT_TARGETS.weight_fleet_churn,
+          weight_fleet_maintenance: isNum(parsed.weight_fleet_maintenance)
+            ? Number(parsed.weight_fleet_maintenance)
+            : DEFAULT_TARGETS.weight_fleet_maintenance,
+          weight_fleet_vidange: isNum(parsed.weight_fleet_vidange)
+            ? Number(parsed.weight_fleet_vidange)
+            : DEFAULT_TARGETS.weight_fleet_vidange,
+          weight_fleet_mission: isNum(parsed.weight_fleet_mission)
+            ? Number(parsed.weight_fleet_mission)
+            : DEFAULT_TARGETS.weight_fleet_mission,
 
-          target_max_missing_docs_days: Number(parsed.target_max_missing_docs_days) || 3.0,
-          weight_field_mission: parsed.weight_field_mission !== undefined ? Number(parsed.weight_field_mission) : DEFAULT_TARGETS.weight_field_mission,
-          weight_field_attestation: parsed.weight_field_attestation !== undefined ? Number(parsed.weight_field_attestation) : DEFAULT_TARGETS.weight_field_attestation,
-          weight_field_tickets: parsed.weight_field_tickets !== undefined ? Number(parsed.weight_field_tickets) : DEFAULT_TARGETS.weight_field_tickets,
-          weight_field_missing_docs: parsed.weight_field_missing_docs !== undefined ? Number(parsed.weight_field_missing_docs) : DEFAULT_TARGETS.weight_field_missing_docs,
+          target_max_missing_docs_days: isNum(parsed.target_max_missing_docs_days)
+            ? Number(parsed.target_max_missing_docs_days)
+            : 3.0,
+          weight_field_mission: wFieldMission,
+          weight_field_attestation: wFieldAttestation,
+          weight_field_tickets: wFieldTickets,
+          weight_field_missing_docs: wFieldMissingDocs,
         };
       }
     } catch (err) {
       console.warn("Using default KPI targets:", err);
     }
+
+    // ── Date-Effective Targets & Weights Resolution (Moroccan Business Calendar) ─
+    // Resolves exact operational targets, rates, thresholds, and weights active on each
+    // working day inside [startDate, endDate] so mid-period changes adapt every KPI.
+    const historyList = parseTargetHistory(targetHistorySetting?.value, targets);
+    const targetRangeInfo = getTargetsForRange(startDate, endDate, historyList, targets);
+
+    const dailyCallsTarget = targetRangeInfo.dailyCallsTarget;
+    const dailyTrainingFixedTarget = targetRangeInfo.dailyTrainingTarget;
+    const dailyAttendedTarget = targetRangeInfo.dailyAttendedTarget;
+    const dailyPreordersTarget = targetRangeInfo.dailyPreordersTarget;
+
+    const scaledCallsTarget = targetRangeInfo.scaledCallsTarget;
+    const scaledTrainingTarget = targetRangeInfo.scaledTrainingTarget;
+    const scaledAttendedTarget = targetRangeInfo.scaledAttendedTarget;
+    const scaledPreordersTarget = targetRangeInfo.scaledPreordersTarget;
+    const scaledTasksTarget = targetRangeInfo.scaledTasksTarget;
+
+    const effectiveLeadConvRate = targetRangeInfo.targetLeadConversionRate || 30;
+    const effectiveShowupRate = targetRangeInfo.targetTrainingShowupRate || 65;
+    const effectivePreorderConvRate = targetRangeInfo.targetPreorderConversionRate || 25;
+    const effectiveMaxAvailableDays = targetRangeInfo.targetMaxAvailableDays || 1.0;
+
+    const wTrafficCalls = targetRangeInfo.weights.traffic.calls;
+    const wTrafficTraining = targetRangeInfo.weights.traffic.training;
+    const wTrafficConversion = targetRangeInfo.weights.traffic.conversion;
+    const trafficWeightSum = targetRangeInfo.weights.traffic.total || 100;
+
+    const wOnbAttended = targetRangeInfo.weights.onboarding.attended;
+    const wOnbPreorders = targetRangeInfo.weights.onboarding.preorders;
+    const wOnbVelocity = targetRangeInfo.weights.onboarding.velocity;
+    const onboardingWeightSum = targetRangeInfo.weights.onboarding.total || 100;
+
+    const wFleetCash = targetRangeInfo.weights.fleet.cash;
+    const wFleetChurn = targetRangeInfo.weights.fleet.churn;
+    const wFleetMaint = targetRangeInfo.weights.fleet.maintenance;
+    const wFleetVidange = targetRangeInfo.weights.fleet.vidange;
+    const wFleetMission = targetRangeInfo.weights.fleet.mission;
+    const fleetWeightSum = targetRangeInfo.weights.fleet.total || 100;
+
+    const wFieldMission = targetRangeInfo.weights.field.mission;
+    const wFieldAttestation = targetRangeInfo.weights.field.attestation;
+    const wFieldTickets = targetRangeInfo.weights.field.tickets;
+    const wFieldMissingDocs = targetRangeInfo.weights.field.missingDocs;
+    const fieldWeightSum = targetRangeInfo.weights.field.total || 100;
+
+    const firstDayOfMonth = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), 1, 0, 0, 0));
+    const lastDayOfMonth = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+    const fullMonthTargetInfo = getTargetsForRange(firstDayOfMonth, lastDayOfMonth, historyList, targets);
+
+    const monthlyCallsTarget = fullMonthTargetInfo.scaledCallsTarget;
+    const monthlyTrainingTarget = fullMonthTargetInfo.scaledTrainingTarget;
+    const monthlyAttendedTarget = fullMonthTargetInfo.scaledAttendedTarget;
+    const monthlyPreordersTarget = fullMonthTargetInfo.scaledPreordersTarget;
 
     // 2. Fetch Users
     const users = await prisma.user.findMany({
@@ -469,31 +612,6 @@ export async function GET(request: NextRequest) {
 
     const attendanceRate = trainingFixed > 0 ? Number(((attendedPersons / trainingFixed) * 100).toFixed(1)) : 0;
 
-    // ── Date-Effective Targets Resolution (Moroccan Business Calendar) ─
-    // Resolves exact operational targets fixed during the selected period
-    const historyList = parseTargetHistory(targetHistorySetting?.value, targets);
-    const targetRangeInfo = getTargetsForRange(startDate, endDate, historyList, targets);
-
-    const dailyCallsTarget = targetRangeInfo.dailyCallsTarget;
-    const dailyTrainingFixedTarget = targetRangeInfo.dailyTrainingTarget;
-    const dailyAttendedTarget = targetRangeInfo.dailyAttendedTarget;
-    const dailyPreordersTarget = targetRangeInfo.dailyPreordersTarget;
-
-    const scaledCallsTarget = targetRangeInfo.scaledCallsTarget;
-    const scaledTrainingTarget = targetRangeInfo.scaledTrainingTarget;
-    const scaledAttendedTarget = targetRangeInfo.scaledAttendedTarget;
-    const scaledPreordersTarget = targetRangeInfo.scaledPreordersTarget;
-    const scaledTasksTarget = targetRangeInfo.scaledTasksTarget;
-
-    const firstDayOfMonth = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), 1, 0, 0, 0));
-    const lastDayOfMonth = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth() + 1, 0, 23, 59, 59, 999));
-    const fullMonthTargetInfo = getTargetsForRange(firstDayOfMonth, lastDayOfMonth, historyList, targets);
-
-    const monthlyCallsTarget = fullMonthTargetInfo.scaledCallsTarget;
-    const monthlyTrainingTarget = fullMonthTargetInfo.scaledTrainingTarget;
-    const monthlyAttendedTarget = fullMonthTargetInfo.scaledAttendedTarget;
-    const monthlyPreordersTarget = fullMonthTargetInfo.scaledPreordersTarget;
-
     // ── Traffic Acquisition Team (Nour & Kaoutar) ─────────────────────
     // Synchronized with Leads Prospection scorecard: strictly counts calls and trainings fixed during period
     const allTreatedWorkflowLeads = allLeads.filter(
@@ -599,14 +717,12 @@ export async function GET(request: NextRequest) {
     // Traffic Team Composite Attainment %
     const callsAttainment = scaledCallsTarget > 0 ? (trafficCallsDone / scaledCallsTarget) * 100 : 0;
     const trainingAttainment = scaledTrainingTarget > 0 ? (trafficTrainingFixed / scaledTrainingTarget) * 100 : 0;
-    const conversionAttainment = (trafficTrainingFixedRate / 30.0) * 100;
-    const trafficWeightSum =
-      (targets.weight_traffic_calls + targets.weight_traffic_training + targets.weight_traffic_conversion) || 100;
+    const conversionAttainment = (trafficTrainingFixedRate / effectiveLeadConvRate) * 100;
     const trafficTeamAttainmentPct = Number(
       (
-        (targets.weight_traffic_calls * Math.min(150, callsAttainment) +
-          targets.weight_traffic_training * Math.min(150, trainingAttainment) +
-          targets.weight_traffic_conversion * Math.min(150, conversionAttainment)) /
+        (wTrafficCalls * Math.min(150, callsAttainment) +
+          wTrafficTraining * Math.min(150, trainingAttainment) +
+          wTrafficConversion * Math.min(150, conversionAttainment)) /
         trafficWeightSum
       ).toFixed(1)
     );
@@ -765,23 +881,27 @@ export async function GET(request: NextRequest) {
       ? Number((sumAvailableDays / availableCars.length).toFixed(1))
       : 0.8;
 
-    // Fleet Velocity Score: Target <= 1.0 day
+    // Fleet Velocity Score: Target <= effectiveMaxAvailableDays day(s)
     let velocityScorePct = 100;
-    if (avgDaysCarAvailable <= 1.0) {
-      velocityScorePct = Math.min(120, Math.round(100 + (1.0 - avgDaysCarAvailable) * 20));
+    if (avgDaysCarAvailable <= effectiveMaxAvailableDays) {
+      velocityScorePct = Math.min(
+        120,
+        Math.round(100 + (effectiveMaxAvailableDays - avgDaysCarAvailable) * 20)
+      );
     } else {
-      velocityScorePct = Math.max(0, Math.round(100 - (avgDaysCarAvailable - 1.0) * 50));
+      velocityScorePct = Math.max(
+        0,
+        Math.round(100 - (avgDaysCarAvailable - effectiveMaxAvailableDays) * 50)
+      );
     }
 
     const attendedAttainment = scaledAttendedTarget > 0 ? (onboardingAttendedCount / scaledAttendedTarget) * 100 : 0;
     const preordersAttainment = scaledPreordersTarget > 0 ? (onboardingPreorderAssignedTotal / scaledPreordersTarget) * 100 : 0;
-    const onboardingWeightSum =
-      (targets.weight_onboarding_attended + targets.weight_onboarding_preorders + targets.weight_onboarding_velocity) || 100;
     const onboardingTeamAttainmentPct = Number(
       (
-        (targets.weight_onboarding_attended * Math.min(150, attendedAttainment) +
-          targets.weight_onboarding_preorders * Math.min(150, preordersAttainment) +
-          targets.weight_onboarding_velocity * Math.min(150, velocityScorePct)) /
+        (wOnbAttended * Math.min(150, attendedAttainment) +
+          wOnbPreorders * Math.min(150, preordersAttainment) +
+          wOnbVelocity * Math.min(150, velocityScorePct)) /
         onboardingWeightSum
       ).toFixed(1)
     );
@@ -982,10 +1102,10 @@ export async function GET(request: NextRequest) {
       plateCollectorMap.set(v.plate_number, col);
     });
 
-    const dailyMinCollectionRate = targets.target_min_collection_rate || 50; // 50%-60% daily target
+    const dailyMinCollectionRate = targetRangeInfo.targetMinCollectionRate || 50; // 50%-60% daily target
     const dailyMaxCollectionRate = Math.max(
-      dailyMinCollectionRate + 10,
-      targets.target_collection_rate || 60
+      dailyMinCollectionRate,
+      targetRangeInfo.targetMaxCollectionRate || 60
     );
     const weeklyCollectionTarget = 85; // 85% weekly target
     const monthlyCollectionTarget = 95; // 95% monthly target
@@ -1018,18 +1138,17 @@ export async function GET(request: NextRequest) {
         : collectionPeriodType === "weekly"
         ? `${weeklyCollectionTarget}% cible hebdo`
         : `${monthlyCollectionTarget}% cible mensuelle`;
+    const collectionTargetFormula =
+      collectionPeriodType === "daily"
+        ? [targetRangeInfo.kpiFormulas.minCollectionRate, targetRangeInfo.kpiFormulas.maxCollectionRate]
+            .filter(Boolean)
+            .join(" · ") || undefined
+        : undefined;
 
-    const maxMonthlyChurnRate = targets.target_monthly_churn_rate || 20; // <= 20% monthly
-    const maxDaysInMaintenance = targets.target_max_downtime_days || 10; // <= 10 days AVG
-    const maxHoursVidangeAdBlue = targets.target_max_vidange_hours || 1.0; // <= 1H AVG
-    const maxHoursFieldMission = targets.target_max_field_mission_hours || 3.0; // <= 3H AVG
-
-    const fleetWeightSum =
-      (targets.weight_fleet_cash +
-        targets.weight_fleet_churn +
-        targets.weight_fleet_maintenance +
-        targets.weight_fleet_vidange +
-        targets.weight_fleet_mission) || 100;
+    const maxMonthlyChurnRate = targetRangeInfo.targetMaxChurnRate || 20; // <= 20% monthly
+    const maxDaysInMaintenance = targetRangeInfo.targetMaxMaintenanceDays || 10; // <= 10 days AVG
+    const maxHoursVidangeAdBlue = targetRangeInfo.targetMaxVidangeHours || 1.0; // <= 1H AVG
+    const maxHoursFieldMission = targetRangeInfo.targetMaxFieldMissionHours || 3.0; // <= 3H AVG
 
     const computeFleetKPIs = (mgrKey: "all" | "aziz" | "mehdi") => {
       const isMgr = (collector: string) => {
@@ -1259,11 +1378,11 @@ export async function GET(request: NextRequest) {
 
       const teamAttainmentPct = Number(
         (
-          (targets.weight_fleet_cash * Math.min(150, collectionAttainmentPct) +
-            targets.weight_fleet_churn * Math.min(150, churnAttainmentPct) +
-            targets.weight_fleet_maintenance * Math.min(150, maintenanceAttainmentPct) +
-            targets.weight_fleet_vidange * Math.min(150, vidangeAttainmentPct) +
-            targets.weight_fleet_mission * Math.min(150, fieldMissionAttainmentPct)) /
+          (wFleetCash * Math.min(150, collectionAttainmentPct) +
+            wFleetChurn * Math.min(150, churnAttainmentPct) +
+            wFleetMaint * Math.min(150, maintenanceAttainmentPct) +
+            wFleetVidange * Math.min(150, vidangeAttainmentPct) +
+            wFleetMission * Math.min(150, fieldMissionAttainmentPct)) /
           fleetWeightSum
         ).toFixed(1)
       );
@@ -1275,46 +1394,56 @@ export async function GET(request: NextRequest) {
           kpi: collectionKpiLabel,
           actual: `${collectionRecoveryRate}%`,
           target: collectionTargetDisplay,
+          targetFormula: collectionTargetFormula,
           rawAttainmentPct: Number(collectionAttainmentPct.toFixed(1)),
           cappedAttainmentPct: Number(Math.min(150, collectionAttainmentPct).toFixed(1)),
-          weightPct: targets.weight_fleet_cash,
-          contributionPct: Number(((targets.weight_fleet_cash * Math.min(150, collectionAttainmentPct)) / fleetWeightSum).toFixed(1)),
+          weightPct: wFleetCash,
+          weightFormula: targetRangeInfo.weightFormulas.fleetCash,
+          contributionPct: Number(((wFleetCash * Math.min(150, collectionAttainmentPct)) / fleetWeightSum).toFixed(1)),
         },
         {
           kpi: `Churn Mensuel (≤ ${maxMonthlyChurnRate}%)`,
           actual: `${monthlyChurnRate}%`,
           target: `≤ ${maxMonthlyChurnRate}%`,
+          targetFormula: targetRangeInfo.kpiFormulas.maxChurnRate,
           rawAttainmentPct: Number(churnAttainmentPct.toFixed(1)),
           cappedAttainmentPct: Number(Math.min(150, churnAttainmentPct).toFixed(1)),
-          weightPct: targets.weight_fleet_churn,
-          contributionPct: Number(((targets.weight_fleet_churn * Math.min(150, churnAttainmentPct)) / fleetWeightSum).toFixed(1)),
+          weightPct: wFleetChurn,
+          weightFormula: targetRangeInfo.weightFormulas.fleetChurn,
+          contributionPct: Number(((wFleetChurn * Math.min(150, churnAttainmentPct)) / fleetWeightSum).toFixed(1)),
         },
         {
           kpi: `Immobilisation Garage (≤ ${maxDaysInMaintenance}j)`,
           actual: `${avgDaysInMaintenance} jours`,
           target: `≤ ${maxDaysInMaintenance} jours`,
+          targetFormula: targetRangeInfo.kpiFormulas.maxMaintenanceDays,
           rawAttainmentPct: Number(maintenanceAttainmentPct.toFixed(1)),
           cappedAttainmentPct: Number(Math.min(150, maintenanceAttainmentPct).toFixed(1)),
-          weightPct: targets.weight_fleet_maintenance,
-          contributionPct: Number(((targets.weight_fleet_maintenance * Math.min(150, maintenanceAttainmentPct)) / fleetWeightSum).toFixed(1)),
+          weightPct: wFleetMaint,
+          weightFormula: targetRangeInfo.weightFormulas.fleetMaintenance,
+          contributionPct: Number(((wFleetMaint * Math.min(150, maintenanceAttainmentPct)) / fleetWeightSum).toFixed(1)),
         },
         {
           kpi: `SLA Vidange & AdBleu (≤ ${maxHoursVidangeAdBlue}h)`,
           actual: `${avgHoursAdBlueVidange} h`,
           target: `≤ ${maxHoursVidangeAdBlue} h`,
+          targetFormula: targetRangeInfo.kpiFormulas.maxVidangeHours,
           rawAttainmentPct: Number(vidangeAttainmentPct.toFixed(1)),
           cappedAttainmentPct: Number(Math.min(150, vidangeAttainmentPct).toFixed(1)),
-          weightPct: targets.weight_fleet_vidange,
-          contributionPct: Number(((targets.weight_fleet_vidange * Math.min(150, vidangeAttainmentPct)) / fleetWeightSum).toFixed(1)),
+          weightPct: wFleetVidange,
+          weightFormula: targetRangeInfo.weightFormulas.fleetVidange,
+          contributionPct: Number(((wFleetVidange * Math.min(150, vidangeAttainmentPct)) / fleetWeightSum).toFixed(1)),
         },
         {
           kpi: `SLA Mission Terrain (≤ ${maxHoursFieldMission}h)`,
           actual: `${avgHoursFieldMission} h`,
           target: `≤ ${maxHoursFieldMission} h`,
+          targetFormula: targetRangeInfo.kpiFormulas.maxFieldMissionHours,
           rawAttainmentPct: Number(fieldMissionAttainmentPct.toFixed(1)),
           cappedAttainmentPct: Number(Math.min(150, fieldMissionAttainmentPct).toFixed(1)),
-          weightPct: targets.weight_fleet_mission,
-          contributionPct: Number(((targets.weight_fleet_mission * Math.min(150, fieldMissionAttainmentPct)) / fleetWeightSum).toFixed(1)),
+          weightPct: wFleetMission,
+          weightFormula: targetRangeInfo.weightFormulas.fleetMission,
+          contributionPct: Number(((wFleetMission * Math.min(150, fieldMissionAttainmentPct)) / fleetWeightSum).toFixed(1)),
         },
       ];
 
@@ -1366,11 +1495,11 @@ export async function GET(request: NextRequest) {
         monthlyBonusBudgetMAD: 1000,
         bonusEarnedMAD,
         weights: {
-          cash: targets.weight_fleet_cash,
-          churn: targets.weight_fleet_churn,
-          maintenance: targets.weight_fleet_maintenance,
-          vidange: targets.weight_fleet_vidange,
-          mission: targets.weight_fleet_mission,
+          cash: wFleetCash,
+          churn: wFleetChurn,
+          maintenance: wFleetMaint,
+          vidange: wFleetVidange,
+          mission: wFleetMission,
           total: fleetWeightSum,
         },
         calculationDetails,
@@ -1484,9 +1613,9 @@ export async function GET(request: NextRequest) {
         : 5.0;
 
     // ── Field Supervisor Team (Hamza Rassid & Ayoub Rassid) 3 KPIs & 1,000 MAD Bonus ──
-    // KPI 1: AVG Time to Complete Missions (Target: <= 3.0 H AVG)
+    // KPI 1: AVG Time to Complete Missions (Target: <= effective max hours AVG)
     const avgHoursMissionCompletion = avgHoursVehicleRecovery;
-    const targetMaxMissionHours = targets.target_max_field_mission_hours || 3.0;
+    const targetMaxMissionHours = targetRangeInfo.targetMaxFieldMissionHours || 3.0;
     const missionTimeAttainmentPct = fieldMissionAttainmentPct;
 
     // KPI 2: % of Persons / Drivers Generated the Attestation de Location in Time (Target: >= 90%)
@@ -1513,12 +1642,12 @@ export async function GET(request: NextRequest) {
       attestationTotalPersons > 0
         ? Number(((attestationOnTimeCount / attestationTotalPersons) * 100).toFixed(1))
         : 100;
-    const targetAttestationOnTimeRate = targets.target_monthly_inspection_rate || 90;
+    const targetAttestationOnTimeRate = targetRangeInfo.targetAttestationRate || 90;
     const attestationAttainmentPct = Number(
       Math.min(150, (attestationOnTimeRate / targetAttestationOnTimeRate) * 100).toFixed(1)
     );
 
-    // KPI 3: % of Tickets Resolved (Target: >= 95%)
+    // KPI 3: % of Tickets Resolved (Target: >= effective SLA resolution rate)
     const unlinkedFieldTasks = fieldTasks.filter(
       (ft) => !ft.linked_ticket_id && ft.status !== "FAILED" && ft.status !== "Failed"
     );
@@ -1538,12 +1667,12 @@ export async function GET(request: NextRequest) {
       ticketsTotalCount > 0
         ? Number(((ticketsResolvedCount / ticketsTotalCount) * 100).toFixed(1))
         : 100;
-    const targetTicketResolutionRate = targets.target_ticket_resolution_rate || targets.target_sla_resolution_rate || 95;
+    const targetTicketResolutionRate = targetRangeInfo.targetSlaResolutionRate || 95;
     const ticketResolutionAttainmentPct = Number(
       Math.min(150, (ticketResolutionRate / targetTicketResolutionRate) * 100).toFixed(1)
     );
 
-    // KPI 4: AVG Number of Days Car Can Stay as Missing Documents (Target: <= 3.0 days)
+    // KPI 4: AVG Number of Days Car Can Stay as Missing Documents (Target: <= effective days)
     const missingDocVehicles = allFleetVehicles.filter((v) => v.status === "missing_document");
     const activeMissingDocDurations = missingDocVehicles.map((v) =>
       v.total_downtime_days && v.total_downtime_days > 0
@@ -1551,7 +1680,7 @@ export async function GET(request: NextRequest) {
         : Number(Math.max(0.1, (now.getTime() - new Date(v.updated_at).getTime()) / (1000 * 60 * 60 * 24)).toFixed(1))
     );
 
-    const targetMaxMissingDocsDays = targets.target_max_missing_docs_days || 3.0;
+    const targetMaxMissingDocsDays = targetRangeInfo.targetMaxMissingDocsDays || 3.0;
     const avgDaysMissingDocs =
       activeMissingDocDurations.length > 0
         ? Number((activeMissingDocDurations.reduce((a, b) => a + b, 0) / activeMissingDocDurations.length).toFixed(1))
@@ -1563,19 +1692,13 @@ export async function GET(request: NextRequest) {
         ? Math.min(120, Number((100 + (targetMaxMissingDocsDays - avgDaysMissingDocs) * 5).toFixed(1)))
         : Math.max(0, Number(((targetMaxMissingDocsDays / avgDaysMissingDocs) * 100).toFixed(1)));
 
-    // Composite Team Attainment % across all 4 KPIs (equal 25% weight)
-    const fieldWeightSum =
-      (targets.weight_field_mission +
-        targets.weight_field_attestation +
-        targets.weight_field_tickets +
-        targets.weight_field_missing_docs) || 100;
-
+    // Composite Team Attainment % across all 4 KPIs (working-day-weighted)
     const fieldSupervisorTeamAttainmentPct = Number(
       (
-        (targets.weight_field_mission * Math.min(150, missionTimeAttainmentPct) +
-          targets.weight_field_attestation * Math.min(150, attestationAttainmentPct) +
-          targets.weight_field_tickets * Math.min(150, ticketResolutionAttainmentPct) +
-          targets.weight_field_missing_docs * Math.min(150, missingDocsAttainmentPct)) /
+        (wFieldMission * Math.min(150, missionTimeAttainmentPct) +
+          wFieldAttestation * Math.min(150, attestationAttainmentPct) +
+          wFieldTickets * Math.min(150, ticketResolutionAttainmentPct) +
+          wFieldMissingDocs * Math.min(150, missingDocsAttainmentPct)) /
         fieldWeightSum
       ).toFixed(1)
     );
@@ -1856,12 +1979,12 @@ export async function GET(request: NextRequest) {
 
     const kaoutarCallsAtt = scaledCallsTarget > 0 ? (kaoutarCallsCount / scaledCallsTarget) * 100 : 0;
     const kaoutarFixedAtt = scaledTrainingTarget > 0 ? (kaoutarFixedCount / scaledTrainingTarget) * 100 : 0;
-    const kaoutarConvAtt = (kaoutarConvRate / (targets.target_lead_conversion_rate || 30)) * 100;
+    const kaoutarConvAtt = (kaoutarConvRate / effectiveLeadConvRate) * 100;
     const kaoutarAttainmentPct = Number(
       (
-        (targets.weight_traffic_calls * Math.min(150, kaoutarCallsAtt) +
-          targets.weight_traffic_training * Math.min(150, kaoutarFixedAtt) +
-          targets.weight_traffic_conversion * Math.min(150, kaoutarConvAtt)) /
+        (wTrafficCalls * Math.min(150, kaoutarCallsAtt) +
+          wTrafficTraining * Math.min(150, kaoutarFixedAtt) +
+          wTrafficConversion * Math.min(150, kaoutarConvAtt)) /
         trafficWeightSum
       ).toFixed(1)
     );
@@ -1903,13 +2026,13 @@ export async function GET(request: NextRequest) {
     const inboundTarget = Math.max(1, scaledCallsTarget);
     const nourInboundAtt = (inboundLeadsCount / inboundTarget) * 100;
     const nourTeamFixedAtt = scaledTrainingTarget > 0 ? (trafficTrainingFixed / scaledTrainingTarget) * 100 : 0;
-    const nourTeamConvAtt = (trafficTrainingFixedRate / (targets.target_lead_conversion_rate || 30)) * 100;
+    const nourTeamConvAtt = (trafficTrainingFixedRate / effectiveLeadConvRate) * 100;
     const nourAttainmentPct = Number(
       (
-        (40 * Math.min(150, nourInboundAtt) +
-          40 * Math.min(150, nourTeamFixedAtt) +
-          20 * Math.min(150, nourTeamConvAtt)) /
-        100
+        (wTrafficCalls * Math.min(150, nourInboundAtt) +
+          wTrafficTraining * Math.min(150, nourTeamFixedAtt) +
+          wTrafficConversion * Math.min(150, nourTeamConvAtt)) /
+        trafficWeightSum
       ).toFixed(1)
     );
     const nourBonusMAD = Math.min(1000, Math.round(1000 * (nourAttainmentPct / 100)));
@@ -2045,10 +2168,11 @@ export async function GET(request: NextRequest) {
               : 0);
         });
         const pct = dayExp > 0 ? Math.min(120, Math.round((dayCol / dayExp) * 100)) : 0;
+        const daySnap = getTargetForDate(dKey, historyList, targets);
         return {
           date: dKey,
           actual: pct,
-          target: targetMaxCollectionRate,
+          target: daySnap.target_collection_rate || targetMaxCollectionRate,
           secondary: Math.round(dayCol / 100),
           unit: "% cash",
         };
@@ -2091,10 +2215,10 @@ export async function GET(request: NextRequest) {
 
       const myCompositeAtt = Number(
         (
-          (targets.weight_field_mission * Math.min(150, myMissionAtt) +
-            targets.weight_field_attestation * Math.min(150, attestationAttainmentPct) +
-            targets.weight_field_tickets * Math.min(150, ticketResolutionAttainmentPct) +
-            targets.weight_field_missing_docs * Math.min(150, missingDocsAttainmentPct)) /
+          (wFieldMission * Math.min(150, myMissionAtt) +
+            wFieldAttestation * Math.min(150, attestationAttainmentPct) +
+            wFieldTickets * Math.min(150, ticketResolutionAttainmentPct) +
+            wFieldMissingDocs * Math.min(150, missingDocsAttainmentPct)) /
           fieldWeightSum
         ).toFixed(1)
       );
@@ -2140,28 +2264,28 @@ export async function GET(request: NextRequest) {
             actual: `${myAvgHours} h (${myCompleted.length} finies)`,
             target: `≤ ${targetMaxMissionHours} h`,
             rawAttainmentPct: Number(myMissionAtt.toFixed(1)),
-            weightPct: targets.weight_field_mission,
+            weightPct: wFieldMission,
           },
           {
             kpi: `Attestations Générées à Temps (≥ ${targetAttestationOnTimeRate}%)`,
             actual: `${attestationOnTimeRate}%`,
             target: `≥ ${targetAttestationOnTimeRate}%`,
             rawAttainmentPct: Number(attestationAttainmentPct.toFixed(1)),
-            weightPct: targets.weight_field_attestation,
+            weightPct: wFieldAttestation,
           },
           {
             kpi: `Tickets Support Résolus (≥ ${targetTicketResolutionRate}%)`,
             actual: `${ticketResolutionRate}%`,
             target: `≥ ${targetTicketResolutionRate}%`,
             rawAttainmentPct: Number(ticketResolutionAttainmentPct.toFixed(1)),
-            weightPct: targets.weight_field_tickets,
+            weightPct: wFieldTickets,
           },
           {
             kpi: `Véhicules Docs Manquants (≤ ${targetMaxMissingDocsDays}j)`,
             actual: `${avgDaysMissingDocs} jours`,
             target: `≤ ${targetMaxMissingDocsDays} jours`,
             rawAttainmentPct: Number(missingDocsAttainmentPct.toFixed(1)),
-            weightPct: targets.weight_field_missing_docs,
+            weightPct: wFieldMissingDocs,
           },
         ],
       };
@@ -2254,27 +2378,27 @@ export async function GET(request: NextRequest) {
         details: [
           {
             title: "Appels de Prospection Réalisés (Kaoutar)",
-            subtitle: `Pondération ${targets.weight_traffic_calls}% · Acquisition Individuelle`,
+            subtitle: `Pondération ${wTrafficCalls}% · Acquisition Individuelle`,
             actualLabel: `${kaoutarCallsCount} appels`,
             targetLabel: `Cible ${scaledCallsTarget} appels (${Number(kaoutarCallsAtt.toFixed(1))}%)`,
             attainmentPct: Number(kaoutarCallsAtt.toFixed(1)),
-            weightPct: targets.weight_traffic_calls,
+            weightPct: wTrafficCalls,
           },
           {
             title: "Formations Fixées (Kaoutar)",
-            subtitle: `Pondération ${targets.weight_traffic_training}% · Acquisition Individuelle`,
+            subtitle: `Pondération ${wTrafficTraining}% · Acquisition Individuelle`,
             actualLabel: `${kaoutarFixedCount} fixées`,
             targetLabel: `Cible ${scaledTrainingTarget} fixées (${Number(kaoutarFixedAtt.toFixed(1))}%)`,
             attainmentPct: Number(kaoutarFixedAtt.toFixed(1)),
-            weightPct: targets.weight_traffic_training,
+            weightPct: wTrafficTraining,
           },
           {
-            title: "Taux de Conversion Appel → Formation",
-            subtitle: `Pondération ${targets.weight_traffic_conversion}% · Qualité Qualification`,
+            title: `Taux de Conversion Appel → Formation (${effectiveLeadConvRate}%)`,
+            subtitle: `Pondération ${wTrafficConversion}% · Qualité Qualification`,
             actualLabel: `${kaoutarConvRate}%`,
-            targetLabel: `Cible ≥ ${targets.target_lead_conversion_rate || 30}% (${Number(kaoutarConvAtt.toFixed(1))}%)`,
+            targetLabel: `Cible ≥ ${effectiveLeadConvRate}% (${Number(kaoutarConvAtt.toFixed(1))}%)`,
             attainmentPct: Number(kaoutarConvAtt.toFixed(1)),
-            weightPct: targets.weight_traffic_conversion,
+            weightPct: wTrafficConversion,
           },
         ],
       },
@@ -2317,27 +2441,27 @@ export async function GET(request: NextRequest) {
         details: [
           {
             title: "Volume de Leads Générés (Inbound Campagnes)",
-            subtitle: "Pondération 40% · Brand & Acquisition Trafic",
+            subtitle: `Pondération ${wTrafficCalls}% · Brand & Acquisition Trafic`,
             actualLabel: `${inboundLeadsCount} leads`,
             targetLabel: `Cible ${inboundTarget} leads (${Number(nourInboundAtt.toFixed(1))}%)`,
             attainmentPct: Number(nourInboundAtt.toFixed(1)),
-            weightPct: 40,
+            weightPct: wTrafficCalls,
           },
           {
             title: "Formations Fixées Équipe (Funnel Global)",
-            subtitle: "Pondération 40% · Performance Équipe Acquisition",
+            subtitle: `Pondération ${wTrafficTraining}% · Performance Équipe Acquisition`,
             actualLabel: `${trafficTrainingFixed} fixées`,
             targetLabel: `Cible ${scaledTrainingTarget} fixées (${Number(nourTeamFixedAtt.toFixed(1))}%)`,
             attainmentPct: Number(nourTeamFixedAtt.toFixed(1)),
-            weightPct: 40,
+            weightPct: wTrafficTraining,
           },
           {
-            title: "Taux de Conversion Global Trafic → Formation",
-            subtitle: "Pondération 20% · Qualité du Trafic & Campagnes",
+            title: `Taux de Conversion Global Trafic → Formation (${effectiveLeadConvRate}%)`,
+            subtitle: `Pondération ${wTrafficConversion}% · Qualité du Trafic & Campagnes`,
             actualLabel: `${trafficTrainingFixedRate}%`,
-            targetLabel: `Cible ≥ ${targets.target_lead_conversion_rate || 30}% (${Number(nourTeamConvAtt.toFixed(1))}%)`,
+            targetLabel: `Cible ≥ ${effectiveLeadConvRate}% (${Number(nourTeamConvAtt.toFixed(1))}%)`,
             attainmentPct: Number(nourTeamConvAtt.toFixed(1)),
-            weightPct: 20,
+            weightPct: wTrafficConversion,
           },
         ],
       },
@@ -2438,7 +2562,7 @@ export async function GET(request: NextRequest) {
             label: "Show-up",
             value: `${onboardingShowupRate}%`,
             dotColor: "#34D399",
-            progressPct: Math.min(100, (onboardingShowupRate / 65) * 100),
+            progressPct: Math.min(100, (onboardingShowupRate / effectiveShowupRate) * 100),
           },
           {
             label: "Vélocité Parc",
@@ -2450,28 +2574,28 @@ export async function GET(request: NextRequest) {
         series: ayoubGsaibSeries,
         details: [
           {
-            title: "Présents en Session de Formation (Show-up 65%)",
-            subtitle: `Pondération ${targets.weight_onboarding_attended}% · Formation & KYC`,
+            title: `Présents en Session de Formation (Show-up ${effectiveShowupRate}%)`,
+            subtitle: `Pondération ${wOnbAttended}% · Formation & KYC`,
             actualLabel: `${onboardingAttendedCount} présents`,
             targetLabel: `Cible ${scaledAttendedTarget} présents (${Number(attendedAttainment.toFixed(1))}%)`,
             attainmentPct: Number(attendedAttainment.toFixed(1)),
-            weightPct: targets.weight_onboarding_attended,
+            weightPct: wOnbAttended,
           },
           {
-            title: "Précommandes & Véhicules Affectés",
-            subtitle: `Pondération ${targets.weight_onboarding_preorders}% · Conversion Contrats`,
+            title: `Précommandes & Véhicules Affectés (${effectivePreorderConvRate}%)`,
+            subtitle: `Pondération ${wOnbPreorders}% · Conversion Contrats`,
             actualLabel: `${onboardingPreorderAssignedTotal} (${onboardingAssignedCount} affect. + ${onboardingPreordersCount} précom.)`,
             targetLabel: `Cible ${scaledPreordersTarget} (${Number(preordersAttainment.toFixed(1))}%)`,
             attainmentPct: Number(preordersAttainment.toFixed(1)),
-            weightPct: targets.weight_onboarding_preorders,
+            weightPct: wOnbPreorders,
           },
           {
-            title: "Vélocité Véhicule Disponible au Parc (≤ 1.0j)",
-            subtitle: `Pondération ${targets.weight_onboarding_velocity}% · Rotation Stock`,
+            title: `Vélocité Véhicule Disponible au Parc (≤ ${effectiveMaxAvailableDays}j)`,
+            subtitle: `Pondération ${wOnbVelocity}% · Rotation Stock`,
             actualLabel: `${avgDaysCarAvailable} jour(s)`,
-            targetLabel: `Cible ≤ 1.0 jour (${Number(velocityScorePct.toFixed(1))}%)`,
+            targetLabel: `Cible ≤ ${effectiveMaxAvailableDays} jour(s) (${Number(velocityScorePct.toFixed(1))}%)`,
             attainmentPct: Number(velocityScorePct.toFixed(1)),
-            weightPct: targets.weight_onboarding_velocity,
+            weightPct: wOnbVelocity,
           },
         ],
       },
@@ -2753,6 +2877,18 @@ export async function GET(request: NextRequest) {
         holidaysEncountered: moroccanDaysInfo.holidaysEncountered,
       },
       targets,
+      targetHistoryMeta: {
+        hasMultipleTargetRegimes: targetRangeInfo.hasMultipleTargetRegimes,
+        workingDays: targetRangeInfo.workingDays,
+        regimeCount: targetRangeInfo.regimeTimeline.length,
+        regimes: targetRangeInfo.regimeTimeline.map((r) => ({
+          effectiveDate: r.effectiveDate,
+          startDate: r.startDate,
+          endDate: r.endDate,
+          workingDays: r.workingDays,
+        })),
+        formulas: targetRangeInfo.formulas,
+      },
       callResultsBreakdown: callResults,
       trafficAcquisitionTeam: {
         callsDone: trafficCallsDone,
@@ -2762,21 +2898,21 @@ export async function GET(request: NextRequest) {
         trainingFixedTarget: scaledTrainingTarget,
         trainingFixedAttainmentPct: Number(trainingAttainment.toFixed(1)),
         trainingFixedRate: trafficTrainingFixedRate,
-        targetTrainingFixedRate: 30.0,
+        targetTrainingFixedRate: effectiveLeadConvRate,
         attendedPersons: trafficAttendedPersons,
         attendedRate: trafficAttendedRate,
-        targetAttendedRate: 65.0,
+        targetAttendedRate: effectiveShowupRate,
         preordersAssigned: trafficPreordersAssigned,
         preorderAssignedRate: trafficPreorderAssignedRate,
-        targetPreorderAssignedRate: 25.0,
+        targetPreorderAssignedRate: effectivePreorderConvRate,
         teamAttainmentPct: trafficTeamAttainmentPct,
         monthlyBonusBudgetMAD: 1000,
         bonusEarnedMAD: trafficTeamBonusEarnedMAD,
         members: ["Nour Abouri", "Kaoutar Ouardi"],
         weights: {
-          calls: targets.weight_traffic_calls,
-          training: targets.weight_traffic_training,
-          conversion: targets.weight_traffic_conversion,
+          calls: wTrafficCalls,
+          training: wTrafficTraining,
+          conversion: wTrafficConversion,
           total: trafficWeightSum,
         },
         calculationDetails: [
@@ -2784,28 +2920,34 @@ export async function GET(request: NextRequest) {
             kpi: "Appels Réalisés (Volume)",
             actual: `${trafficCallsDone} appels`,
             target: `${scaledCallsTarget} appels`,
+            targetFormula: targetRangeInfo.kpiFormulas.calls,
             rawAttainmentPct: Number(callsAttainment.toFixed(1)),
             cappedAttainmentPct: Number(Math.min(150, callsAttainment).toFixed(1)),
-            weightPct: targets.weight_traffic_calls,
-            contributionPct: Number(((targets.weight_traffic_calls * Math.min(150, callsAttainment)) / trafficWeightSum).toFixed(1)),
+            weightPct: wTrafficCalls,
+            weightFormula: targetRangeInfo.weightFormulas.trafficCalls,
+            contributionPct: Number(((wTrafficCalls * Math.min(150, callsAttainment)) / trafficWeightSum).toFixed(1)),
           },
           {
             kpi: "Formations Fixées",
             actual: `${trafficTrainingFixed} fixées`,
             target: `${scaledTrainingTarget} fixées`,
+            targetFormula: targetRangeInfo.kpiFormulas.trainingFixed,
             rawAttainmentPct: Number(trainingAttainment.toFixed(1)),
             cappedAttainmentPct: Number(Math.min(150, trainingAttainment).toFixed(1)),
-            weightPct: targets.weight_traffic_training,
-            contributionPct: Number(((targets.weight_traffic_training * Math.min(150, trainingAttainment)) / trafficWeightSum).toFixed(1)),
+            weightPct: wTrafficTraining,
+            weightFormula: targetRangeInfo.weightFormulas.trafficTraining,
+            contributionPct: Number(((wTrafficTraining * Math.min(150, trainingAttainment)) / trafficWeightSum).toFixed(1)),
           },
           {
-            kpi: "Taux de Conversion (30%)",
+            kpi: `Taux de Conversion (${effectiveLeadConvRate}%)`,
             actual: `${trafficTrainingFixedRate}%`,
-            target: "30.0%",
+            target: `${effectiveLeadConvRate.toFixed(1)}%`,
+            targetFormula: targetRangeInfo.kpiFormulas.leadConversionRate,
             rawAttainmentPct: Number(conversionAttainment.toFixed(1)),
             cappedAttainmentPct: Number(Math.min(150, conversionAttainment).toFixed(1)),
-            weightPct: targets.weight_traffic_conversion,
-            contributionPct: Number(((targets.weight_traffic_conversion * Math.min(150, conversionAttainment)) / trafficWeightSum).toFixed(1)),
+            weightPct: wTrafficConversion,
+            weightFormula: targetRangeInfo.weightFormulas.trafficConversion,
+            contributionPct: Number(((wTrafficConversion * Math.min(150, conversionAttainment)) / trafficWeightSum).toFixed(1)),
           },
         ],
       },
@@ -2819,13 +2961,13 @@ export async function GET(request: NextRequest) {
         preordersTarget: scaledPreordersTarget,
         preordersAttainmentPct: Number(preordersAttainment.toFixed(1)),
         showupRate: onboardingShowupRate,
-        targetShowupRate: 65.0,
+        targetShowupRate: effectiveShowupRate,
         preorderAssignedRate: onboardingConversionRate,
-        targetPreorderAssignedRate: 25.0,
+        targetPreorderAssignedRate: effectivePreorderConvRate,
         conversionPerAttendedRate: onboardingAttendedConversionRate,
         targetConversionPerAttendedRate: 20.0,
         avgDaysCarAvailable,
-        targetAvgDaysCarAvailable: 1.0,
+        targetAvgDaysCarAvailable: effectiveMaxAvailableDays,
         velocityScorePct,
         teamAttainmentPct: onboardingTeamAttainmentPct,
         monthlyBonusBudgetMAD: 1000,
@@ -2835,38 +2977,44 @@ export async function GET(request: NextRequest) {
         compliantSessionsCount,
         totalActiveSessionsCount,
         weights: {
-          attended: targets.weight_onboarding_attended,
-          preorders: targets.weight_onboarding_preorders,
-          velocity: targets.weight_onboarding_velocity,
+          attended: wOnbAttended,
+          preorders: wOnbPreorders,
+          velocity: wOnbVelocity,
           total: onboardingWeightSum,
         },
         calculationDetails: [
           {
-            kpi: "Présents en Formation (65%)",
+            kpi: `Présents en Formation (${effectiveShowupRate}%)`,
             actual: `${onboardingAttendedCount} présents`,
             target: `${scaledAttendedTarget} présents`,
+            targetFormula: targetRangeInfo.kpiFormulas.attended,
             rawAttainmentPct: Number(attendedAttainment.toFixed(1)),
             cappedAttainmentPct: Number(Math.min(150, attendedAttainment).toFixed(1)),
-            weightPct: targets.weight_onboarding_attended,
-            contributionPct: Number(((targets.weight_onboarding_attended * Math.min(150, attendedAttainment)) / onboardingWeightSum).toFixed(1)),
+            weightPct: wOnbAttended,
+            weightFormula: targetRangeInfo.weightFormulas.onboardingAttended,
+            contributionPct: Number(((wOnbAttended * Math.min(150, attendedAttainment)) / onboardingWeightSum).toFixed(1)),
           },
           {
-            kpi: "Précommandes & Affectations (25%)",
+            kpi: `Précommandes & Affectations (${effectivePreorderConvRate}%)`,
             actual: `${onboardingPreorderAssignedTotal} précommandes`,
             target: `${scaledPreordersTarget} précommandes`,
+            targetFormula: targetRangeInfo.kpiFormulas.preorders,
             rawAttainmentPct: Number(preordersAttainment.toFixed(1)),
             cappedAttainmentPct: Number(Math.min(150, preordersAttainment).toFixed(1)),
-            weightPct: targets.weight_onboarding_preorders,
-            contributionPct: Number(((targets.weight_onboarding_preorders * Math.min(150, preordersAttainment)) / onboardingWeightSum).toFixed(1)),
+            weightPct: wOnbPreorders,
+            weightFormula: targetRangeInfo.weightFormulas.onboardingPreorders,
+            contributionPct: Number(((wOnbPreorders * Math.min(150, preordersAttainment)) / onboardingWeightSum).toFixed(1)),
           },
           {
-            kpi: "Vélocité Véhicule au Parc (≤ 1j)",
+            kpi: `Vélocité Véhicule au Parc (≤ ${effectiveMaxAvailableDays}j)`,
             actual: `${avgDaysCarAvailable} jour(s)`,
-            target: "≤ 1.0 jour",
+            target: `≤ ${effectiveMaxAvailableDays.toFixed(1)} jour`,
+            targetFormula: targetRangeInfo.kpiFormulas.maxAvailableDays,
             rawAttainmentPct: Number(velocityScorePct.toFixed(1)),
             cappedAttainmentPct: Number(Math.min(150, velocityScorePct).toFixed(1)),
-            weightPct: targets.weight_onboarding_velocity,
-            contributionPct: Number(((targets.weight_onboarding_velocity * Math.min(150, velocityScorePct)) / onboardingWeightSum).toFixed(1)),
+            weightPct: wOnbVelocity,
+            weightFormula: targetRangeInfo.weightFormulas.onboardingVelocity,
+            contributionPct: Number(((wOnbVelocity * Math.min(150, velocityScorePct)) / onboardingWeightSum).toFixed(1)),
           },
         ],
       },
@@ -2906,11 +3054,11 @@ export async function GET(request: NextRequest) {
         bonusEarnedMAD: fleetPerfBonusEarnedMAD,
         members: ["Mohamed Aziz", "Mehdi Elyattouti"],
         weights: {
-          cash: targets.weight_fleet_cash,
-          churn: targets.weight_fleet_churn,
-          maintenance: targets.weight_fleet_maintenance,
-          vidange: targets.weight_fleet_vidange,
-          mission: targets.weight_fleet_mission,
+          cash: wFleetCash,
+          churn: wFleetChurn,
+          maintenance: wFleetMaint,
+          vidange: wFleetVidange,
+          mission: wFleetMission,
           total: fleetWeightSum,
         },
         calculationDetails: selectedFleet.calculationDetails,
@@ -2949,48 +3097,56 @@ export async function GET(request: NextRequest) {
         bonusEarnedMAD: fieldSupervisorBonusEarnedMAD,
         members: ["Hamza Rassid", "Ayoub Rassid"],
         weights: {
-          mission: targets.weight_field_mission,
-          attestation: targets.weight_field_attestation,
-          tickets: targets.weight_field_tickets,
-          missingDocs: targets.weight_field_missing_docs,
+          mission: wFieldMission,
+          attestation: wFieldAttestation,
+          tickets: wFieldTickets,
+          missingDocs: wFieldMissingDocs,
           total: fieldWeightSum,
         },
         calculationDetails: [
           {
-            kpi: "Temps Moyen Mission (≤ 3h)",
+            kpi: `Temps Moyen Mission (≤ ${targetMaxMissionHours}h)`,
             actual: `${avgHoursMissionCompletion} h`,
             target: `≤ ${targetMaxMissionHours} h`,
+            targetFormula: targetRangeInfo.kpiFormulas.maxFieldMissionHours,
             rawAttainmentPct: Number(missionTimeAttainmentPct.toFixed(1)),
             cappedAttainmentPct: Number(Math.min(150, missionTimeAttainmentPct).toFixed(1)),
-            weightPct: targets.weight_field_mission,
-            contributionPct: Number(((targets.weight_field_mission * Math.min(150, missionTimeAttainmentPct)) / fieldWeightSum).toFixed(1)),
+            weightPct: wFieldMission,
+            weightFormula: targetRangeInfo.weightFormulas.fieldMission,
+            contributionPct: Number(((wFieldMission * Math.min(150, missionTimeAttainmentPct)) / fieldWeightSum).toFixed(1)),
           },
           {
-            kpi: "Attestations Générées à Temps (≥ 90%)",
+            kpi: `Attestations Générées à Temps (≥ ${targetAttestationOnTimeRate}%)`,
             actual: `${attestationOnTimeRate}%`,
             target: `≥ ${targetAttestationOnTimeRate}%`,
+            targetFormula: targetRangeInfo.kpiFormulas.attestationRate,
             rawAttainmentPct: Number(attestationAttainmentPct.toFixed(1)),
             cappedAttainmentPct: Number(Math.min(150, attestationAttainmentPct).toFixed(1)),
-            weightPct: targets.weight_field_attestation,
-            contributionPct: Number(((targets.weight_field_attestation * Math.min(150, attestationAttainmentPct)) / fieldWeightSum).toFixed(1)),
+            weightPct: wFieldAttestation,
+            weightFormula: targetRangeInfo.weightFormulas.fieldAttestation,
+            contributionPct: Number(((wFieldAttestation * Math.min(150, attestationAttainmentPct)) / fieldWeightSum).toFixed(1)),
           },
           {
-            kpi: "Tickets Résolus (≥ 95%)",
+            kpi: `Tickets Résolus (≥ ${targetTicketResolutionRate}%)`,
             actual: `${ticketResolutionRate}%`,
             target: `≥ ${targetTicketResolutionRate}%`,
+            targetFormula: targetRangeInfo.kpiFormulas.slaResolutionRate,
             rawAttainmentPct: Number(ticketResolutionAttainmentPct.toFixed(1)),
             cappedAttainmentPct: Number(Math.min(150, ticketResolutionAttainmentPct).toFixed(1)),
-            weightPct: targets.weight_field_tickets,
-            contributionPct: Number(((targets.weight_field_tickets * Math.min(150, ticketResolutionAttainmentPct)) / fieldWeightSum).toFixed(1)),
+            weightPct: wFieldTickets,
+            weightFormula: targetRangeInfo.weightFormulas.fieldTickets,
+            contributionPct: Number(((wFieldTickets * Math.min(150, ticketResolutionAttainmentPct)) / fieldWeightSum).toFixed(1)),
           },
           {
-            kpi: "Véhicules Documents Manquants (≤ 3j)",
+            kpi: `Véhicules Documents Manquants (≤ ${targetMaxMissingDocsDays}j)`,
             actual: `${avgDaysMissingDocs} jours`,
             target: `≤ ${targetMaxMissingDocsDays} jours`,
+            targetFormula: targetRangeInfo.kpiFormulas.maxMissingDocsDays,
             rawAttainmentPct: Number(missingDocsAttainmentPct.toFixed(1)),
             cappedAttainmentPct: Number(Math.min(150, missingDocsAttainmentPct).toFixed(1)),
-            weightPct: targets.weight_field_missing_docs,
-            contributionPct: Number(((targets.weight_field_missing_docs * Math.min(150, missingDocsAttainmentPct)) / fieldWeightSum).toFixed(1)),
+            weightPct: wFieldMissingDocs,
+            weightFormula: targetRangeInfo.weightFormulas.fieldMissingDocs,
+            contributionPct: Number(((wFieldMissingDocs * Math.min(150, missingDocsAttainmentPct)) / fieldWeightSum).toFixed(1)),
           },
         ],
       },
@@ -3011,12 +3167,12 @@ export async function GET(request: NextRequest) {
           trainingAttainmentPct: scaledTrainingTarget > 0 ? Number(((trafficTrainingFixed / scaledTrainingTarget) * 100).toFixed(1)) : 0,
           attendedPersons: trafficAttendedPersons || attendedPersons,
           conversionRate: trafficTrainingFixedRate,
-          targetConversionRate: 30.0,
+          targetConversionRate: effectiveLeadConvRate,
           bonusEarnedMAD: trafficTeamBonusEarnedMAD,
         },
         trainingOnboarding: {
           attendanceRate: onboardingShowupRate || attendanceRate,
-          targetAttendanceRate: 65.0,
+          targetAttendanceRate: effectiveShowupRate,
           attendanceAttainmentPct: Number(attendedAttainment.toFixed(1)),
           assignedVehiclesCount: onboardingAssignedCount || assignedVehiclesCount,
           assignedVehiclesTarget: scaledPreordersTarget,
@@ -3025,7 +3181,7 @@ export async function GET(request: NextRequest) {
           preordersAttainmentPct: Number(preordersAttainment.toFixed(1)),
           totalPreorderMAD,
           avgDaysCarAvailable,
-          targetAvgDaysCarAvailable: 1.0,
+          targetAvgDaysCarAvailable: effectiveMaxAvailableDays,
           bonusEarnedMAD: onboardingBonusEarnedMAD,
         },
         fleetCollections: {

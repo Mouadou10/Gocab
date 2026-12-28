@@ -131,18 +131,30 @@ export async function POST(request: NextRequest) {
         });
         const historyList = parseTargetHistory(historyRecord?.value);
 
+        const toFinite = (val: any, fallback: number) =>
+          val !== undefined && val !== null && val !== "" && Number.isFinite(Number(val))
+            ? Number(val)
+            : fallback;
+
         const existingIdx = historyList.findIndex((item) => item.effective_date === effectiveDate);
+        const prevSnap =
+          [...historyList]
+            .filter((item) => item.effective_date < effectiveDate)
+            .sort((a, b) => a.effective_date.localeCompare(b.effective_date))
+            .pop() || historyList[historyList.length - 1];
+
         const snapshot = {
-          effective_date: effectiveDate,
-          target_daily_calls: Number(parsedTargets.target_daily_calls) || 50,
-          target_daily_training_fixed: Number(parsedTargets.target_daily_training_fixed) || 15,
-          target_daily_attended: Number(parsedTargets.target_daily_attended) || 10,
-          target_daily_preorders: Number(parsedTargets.target_daily_preorders) || 4,
-          target_daily_tasks: Number(parsedTargets.target_daily_tasks) || 10,
-          target_lead_conversion_rate: Number(parsedTargets.target_lead_conversion_rate) || 30,
-          target_training_showup_rate: Number(parsedTargets.target_training_showup_rate) || 65,
-          target_preorder_conversion_rate: Number(parsedTargets.target_preorder_conversion_rate) || 25,
+          ...(prevSnap || {}),
           ...parsedTargets,
+          effective_date: effectiveDate,
+          target_daily_calls: toFinite(parsedTargets.target_daily_calls, prevSnap?.target_daily_calls ?? 50),
+          target_daily_training_fixed: toFinite(parsedTargets.target_daily_training_fixed, prevSnap?.target_daily_training_fixed ?? 15),
+          target_daily_attended: toFinite(parsedTargets.target_daily_attended, prevSnap?.target_daily_attended ?? 10),
+          target_daily_preorders: toFinite(parsedTargets.target_daily_preorders, prevSnap?.target_daily_preorders ?? 4),
+          target_daily_tasks: toFinite(parsedTargets.target_daily_tasks, prevSnap?.target_daily_tasks ?? 10),
+          target_lead_conversion_rate: toFinite(parsedTargets.target_lead_conversion_rate, prevSnap?.target_lead_conversion_rate ?? 30),
+          target_training_showup_rate: toFinite(parsedTargets.target_training_showup_rate, prevSnap?.target_training_showup_rate ?? 65),
+          target_preorder_conversion_rate: toFinite(parsedTargets.target_preorder_conversion_rate, prevSnap?.target_preorder_conversion_rate ?? 25),
         };
 
         if (existingIdx >= 0) {

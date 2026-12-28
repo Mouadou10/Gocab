@@ -1381,6 +1381,14 @@ export default function SettingsView() {
                               <span className="text-slate-400">Véhicules : </span>
                               <strong className="text-purple-700">{snap.target_daily_preorders} /j</strong>
                             </div>
+                            <div>
+                              <span className="text-slate-400">Immo : </span>
+                              <strong className="text-rose-700">&le; {snap.target_max_downtime_days ?? 10}j</strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400">Cash : </span>
+                              <strong className="text-teal-700">{snap.target_collection_rate ?? 60}%</strong>
+                            </div>
                           </div>
                         </div>
                       );
@@ -1606,8 +1614,8 @@ export default function SettingsView() {
                           max={100}
                           step={1}
                           value={targets.weight_onboarding_preorders ?? 40}
-                          onChange={(e) => handleDailyPreordersChange(Number(e.target.value))}
-                          className="w-full bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-500 shadow-2xs"
+                          onChange={(e) => setTargets({ ...targets, weight_onboarding_preorders: Number(e.target.value) })}
+                          className="w-10 text-right font-bold text-xs text-purple-900 bg-transparent focus:outline-none focus:ring-1 focus:ring-purple-400 rounded"
                         />
                         <span className="text-3xs font-bold text-purple-600">%</span>
                       </div>

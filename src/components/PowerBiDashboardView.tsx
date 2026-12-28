@@ -24,10 +24,37 @@ export interface CalculationDetail {
   kpi: string;
   actual: string;
   target: string;
+  targetFormula?: string;
   rawAttainmentPct: number;
   cappedAttainmentPct: number;
   weightPct: number;
+  weightFormula?: string;
   contributionPct: number;
+}
+
+export interface TargetHistoryMeta {
+  hasMultipleTargetRegimes: boolean;
+  workingDays: number;
+  regimeCount: number;
+  regimes: {
+    effectiveDate: string;
+    startDate: string;
+    endDate: string;
+    workingDays: number;
+  }[];
+  formulas?: {
+    calls?: string;
+    trainingFixed?: string;
+    attended?: string;
+    preorders?: string;
+  };
+}
+
+function formatLocalYMD(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 interface PerformanceData {
@@ -40,6 +67,7 @@ interface PerformanceData {
     workingDaysInMonth?: number;
     holidaysEncountered?: { date: string; name: string }[];
   };
+  targetHistoryMeta?: TargetHistoryMeta;
   targets: {
     target_daily_calls: number;
     target_daily_training_fixed: number;
@@ -335,6 +363,7 @@ function KPICalculationExplanationCard({
   teamAttainmentPct = 0,
   bonusEarnedMAD = 0,
   details = [],
+  targetHistoryMeta,
   theme = "blue",
 }: {
   teamName?: string;
@@ -343,6 +372,7 @@ function KPICalculationExplanationCard({
   teamAttainmentPct?: number;
   bonusEarnedMAD?: number;
   details?: CalculationDetail[];
+  targetHistoryMeta?: TargetHistoryMeta;
   theme?: "blue" | "purple" | "amber" | "emerald";
 }) {
   const [isOpen, setIsOpen] = useState(true);
@@ -383,6 +413,14 @@ function KPICalculationExplanationCard({
   }
 
   const totalWeights = details.reduce((sum, d) => sum + (d.weightPct || 0), 0);
+  const hasAdaptedTargets =
+    Boolean(targetHistoryMeta?.hasMultipleTargetRegimes) ||
+    details.some((d) => Boolean(d.targetFormula || d.weightFormula));
+
+  const fmtShortDate = (ymd: string) => {
+    const [, m, d] = ymd.split("-");
+    return d && m ? `${d}/${m}` : ymd;
+  };
 
   return (
     <div
@@ -392,13 +430,18 @@ function KPICalculationExplanationCard({
         <div className="flex items-center gap-2">
           <span className="p-1.5 rounded-xl bg-white shadow-2xs text-base">🧮</span>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center flex-wrap gap-2">
               <h4 className={`text-xs font-black uppercase tracking-wider ${themeStyles.headerText}`}>
                 Explication Détaillée &amp; Formule du Calcul de la Prime
               </h4>
               <span className={`text-3xs px-2 py-0.5 rounded-full font-bold ${themeStyles.pillBg}`}>
                 {members.join(" & ")}
               </span>
+              {hasAdaptedTargets && targetHistoryMeta && (
+                <span className="text-3xs px-2 py-0.5 rounded-full font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                  🔄 Objectifs adaptés ({targetHistoryMeta.workingDays}j ouvrés · {targetHistoryMeta.regimeCount} régimes)
+                </span>
+              )}
             </div>
             <p className="text-3xs text-gray-500 mt-0.5">
               Pondération personnalisée · Option 2 : Paiement Proportionnel pur (Plafond 150% par KPI)
@@ -443,6 +486,23 @@ function KPICalculationExplanationCard({
             </div>
           </div>
 
+          {/* Active Target Regimes Timeline Strip */}
+          {targetHistoryMeta?.hasMultipleTargetRegimes &&
+            targetHistoryMeta.regimes &&
+            targetHistoryMeta.regimes.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-2 bg-indigo-50/70 rounded-xl border border-indigo-200/70 text-3xs">
+                <span className="font-black text-indigo-900 mr-1">📅 Régimes actifs :</span>
+                {targetHistoryMeta.regimes.map((r, i) => (
+                  <span
+                    key={`${r.startDate}-${r.endDate}-${i}`}
+                    className="px-2 py-0.5 rounded-md bg-white border border-indigo-200 text-indigo-800 font-mono font-bold shadow-2xs"
+                  >
+                    {fmtShortDate(r.startDate)} → {fmtShortDate(r.endDate)} ({r.workingDays}j)
+                  </span>
+                ))}
+              </div>
+            )}
+
           {/* Breakdown Table */}
           <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
             <table className="w-full text-left text-2xs">
@@ -468,7 +528,14 @@ function KPICalculationExplanationCard({
                     <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-800">
                       {d.actual}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-gray-500">{d.target}</td>
+                    <td className="py-2.5 px-3 text-right font-mono text-gray-500">
+                      <span>{d.target}</span>
+                      {d.targetFormula && (
+                        <span className="text-[10px] text-indigo-600/90 font-semibold block mt-0.5">
+                          {d.targetFormula}
+                        </span>
+                      )}
+                    </td>
                     <td className="py-2.5 px-3 text-right font-mono">
                       <span
                         className={`font-black ${
@@ -491,6 +558,11 @@ function KPICalculationExplanationCard({
                       <span className="px-2 py-0.5 rounded-md text-3xs font-bold bg-gray-100 text-gray-800 border border-gray-200">
                         {d.weightPct}%
                       </span>
+                      {d.weightFormula && (
+                        <span className="text-[10px] text-indigo-600/90 font-mono font-semibold block mt-0.5">
+                          {d.weightFormula}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono font-black text-gray-900">
                       +{d.contributionPct}%
@@ -661,10 +733,10 @@ export default function PowerBiDashboardView() {
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"overview" | "leaderboard" | "trends">("overview");
 
-  // Initialize date range based on preset
+  // Initialize date range based on preset (using local date to avoid UTC midnight day-shift)
   useEffect(() => {
     const today = new Date();
-    const todayStr = today.toISOString().split("T")[0];
+    const todayStr = formatLocalYMD(today);
 
     if (selectedPreset === "today") {
       setStartDate(todayStr);
@@ -672,22 +744,22 @@ export default function PowerBiDashboardView() {
     } else if (selectedPreset === "yesterday") {
       const y = new Date(today);
       y.setDate(today.getDate() - 1);
-      const yStr = y.toISOString().split("T")[0];
+      const yStr = formatLocalYMD(y);
       setStartDate(yStr);
       setEndDate(yStr);
     } else if (selectedPreset === "7d") {
       const d = new Date(today);
       d.setDate(today.getDate() - 6);
-      setStartDate(d.toISOString().split("T")[0]);
+      setStartDate(formatLocalYMD(d));
       setEndDate(todayStr);
     } else if (selectedPreset === "month") {
       const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-      setStartDate(firstDay.toISOString().split("T")[0]);
+      setStartDate(formatLocalYMD(firstDay));
       setEndDate(todayStr);
     } else if (selectedPreset === "30d") {
       const d = new Date(today);
       d.setDate(today.getDate() - 29);
-      setStartDate(d.toISOString().split("T")[0]);
+      setStartDate(formatLocalYMD(d));
       setEndDate(todayStr);
     }
   }, [selectedPreset]);
@@ -1375,6 +1447,7 @@ export default function PowerBiDashboardView() {
                     details={traffic?.calculationDetails}
                     teamAttainmentPct={traffic?.teamAttainmentPct}
                     bonusEarnedMAD={traffic?.bonusEarnedMAD}
+                    targetHistoryMeta={data?.targetHistoryMeta}
                     theme="blue"
                   />
 
@@ -1694,6 +1767,7 @@ export default function PowerBiDashboardView() {
                     details={onboarding?.calculationDetails}
                     teamAttainmentPct={onboarding?.teamAttainmentPct}
                     bonusEarnedMAD={onboarding?.bonusEarnedMAD}
+                    targetHistoryMeta={data?.targetHistoryMeta}
                     theme="purple"
                   />
 
@@ -1714,8 +1788,8 @@ export default function PowerBiDashboardView() {
                     </div>
                     <div className="flex justify-between text-3xs font-semibold">
                       <span className="text-gray-500">Tx de Présence :</span>
-                      <strong className={onboarding?.showupRate && onboarding.showupRate >= 65 ? "text-emerald-700" : "text-amber-700"}>
-                        {onboarding?.showupRate ?? 0}% (Cible 65%)
+                      <strong className={onboarding?.showupRate && onboarding.showupRate >= (onboarding?.targetShowupRate ?? 65) ? "text-emerald-700" : "text-amber-700"}>
+                        {onboarding?.showupRate ?? 0}% (Cible {onboarding?.targetShowupRate ?? 65}%)
                       </strong>
                     </div>
                   </div>
@@ -1736,8 +1810,8 @@ export default function PowerBiDashboardView() {
                     <div className="space-y-1 pt-0.5">
                       <div className="flex justify-between text-3xs font-semibold">
                         <span className="text-gray-500">Tx Conv. / Inscrits :</span>
-                        <strong className={onboarding?.preorderAssignedRate && onboarding.preorderAssignedRate >= 25 ? "text-emerald-700" : "text-emerald-600"}>
-                          {onboarding?.preorderAssignedRate ?? 0}% <span className="text-3xs text-gray-400 font-normal">/ 25%</span>
+                        <strong className={onboarding?.preorderAssignedRate && onboarding.preorderAssignedRate >= (onboarding?.targetPreorderAssignedRate ?? 25) ? "text-emerald-700" : "text-emerald-600"}>
+                          {onboarding?.preorderAssignedRate ?? 0}% <span className="text-3xs text-gray-400 font-normal">/ {onboarding?.targetPreorderAssignedRate ?? 25}%</span>
                         </strong>
                       </div>
                       <div className="flex justify-between items-center text-3xs font-semibold bg-white px-2 py-1 rounded-lg border border-slate-200">
@@ -1771,46 +1845,52 @@ export default function PowerBiDashboardView() {
                     </p>
                   </div>
 
-                  {/* 4. Fleet Velocity Speedometer (Available Cars <= 1 day) */}
-                  <div className={`rounded-2xl p-4 space-y-2 border transition-all ${
-                    (onboarding?.avgDaysCarAvailable ?? 1) <= 1.0
-                      ? "bg-emerald-50/80 border-emerald-300"
-                      : (onboarding?.avgDaysCarAvailable ?? 1) <= 1.5
-                      ? "bg-amber-50/80 border-amber-300"
-                      : "bg-rose-50/80 border-rose-300"
-                  }`}>
-                    <div className="flex items-center justify-between">
-                      <p className="text-3xs font-black uppercase tracking-wider text-gray-800">
-                        4. Vélocité Disponibilité Parc
-                      </p>
-                      <span className={`text-3xs font-bold px-2 py-0.5 rounded-full ${
-                        (onboarding?.avgDaysCarAvailable ?? 1) <= 1.0
-                          ? "bg-emerald-200 text-emerald-900"
-                          : "bg-amber-200 text-amber-900"
+                  {/* 4. Fleet Velocity Speedometer (Available Cars <= target days) */}
+                  {(() => {
+                    const velTarget = onboarding?.targetAvgDaysCarAvailable ?? 1.0;
+                    const avgAvail = onboarding?.avgDaysCarAvailable ?? 1.0;
+                    return (
+                      <div className={`rounded-2xl p-4 space-y-2 border transition-all ${
+                        avgAvail <= velTarget
+                          ? "bg-emerald-50/80 border-emerald-300"
+                          : avgAvail <= velTarget + 0.5
+                          ? "bg-amber-50/80 border-amber-300"
+                          : "bg-rose-50/80 border-rose-300"
                       }`}>
-                        {(onboarding?.avgDaysCarAvailable ?? 1) <= 1.0 ? "⚡ Excellent" : "⚠️ À surveiller"}
-                      </span>
-                    </div>
+                        <div className="flex items-center justify-between">
+                          <p className="text-3xs font-black uppercase tracking-wider text-gray-800">
+                            4. Vélocité Disponibilité Parc
+                          </p>
+                          <span className={`text-3xs font-bold px-2 py-0.5 rounded-full ${
+                            avgAvail <= velTarget
+                              ? "bg-emerald-200 text-emerald-900"
+                              : "bg-amber-200 text-amber-900"
+                          }`}>
+                            {avgAvail <= velTarget ? "⚡ Excellent" : "⚠️ À surveiller"}
+                          </span>
+                        </div>
 
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-2xl font-black text-gray-900 font-mono">
-                        {onboarding?.avgDaysCarAvailable ?? 1.0} jour(s)
-                      </span>
-                      <span className="text-2xs font-bold text-gray-600">Cible : &le; 1.0 jour</span>
-                    </div>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-2xl font-black text-gray-900 font-mono">
+                            {avgAvail} jour(s)
+                          </span>
+                          <span className="text-2xs font-bold text-gray-600">Cible : &le; {velTarget.toFixed(1)} jour</span>
+                        </div>
 
-                    <div className="w-full bg-white/70 rounded-full h-1.5 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${
-                          (onboarding?.avgDaysCarAvailable ?? 1) <= 1.0 ? "bg-emerald-500" : "bg-amber-500"
-                        }`}
-                        style={{ width: `${Math.min(100, Math.max(20, (1.0 / Math.max(0.1, onboarding?.avgDaysCarAvailable ?? 1)) * 100))}%` }}
-                      />
-                    </div>
-                    <p className="text-3xs text-gray-600 font-semibold">
-                      Temps moyen d&apos;attente d&apos;une voiture en statut &quot;Available&quot;
-                    </p>
-                  </div>
+                        <div className="w-full bg-white/70 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              avgAvail <= velTarget ? "bg-emerald-500" : "bg-amber-500"
+                            }`}
+                            style={{ width: `${Math.min(100, Math.max(20, (velTarget / Math.max(0.1, avgAvail)) * 100))}%` }}
+                          />
+                        </div>
+                        <p className="text-3xs text-gray-600 font-semibold">
+                          Temps moyen d&apos;attente d&apos;une voiture en statut &quot;Available&quot;
+                        </p>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Visual Analytics Panel for Onboarding Specialist (Ayoub Gsaib) */}
@@ -2270,6 +2350,7 @@ export default function PowerBiDashboardView() {
                   details={activeFleet?.calculationDetails ?? fleetPerf?.calculationDetails}
                   teamAttainmentPct={activeFleet?.teamAttainmentPct ?? fleetPerf?.teamAttainmentPct}
                   bonusEarnedMAD={activeFleet?.bonusEarnedMAD ?? fleetPerf?.bonusEarnedMAD ?? 0}
+                  targetHistoryMeta={data?.targetHistoryMeta}
                   theme="amber"
                 />
 
@@ -2751,6 +2832,7 @@ export default function PowerBiDashboardView() {
                   details={fieldSup?.calculationDetails}
                   teamAttainmentPct={fieldSup?.teamAttainmentPct}
                   bonusEarnedMAD={fieldSup?.bonusEarnedMAD ?? kpis.fieldOperations.bonusEarnedMAD}
+                  targetHistoryMeta={data?.targetHistoryMeta}
                   theme="emerald"
                 />
 
