@@ -340,6 +340,8 @@ function TrainingScorecardComponent({
   // ── Dynamic Period Scaling based on Date-Effective Targets & Moroccan Calendar ──
   let workingDays = 1;
   let activeDailyTarget = dailyPreordersTarget;
+  let activeShowupRate = Number(currentTargets?.target_training_showup_rate) || 50;
+  let activePreorderOfAttendedRate = Number(currentTargets?.target_preorder_conversion_rate) || 30;
   let scaled = dailyPreordersTarget;
   let periodTargetLabel = `/ ${dailyPreordersTarget} obj. jour`;
   let periodDescription = `${totalConverted} convertis en précommande / véhicule (cible : ${dailyPreordersTarget}/j)`;
@@ -348,6 +350,8 @@ function TrainingScorecardComponent({
     if (startDate === endDate) {
       const dayTarget = getTargetForDate(startDate, targetHistory, currentTargets);
       activeDailyTarget = dayTarget.target_daily_preorders;
+      activeShowupRate = dayTarget.target_training_showup_rate ?? 50;
+      activePreorderOfAttendedRate = dayTarget.target_preorder_conversion_rate ?? 30;
       scaled = activeDailyTarget;
       workingDays = 1;
       periodTargetLabel = `/ ${scaled} obj. jour`;
@@ -357,6 +361,8 @@ function TrainingScorecardComponent({
       workingDays = rangeTargets.workingDays;
       scaled = rangeTargets.scaledPreordersTarget;
       activeDailyTarget = rangeTargets.dailyPreordersTarget;
+      activeShowupRate = rangeTargets.targetTrainingShowupRate ?? 50;
+      activePreorderOfAttendedRate = rangeTargets.targetPreorderConversionRate ?? 30;
       if (isThisWeekSelected) {
         periodTargetLabel = `/ ${scaled} obj. semaine (${workingDays}j)`;
       } else if (isThisMonthSelected) {
@@ -385,6 +391,8 @@ function TrainingScorecardComponent({
       workingDays = rangeTargets.workingDays;
       scaled = rangeTargets.scaledPreordersTarget;
       activeDailyTarget = rangeTargets.dailyPreordersTarget;
+      activeShowupRate = rangeTargets.targetTrainingShowupRate ?? 50;
+      activePreorderOfAttendedRate = rangeTargets.targetPreorderConversionRate ?? 30;
     } else {
       workingDays = 1;
       scaled = dailyPreordersTarget;
@@ -395,6 +403,8 @@ function TrainingScorecardComponent({
     const rangeTargets = getTargetsForRange(startDate, new Date(), targetHistory, currentTargets);
     workingDays = rangeTargets.workingDays;
     scaled = rangeTargets.scaledPreordersTarget;
+    activeShowupRate = rangeTargets.targetTrainingShowupRate ?? 50;
+    activePreorderOfAttendedRate = rangeTargets.targetPreorderConversionRate ?? 30;
     periodTargetLabel = `/ ${scaled} obj. (${workingDays}j ouvrés)`;
     periodDescription = `${totalConverted} convertis en précommande / véhicule (cible : ${scaled} sur ${workingDays} jours)`;
   } else if (!startDate && endDate) {
@@ -409,9 +419,15 @@ function TrainingScorecardComponent({
     const rangeTargets = getTargetsForRange(minDate, endDate, targetHistory, currentTargets);
     workingDays = rangeTargets.workingDays;
     scaled = rangeTargets.scaledPreordersTarget;
+    activeShowupRate = rangeTargets.targetTrainingShowupRate ?? 50;
+    activePreorderOfAttendedRate = rangeTargets.targetPreorderConversionRate ?? 30;
     periodTargetLabel = `/ ${scaled} obj. (${workingDays}j ouvrés)`;
     periodDescription = `${totalConverted} convertis en précommande / véhicule (cible : ${scaled} sur ${workingDays} jours)`;
   }
+
+  const activePreorderOfScheduledRate = Number(
+    ((activeShowupRate * activePreorderOfAttendedRate) / 100).toFixed(1)
+  );
 
   const periodTarget = scaled;
   const rawProgress = periodTarget > 0 ? (totalConverted / periodTarget) * 100 : 0;
@@ -658,21 +674,21 @@ function TrainingScorecardComponent({
           </p>
         </div>
 
-        {/* Card 4: Conversion Rate per Convoqués (>= 15% Target) & Preorder-Assign / Présents (>= 30% Target) */}
+        {/* Card 4: Conversion Rate per Convoqués (dynamic % Target) & Preorder-Assign / Présents (dynamic % Target) */}
         <div className="bg-slate-50/70 rounded-xl p-4 border border-slate-200/70 flex flex-col justify-between">
           {/* Top Metric: Tx Conversion / Convoqués */}
           <div>
             <div className="flex items-center justify-between mb-1">
               <span className="text-xs font-bold text-slate-600">Tx Conversion / Convoqués</span>
               <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                Number(conversionRate) >= 15 ? "bg-emerald-100 text-emerald-800 font-black" : "bg-purple-100 text-purple-800"
+                Number(conversionRate) >= activePreorderOfScheduledRate ? "bg-emerald-100 text-emerald-800 font-black" : "bg-purple-100 text-purple-800"
               }`}>
-                Cible &ge; 15%
+                Cible &ge; {activePreorderOfScheduledRate}%
               </span>
             </div>
             <div className="flex items-baseline gap-2 mb-1.5">
               <span className={`text-xl font-black ${
-                Number(conversionRate) >= 15 ? "text-emerald-700" : "text-purple-700"
+                Number(conversionRate) >= activePreorderOfScheduledRate ? "text-emerald-700" : "text-purple-700"
               }`}>{conversionRate}%</span>
               <span className="text-[11px] text-slate-500 font-semibold">
                 ({totalConverted} / {totalInTraining} convoqués)
@@ -681,9 +697,9 @@ function TrainingScorecardComponent({
             <div className="w-full bg-slate-200 rounded-full h-1.5">
               <div
                 className={`h-1.5 rounded-full transition-all duration-500 ${
-                  Number(conversionRate) >= 15 ? 'bg-emerald-500' : 'bg-purple-500'
+                  Number(conversionRate) >= activePreorderOfScheduledRate ? 'bg-emerald-500' : 'bg-purple-500'
                 }`}
-                style={{ width: `${Math.min(100, (Number(conversionRate) / 15) * 100)}%` }}
+                style={{ width: `${Math.min(100, (Number(conversionRate) / Math.max(0.1, activePreorderOfScheduledRate)) * 100)}%` }}
               />
             </div>
             <p className="text-[10px] text-slate-500 mt-1">
@@ -696,14 +712,14 @@ function TrainingScorecardComponent({
             <div className="flex items-center justify-between mb-1">
               <span className="text-xs font-bold text-slate-600">% Preorder-Assign / Présents</span>
               <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                Number(conversionPerAttendedRate) >= 30 ? "bg-emerald-100 text-emerald-800 font-black" : "bg-indigo-100 text-indigo-800"
+                Number(conversionPerAttendedRate) >= activePreorderOfAttendedRate ? "bg-emerald-100 text-emerald-800 font-black" : "bg-indigo-100 text-indigo-800"
               }`}>
-                Cible &ge; 30%
+                Cible &ge; {activePreorderOfAttendedRate}%
               </span>
             </div>
             <div className="flex items-baseline gap-2 mb-1.5">
               <span className={`text-xl font-black ${
-                Number(conversionPerAttendedRate) >= 30 ? "text-emerald-700" : "text-indigo-700"
+                Number(conversionPerAttendedRate) >= activePreorderOfAttendedRate ? "text-emerald-700" : "text-indigo-700"
               }`}>{conversionPerAttendedRate}%</span>
               <span className="text-[11px] text-slate-500 font-semibold">
                 ({totalConverted} / {attendedCount} présents)
@@ -712,9 +728,9 @@ function TrainingScorecardComponent({
             <div className="w-full bg-slate-200 rounded-full h-1.5">
               <div
                 className={`h-1.5 rounded-full transition-all duration-500 ${
-                  Number(conversionPerAttendedRate) >= 30 ? 'bg-emerald-500' : 'bg-indigo-500'
+                  Number(conversionPerAttendedRate) >= activePreorderOfAttendedRate ? 'bg-emerald-500' : 'bg-indigo-500'
                 }`}
-                style={{ width: `${Math.min(100, (Number(conversionPerAttendedRate) / 30) * 100)}%` }}
+                style={{ width: `${Math.min(100, (Number(conversionPerAttendedRate) / Math.max(0.1, activePreorderOfAttendedRate)) * 100)}%` }}
               />
             </div>
             <p className="text-[10px] text-slate-500 mt-1">

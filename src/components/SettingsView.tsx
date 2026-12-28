@@ -583,59 +583,128 @@ export default function SettingsView() {
     );
   }, [targets.weight_field_mission, targets.weight_field_attestation, targets.weight_field_tickets]);
 
-  // Bi-directional Funnel Handlers:
-  // 1. Changing Daily Calls -> auto recalculates Training Fixed (30%), Attended (50% of fixed), Preorders (30% of attended)
+  // Bi-directional Funnel Handlers (driven by live editable % targets):
+  // 1. Changing Daily Calls -> recalculates Training Fixed, Attended, Preorders using active % targets
   function handleDailyCallsChange(val: number) {
     const calls = Math.max(0, val);
-    const fixed = Math.round(calls * 0.30);
-    const attended = Math.round(fixed * 0.50);
-    const preorders = Math.round(attended * 0.30);
-    setTargets((prev) => ({
-      ...prev,
-      target_daily_calls: calls,
-      target_daily_training_fixed: fixed,
-      target_daily_attended: attended,
-      target_daily_preorders: preorders,
-      target_lead_conversion_rate: 30,
-      target_training_showup_rate: 50,
-      target_preorder_conversion_rate: 30,
-    }));
+    setTargets((prev) => {
+      const convPct = Math.max(1, Number(prev.target_lead_conversion_rate) || 30);
+      const showupPct = Math.max(1, Number(prev.target_training_showup_rate) || 50);
+      const preorderPct = Math.max(1, Number(prev.target_preorder_conversion_rate) || 30);
+      const fixed = Math.round(calls * (convPct / 100));
+      const attended = Math.round(fixed * (showupPct / 100));
+      const preorders = Math.round(attended * (preorderPct / 100));
+      return {
+        ...prev,
+        target_daily_calls: calls,
+        target_daily_training_fixed: fixed,
+        target_daily_attended: attended,
+        target_daily_preorders: preorders,
+      };
+    });
   }
 
-  // 2. Changing Daily Preorders -> reverse calculates Attended (/30%), Training Fixed (/50%) and Calls (/30%)
+  // 2. Changing Daily Preorders -> reverse calculates Attended, Training Fixed, and Calls using active % targets
   function handleDailyPreordersChange(val: number) {
     const preorders = Math.max(0, val);
-    const attended = Math.round(preorders / 0.30);
-    const fixed = Math.round(attended / 0.50);
-    const calls = Math.round(fixed / 0.30);
-    setTargets((prev) => ({
-      ...prev,
-      target_daily_preorders: preorders,
-      target_daily_training_fixed: fixed,
-      target_daily_calls: calls,
-      target_daily_attended: attended,
-      target_lead_conversion_rate: 30,
-      target_training_showup_rate: 50,
-      target_preorder_conversion_rate: 30,
-    }));
+    setTargets((prev) => {
+      const convPct = Math.max(1, Number(prev.target_lead_conversion_rate) || 30);
+      const showupPct = Math.max(1, Number(prev.target_training_showup_rate) || 50);
+      const preorderPct = Math.max(1, Number(prev.target_preorder_conversion_rate) || 30);
+      const attended = Math.round(preorders / (preorderPct / 100));
+      const fixed = Math.round(attended / (showupPct / 100));
+      const calls = Math.round(fixed / (convPct / 100));
+      return {
+        ...prev,
+        target_daily_preorders: preorders,
+        target_daily_attended: attended,
+        target_daily_training_fixed: fixed,
+        target_daily_calls: calls,
+      };
+    });
   }
 
-  // 3. Changing Training Fixed -> auto calculates Calls (/30%), Attended (50% of fixed), Preorders (30% of attended)
+  // 3. Changing Training Fixed -> recalculates Calls, Attended, and Preorders using active % targets
   function handleTrainingFixedChange(val: number) {
     const fixed = Math.max(0, val);
-    const calls = Math.round(fixed / 0.30);
-    const attended = Math.round(fixed * 0.50);
-    const preorders = Math.round(attended * 0.30);
-    setTargets((prev) => ({
-      ...prev,
-      target_daily_training_fixed: fixed,
-      target_daily_calls: calls,
-      target_daily_attended: attended,
-      target_daily_preorders: preorders,
-      target_lead_conversion_rate: 30,
-      target_training_showup_rate: 50,
-      target_preorder_conversion_rate: 30,
-    }));
+    setTargets((prev) => {
+      const convPct = Math.max(1, Number(prev.target_lead_conversion_rate) || 30);
+      const showupPct = Math.max(1, Number(prev.target_training_showup_rate) || 50);
+      const preorderPct = Math.max(1, Number(prev.target_preorder_conversion_rate) || 30);
+      const calls = Math.round(fixed / (convPct / 100));
+      const attended = Math.round(fixed * (showupPct / 100));
+      const preorders = Math.round(attended * (preorderPct / 100));
+      return {
+        ...prev,
+        target_daily_training_fixed: fixed,
+        target_daily_calls: calls,
+        target_daily_attended: attended,
+        target_daily_preorders: preorders,
+      };
+    });
+  }
+
+  // 4. Changing Daily Attended -> updates attended and recalculates Preorders using active % target
+  function handleDailyAttendedChange(val: number) {
+    const attended = Math.max(0, val);
+    setTargets((prev) => {
+      const preorderPct = Math.max(1, Number(prev.target_preorder_conversion_rate) || 30);
+      return {
+        ...prev,
+        target_daily_attended: attended,
+        target_daily_preorders: Math.round(attended * (preorderPct / 100)),
+      };
+    });
+  }
+
+  // 5. Changing Lead Conversion % -> recalculates Training Fixed, Attended, Preorders
+  function handleLeadConversionRateChange(val: number) {
+    const convPct = Math.min(100, Math.max(1, Number.isFinite(val) ? val : 30));
+    setTargets((prev) => {
+      const calls = Math.max(0, Number(prev.target_daily_calls) || 50);
+      const showupPct = Math.max(1, Number(prev.target_training_showup_rate) || 50);
+      const preorderPct = Math.max(1, Number(prev.target_preorder_conversion_rate) || 30);
+      const fixed = Math.round(calls * (convPct / 100));
+      const attended = Math.round(fixed * (showupPct / 100));
+      const preorders = Math.round(attended * (preorderPct / 100));
+      return {
+        ...prev,
+        target_lead_conversion_rate: convPct,
+        target_daily_training_fixed: fixed,
+        target_daily_attended: attended,
+        target_daily_preorders: preorders,
+      };
+    });
+  }
+
+  // 6. Changing Presence % (of Training Fixed) -> recalculates Attended & Preorders
+  function handleShowupRateChange(val: number) {
+    const showupPct = Math.min(100, Math.max(1, Number.isFinite(val) ? val : 50));
+    setTargets((prev) => {
+      const fixed = Math.max(0, Number(prev.target_daily_training_fixed) || 15);
+      const preorderPct = Math.max(1, Number(prev.target_preorder_conversion_rate) || 30);
+      const attended = Math.round(fixed * (showupPct / 100));
+      const preorders = Math.round(attended * (preorderPct / 100));
+      return {
+        ...prev,
+        target_training_showup_rate: showupPct,
+        target_daily_attended: attended,
+        target_daily_preorders: preorders,
+      };
+    });
+  }
+
+  // 7. Changing Preorder/Assignment % (of Presence) -> recalculates Preorders
+  function handlePreorderConversionRateChange(val: number) {
+    const preorderPct = Math.min(100, Math.max(1, Number.isFinite(val) ? val : 30));
+    setTargets((prev) => {
+      const attended = Math.max(0, Number(prev.target_daily_attended) || 8);
+      return {
+        ...prev,
+        target_preorder_conversion_rate: preorderPct,
+        target_daily_preorders: Math.round(attended * (preorderPct / 100)),
+      };
+    });
   }
 
   // Save Department Targets
@@ -1298,17 +1367,17 @@ export default function SettingsView() {
                     <p className="text-white/50">{targets.target_daily_calls * 5} / sem · {targets.target_daily_calls * workingDaysMonth} / mois</p>
                   </div>
                   <div className="bg-white/5 p-2 rounded-lg border border-white/5">
-                    <p className="text-white/60">📅 2. Formations Fixées (30%)</p>
+                    <p className="text-white/60">📅 2. Formations Fixées ({targets.target_lead_conversion_rate || 30}%)</p>
                     <p className="text-amber-300 font-bold text-xs mt-0.5">{targets.target_daily_training_fixed || 15} / jour</p>
                     <p className="text-white/50">{targets.target_daily_training_fixed * 5} / sem · {targets.target_daily_training_fixed * workingDaysMonth} / mois</p>
                   </div>
                   <div className="bg-white/5 p-2 rounded-lg border border-white/5">
-                    <p className="text-white/60">🎓 3. Présents (50%)</p>
+                    <p className="text-white/60">🎓 3. Présents ({targets.target_training_showup_rate || 50}%)</p>
                     <p className="text-emerald-300 font-bold text-xs mt-0.5">{targets.target_daily_attended || 8} / jour</p>
                     <p className="text-white/50">{(targets.target_daily_attended || 8) * 5} / sem · {(targets.target_daily_attended || 8) * workingDaysMonth} / mois</p>
                   </div>
                   <div className="bg-white/5 p-2 rounded-lg border border-white/5">
-                    <p className="text-white/60">🚗 4. Précommandes (30% prés.)</p>
+                    <p className="text-white/60">🚗 4. Précommandes ({targets.target_preorder_conversion_rate || 30}% prés.)</p>
                     <p className="text-purple-300 font-bold text-xs mt-0.5">{targets.target_daily_preorders || 2} / jour</p>
                     <p className="text-white/50">{(targets.target_daily_preorders || 2) * 5} / sem · {(targets.target_daily_preorders || 2) * workingDaysMonth} / mois</p>
                   </div>
@@ -1375,11 +1444,11 @@ export default function SettingsView() {
                             </div>
                             <div>
                               <span className="text-slate-400">Présents : </span>
-                              <strong className="text-emerald-700">{snap.target_daily_attended} /j</strong>
+                              <strong className="text-emerald-700">{snap.target_daily_attended} /j ({snap.target_training_showup_rate ?? 50}%)</strong>
                             </div>
                             <div>
                               <span className="text-slate-400">Véhicules : </span>
-                              <strong className="text-purple-700">{snap.target_daily_preorders} /j</strong>
+                              <strong className="text-purple-700">{snap.target_daily_preorders} /j ({snap.target_preorder_conversion_rate ?? 30}%)</strong>
                             </div>
                             <div>
                               <span className="text-slate-400">Immo : </span>
@@ -1459,7 +1528,7 @@ export default function SettingsView() {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-semibold text-gray-700">
-                        2. Objectif Formations Fixées (30%)
+                        2. Objectif Formations Fixées ({targets.target_lead_conversion_rate || 30}%)
                       </label>
                       <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-blue-200 shadow-2xs">
                         <span className="text-3xs text-blue-700 font-bold uppercase tracking-wider">Poids :</span>
@@ -1512,7 +1581,7 @@ export default function SettingsView() {
                         min={1}
                         max={100}
                         value={targets.target_lead_conversion_rate || 30}
-                        onChange={(e) => setTargets({ ...targets, target_lead_conversion_rate: Number(e.target.value) })}
+                        onChange={(e) => handleLeadConversionRateChange(Number(e.target.value))}
                         className="w-full bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-2xs"
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">% conversion</span>
@@ -1573,7 +1642,7 @@ export default function SettingsView() {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-semibold text-gray-700">
-                        1. Objectif Présence Candidats (50% des fixées)
+                        1. Objectif Présence Candidats ({targets.target_training_showup_rate || 50}% des fixées)
                       </label>
                       <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-purple-200 shadow-2xs">
                         <span className="text-3xs text-purple-700 font-bold uppercase tracking-wider">Poids :</span>
@@ -1589,22 +1658,35 @@ export default function SettingsView() {
                         <span className="text-3xs font-bold text-purple-600">%</span>
                       </div>
                     </div>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        min={1}
-                        value={targets.target_daily_attended || 10}
-                        onChange={(e) => setTargets({ ...targets, target_daily_attended: Number(e.target.value) })}
-                        className="w-full bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-500 shadow-2xs"
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">présents/jour</span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min={1}
+                          value={targets.target_daily_attended || 8}
+                          onChange={(e) => handleDailyAttendedChange(Number(e.target.value))}
+                          className="w-full bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-500 shadow-2xs"
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-[10px]">présents/j</span>
+                      </div>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={targets.target_training_showup_rate ?? 50}
+                          onChange={(e) => handleShowupRateChange(Number(e.target.value))}
+                          className="w-full bg-white border border-purple-300 rounded-xl px-3 py-2 text-xs font-bold text-purple-900 focus:outline-none focus:ring-2 focus:ring-purple-500 shadow-2xs"
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-purple-500 font-semibold text-[10px]">% des fixées</span>
+                      </div>
                     </div>
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-semibold text-gray-700">
-                        2. Objectif Précommandes & Affectations
+                        2. Objectif Précommandes &amp; Affectations ({targets.target_preorder_conversion_rate || 30}% des présents)
                       </label>
                       <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-purple-200 shadow-2xs">
                         <span className="text-3xs text-purple-700 font-bold uppercase tracking-wider">Poids :</span>
@@ -1620,15 +1702,28 @@ export default function SettingsView() {
                         <span className="text-3xs font-bold text-purple-600">%</span>
                       </div>
                     </div>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        min={1}
-                        value={targets.target_daily_preorders || 4}
-                        onChange={(e) => handleDailyPreordersChange(Number(e.target.value))}
-                        className="w-full bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-500 shadow-2xs"
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">précommandes/jour</span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min={1}
+                          value={targets.target_daily_preorders || 2}
+                          onChange={(e) => handleDailyPreordersChange(Number(e.target.value))}
+                          className="w-full bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-500 shadow-2xs"
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-[10px]">préc./j</span>
+                      </div>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={targets.target_preorder_conversion_rate ?? 30}
+                          onChange={(e) => handlePreorderConversionRateChange(Number(e.target.value))}
+                          className="w-full bg-white border border-purple-300 rounded-xl px-3 py-2 text-xs font-bold text-purple-900 focus:outline-none focus:ring-2 focus:ring-purple-500 shadow-2xs"
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-purple-500 font-semibold text-[10px]">% des présents</span>
+                      </div>
                     </div>
                   </div>
 
