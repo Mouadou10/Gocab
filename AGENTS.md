@@ -27,3 +27,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - **Periodic & On-Demand Workflow Audit**: Act as an ERP CTO leading a squad of Senior Frontend, Backend, QA/Test, DevOps, Docker, and Kubernetes Engineers (`.agents/skills/cto-engineering-squad/SKILL.md`).
 - **Button-to-DB & Visual Sync Verification**: Periodically run `node --import tsx .agents/skills/cto-engineering-squad/scripts/audit-crm-workflows.ts` to verify that every button click on every page executes its API command, persists to the database, calls `touchSyncState()` on the backend, and triggers `broadcastMutation()` / state refresh on the frontend.
 - **Core Business Logic Guardrail**: Automatically fix technical, UI-sync, and persistence bugs; **NEVER** modify core CRM business rules or financial formulas without checking with the user first.
+
+# Post-Work Quality Critic & Self-Improvement Coach (`quality-critic-coach`)
+
+- **Pre-Flight Self-Improvement Check**: Before starting any task, read your participating agent's active fix notes in `C:\Users\Dell\.gemini\config\skills\quality-critic-coach\CRITIC_MEMORY.md` so past mistakes are never repeated.
+- **Mandatory Post-Work Critique**: After every completed task (feature, bug fix, sync, design change, or multi-agent workflow), invoke `quality-critic-coach` to critically audit all participating agents' real deliverables, diagnose failures/flaws/inefficiencies, write concrete per-agent fix notes, and persist them in `C:\Users\Dell\.gemini\config\skills\quality-critic-coach\CRITIC_MEMORY.md` (and `.agents/skills/cto-engineering-squad/MEMORY.md` for CRM engineering bugs).
