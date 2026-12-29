@@ -428,11 +428,44 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
     const vehicleUpdates = new Map<string, Prisma.VehicleUpdateInput>();
     const ticketPlateUpdates: { vehicleId: string; newPlate: string }[] = [];
 
+    const activeAssignedVehicleIds = new Set<string>();
     const driverUnlinkVehicleIds = new Set<string>();
     const driverNameUpdates = new Map<string, string>();
     const formerVehicleHistoryUpdates: { vehicleId: string; historicalName: string; historicalPhone?: string | null }[] = [];
     const driverAssignUpdates = new Map<string, string>();
     const newDriversToCreate: Prisma.DriverProfileCreateManyInput[] = [];
+
+    const AUTO_SYNC_IMMOBILIZATION_TYPES = new Set([
+      "Fourrière",
+      "impounded",
+      "Fourriere",
+      "Police Immobilization",
+      "police_immobilization",
+      "Sabot",
+      "Documents manquants",
+      "missing_document",
+      "missing_documents",
+      "Clé manquante",
+      "missing_key",
+      "Accident",
+    ]);
+    const isAutoSyncImmobilizationTicket = (t: {
+      ticket_type: string;
+      initiated_by_email?: string | null;
+      description?: string | null;
+    }) => {
+      if (t.initiated_by_email) return false;
+      if (!AUTO_SYNC_IMMOBILIZATION_TYPES.has(t.ticket_type)) return false;
+      const d = t.description || "";
+      return (
+        d.includes("signalé via import CSV") ||
+        d.includes("signalée via import CSV") ||
+        d.includes("en fourrière depuis") ||
+        d.includes("Immobilisation Police / Sabot depuis") ||
+        d.includes("Documents manquants signalés depuis") ||
+        d.includes("Clé manquante signalée depuis")
+      );
+    };
 
     const ticketsToCreate: Prisma.MaintenanceTicketCreateManyInput[] = [];
     const driverAssignmentAuditLogs: Prisma.AuditLogCreateManyInput[] = [];
@@ -446,6 +479,31 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
     );
     const ticketsToUpdate = new Map<string, Prisma.MaintenanceTicketUpdateInput>();
     const ticketIdsToResolve = new Set<string>();
+    const queueTicketUpdateIfChanged = (
+      existingTicket: {
+        id: string;
+        description: string | null;
+        priority: string;
+        driver_name: string | null;
+        driver_phone: string | null;
+      },
+      nextData: {
+        description: string;
+        priority: string;
+        driver_name: string | null;
+        driver_phone: string | null;
+      }
+    ) => {
+      const changed =
+        (existingTicket.description ?? null) !== (nextData.description ?? null) ||
+        existingTicket.priority !== nextData.priority ||
+        (existingTicket.driver_name ?? null) !== (nextData.driver_name ?? null) ||
+        (existingTicket.driver_phone ?? null) !== (nextData.driver_phone ?? null);
+      if (changed) {
+        ticketsToUpdate.set(existingTicket.id, nextData);
+        tickets_updated++;
+      }
+    };
 
     const claimsToCreate: Prisma.AccidentClaimCreateManyInput[] = [];
     const claimsToUpdate = new Map<string, Prisma.AccidentClaimUncheckedUpdateInput>();
@@ -508,6 +566,9 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             updated_at: new Date(),
           };
           newVehiclesToCreate.push(newVehicle);
+          if (item.status === "Actif" && item.driverName) {
+            activeAssignedVehicleIds.add(vehicleId);
+          }
           vehicleByPlate.set(item.plate_number, newVehicle as any);
           vehicleByNorm.set(item.normPlate, newVehicle as any);
           if (newVehicle.vin) vehicleByVin.set(newVehicle.vin.toUpperCase().trim(), newVehicle as any);
@@ -547,6 +608,9 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             item.status === "Available" && !item.driverName
               ? null
               : item.driverName || existing.assigned_driver_name;
+          if (newAssignedDriverName) {
+            activeAssignedVehicleIds.add(vehicleId);
+          }
           const isNonActif = newStatus !== "Actif";
           const newHistoricalDriverName =
             isNonActif && existing.assigned_driver_name
@@ -749,8 +813,9 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             }
 
             if (matchedDriver.assignedVehicleId !== vehicleId || matchedDriver.is_archived) {
-              // Release driver's former vehicle to history
+              // Release driver's former vehicle to history (unlink in Step 5a before Step 7 reassigns)
               if (matchedDriver.assignedVehicleId && matchedDriver.assignedVehicleId !== vehicleId) {
+                driverUnlinkVehicleIds.add(matchedDriver.assignedVehicleId);
                 formerVehicleHistoryUpdates.push({
                   vehicleId: matchedDriver.assignedVehicleId,
                   historicalName: matchedDriver.fullName,
@@ -841,13 +906,12 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
           const desc = `🚨 Véhicule en fourrière depuis ${item.downtimeDays} jours (depuis le ${startDateFormatted}). Suivi sortie de fourrière & frais journaliers.`;
 
           if (existingTicket) {
-            ticketsToUpdate.set(existingTicket.id, {
+            queueTicketUpdateIfChanged(existingTicket, {
               description: desc,
               priority,
               driver_name: item.driverName || existingTicket.driver_name,
               driver_phone: matchedDriver?.phoneSanitized || existingTicket.driver_phone,
             });
-            tickets_updated++;
           } else {
             const newTicket = {
               id: crypto.randomUUID(),
@@ -877,13 +941,12 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
           const desc = `🚔 Immobilisation Police / Sabot depuis ${item.downtimeDays} jours (depuis le ${startDateFormatted}). Régularisation administrative et mainlevée.`;
 
           if (existingTicket) {
-            ticketsToUpdate.set(existingTicket.id, {
+            queueTicketUpdateIfChanged(existingTicket, {
               description: desc,
               priority,
               driver_name: item.driverName || existingTicket.driver_name,
               driver_phone: matchedDriver?.phoneSanitized || existingTicket.driver_phone,
             });
-            tickets_updated++;
           } else {
             const newTicket = {
               id: crypto.randomUUID(),
@@ -913,13 +976,12 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
           const desc = `📄 Documents manquants signalés depuis ${item.downtimeDays} jours (depuis le ${startDateFormatted}). Régularisation administrative requise.`;
 
           if (existingTicket) {
-            ticketsToUpdate.set(existingTicket.id, {
+            queueTicketUpdateIfChanged(existingTicket, {
               description: desc,
               priority,
               driver_name: item.driverName || existingTicket.driver_name,
               driver_phone: matchedDriver?.phoneSanitized || existingTicket.driver_phone,
             });
-            tickets_updated++;
           } else {
             const newTicket = {
               id: crypto.randomUUID(),
@@ -949,13 +1011,12 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
           const desc = `🔑 Clé manquante signalée depuis ${item.downtimeDays} jour(s) (depuis le ${startDateFormatted}). Récupération ou double de clé requis.`;
 
           if (existingTicket) {
-            ticketsToUpdate.set(existingTicket.id, {
+            queueTicketUpdateIfChanged(existingTicket, {
               description: desc,
               priority,
               driver_name: item.driverName || existingTicket.driver_name,
               driver_phone: matchedDriver?.phoneSanitized || existingTicket.driver_phone,
             });
-            tickets_updated++;
           } else {
             const newTicket = {
               id: crypto.randomUUID(),
@@ -1103,8 +1164,8 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
           }
         } else if (item.status === "Actif" || item.status === "Available") {
           const allOpenTicketsForVehicle = openTicketsByVehicleId.get(vehicleId) || [];
-          const openTickets = allOpenTicketsForVehicle.filter(
-            (t) => t.ticket_type !== "VEHICLE_RECOVERY" && t.ticket_type !== "Vehicle Recovery"
+          const openTickets = allOpenTicketsForVehicle.filter((t) =>
+            isAutoSyncImmobilizationTicket(t)
           );
           if (openTickets.length > 0) {
             for (const t of openTickets) {
@@ -1113,9 +1174,7 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             tickets_resolved += openTickets.length;
             openTicketsByVehicleId.set(
               vehicleId,
-              allOpenTicketsForVehicle.filter(
-                (t) => t.ticket_type === "VEHICLE_RECOVERY" || t.ticket_type === "Vehicle Recovery"
-              )
+              allOpenTicketsForVehicle.filter((t) => !isAutoSyncImmobilizationTicket(t))
             );
           }
 
@@ -1168,7 +1227,8 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
         const chunk = updatesList.slice(i, i + 20);
         try {
           await prisma.$transaction(
-            chunk.map(([id, data]) => prisma.vehicle.update({ where: { id }, data, select: { id: true } }))
+            chunk.map(([id, data]) => prisma.vehicle.update({ where: { id }, data, select: { id: true } })),
+            { timeout: 25000 }
           );
         } catch (err) {
           console.warn(`Vehicle batch $transaction fallback (offset ${i}):`, err);
@@ -1189,7 +1249,9 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
           prisma.maintenanceTicket.updateMany({
             where: { vehicle_id: t.vehicleId },
             data: { plate_number: t.newPlate },
-          }).catch(() => {})
+          }).catch((err) => {
+            console.warn(`Ticket plate transition update warning (${t.vehicleId} -> ${t.newPlate}):`, err);
+          })
         )
       );
     }
@@ -1206,9 +1268,17 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       }
     }
 
-    if (formerVehicleHistoryUpdates.length > 0) {
-      for (let i = 0; i < formerVehicleHistoryUpdates.length; i += 40) {
-        const chunk = formerVehicleHistoryUpdates.slice(i, i + 40);
+    const safeFormerHistoryMap = new Map<string, { vehicleId: string; historicalName: string; historicalPhone?: string | null }>();
+    for (const h of formerVehicleHistoryUpdates) {
+      if (!activeAssignedVehicleIds.has(h.vehicleId)) {
+        safeFormerHistoryMap.set(h.vehicleId, h);
+      }
+    }
+    const safeFormerHistory = Array.from(safeFormerHistoryMap.values());
+
+    if (safeFormerHistory.length > 0) {
+      for (let i = 0; i < safeFormerHistory.length; i += 40) {
+        const chunk = safeFormerHistory.slice(i, i + 40);
         await prisma.$transaction(
           chunk.map((h) =>
             prisma.vehicle.update({
@@ -1221,8 +1291,11 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
               },
               select: { id: true },
             })
-          )
-        ).catch(() => {});
+          ),
+          { timeout: 25000 }
+        ).catch((err) => {
+          console.warn(`Former vehicle history batch $transaction warning (offset ${i}):`, err);
+        });
       }
     }
 
@@ -1237,34 +1310,52 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
     }
 
     // 7. Update driver names and assignments in chunked transactions
-    const driverUpdateOps: Prisma.PrismaPromise<unknown>[] = [];
+    const driverUpdateEntries: { label: string; op: () => Prisma.PrismaPromise<unknown> }[] = [];
     for (const [id, fullName] of driverNameUpdates.entries()) {
-      driverUpdateOps.push(
-        prisma.driverProfile.update({
-          where: { id },
-          data: { fullName, is_archived: false },
-        })
-      );
+      driverUpdateEntries.push({
+        label: `driverName:${id}`,
+        op: () =>
+          prisma.driverProfile.update({
+            where: { id },
+            data: { fullName, is_archived: false },
+          }),
+      });
     }
     for (const [driverId, vehicleId] of driverAssignUpdates.entries()) {
-      driverUpdateOps.push(
-        prisma.driverProfile.update({
-          where: { id: driverId },
-          data: { assignedVehicleId: vehicleId, is_archived: false },
-        })
-      );
+      driverUpdateEntries.push({
+        label: `driverAssign:${driverId}->${vehicleId}`,
+        op: () =>
+          prisma.driverProfile.update({
+            where: { id: driverId },
+            data: { assignedVehicleId: vehicleId, is_archived: false },
+          }),
+      });
     }
-    if (driverUpdateOps.length > 0) {
-      for (let i = 0; i < driverUpdateOps.length; i += 40) {
-        const chunk = driverUpdateOps.slice(i, i + 40);
-        await prisma.$transaction(chunk).catch(() => {});
+    if (driverUpdateEntries.length > 0) {
+      for (let i = 0; i < driverUpdateEntries.length; i += 40) {
+        const chunk = driverUpdateEntries.slice(i, i + 40);
+        try {
+          await prisma.$transaction(
+            chunk.map((e) => e.op()),
+            { timeout: 25000 }
+          );
+        } catch (err) {
+          console.warn(`Driver update batch $transaction fallback (offset ${i}):`, err);
+          for (const entry of chunk) {
+            await entry.op().catch((rowErr) => {
+              console.warn(`Driver update row warning (${entry.label}):`, rowErr);
+            });
+          }
+        }
       }
     }
 
     if (driverAssignmentAuditLogs.length > 0) {
       for (let i = 0; i < driverAssignmentAuditLogs.length; i += 50) {
         const chunk = driverAssignmentAuditLogs.slice(i, i + 50);
-        await prisma.auditLog.createMany({ data: chunk }).catch(() => {});
+        await prisma.auditLog.createMany({ data: chunk }).catch((err) => {
+          console.warn(`AuditLog createMany warning (offset ${i}):`, err);
+        });
       }
     }
 
@@ -1275,7 +1366,10 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
           where: { churned_at: { gte: fourteenDaysAgo } },
           select: { plate_number: true, driver_name: true },
         })
-        .catch(() => []);
+        .catch((err) => {
+          console.warn("ChurnEvent dedupe lookup warning:", err);
+          return [];
+        });
       const recentKeys = new Set(
         recentChurns.map((c) => `${normPersonName(c.driver_name)}|${c.plate_number}`)
       );
@@ -1283,7 +1377,9 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
         (c) => !recentKeys.has(`${normPersonName(c.driver_name)}|${c.plate_number}`)
       );
       if (dedupedChurns.length > 0) {
-        await prisma.churnEvent.createMany({ data: dedupedChurns }).catch(() => {});
+        await prisma.churnEvent.createMany({ data: dedupedChurns }).catch((err) => {
+          console.warn("ChurnEvent createMany warning:", err);
+        });
       }
     }
 
@@ -1301,8 +1397,11 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       for (let i = 0; i < ticketsList.length; i += 40) {
         const chunk = ticketsList.slice(i, i + 40);
         await prisma.$transaction(
-          chunk.map(([id, data]) => prisma.maintenanceTicket.update({ where: { id }, data }))
-        ).catch(() => {});
+          chunk.map(([id, data]) => prisma.maintenanceTicket.update({ where: { id }, data })),
+          { timeout: 25000 }
+        ).catch((err) => {
+          console.warn(`MaintenanceTicket batch update warning (offset ${i}):`, err);
+        });
       }
     }
     if (ticketIdsToResolve.size > 0) {
@@ -1327,7 +1426,9 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
         const chunk = deleteList.slice(i, i + 50);
         await prisma.accidentClaim.deleteMany({
           where: { id: { in: chunk } },
-        }).catch(() => {});
+        }).catch((err) => {
+          console.warn(`AccidentClaim deleteMany warning (offset ${i}):`, err);
+        });
       }
     }
     if (claimsToCreate.length > 0) {
@@ -1343,8 +1444,11 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       for (let i = 0; i < claimsList.length; i += 40) {
         const chunk = claimsList.slice(i, i + 40);
         await prisma.$transaction(
-          chunk.map(([id, data]) => prisma.accidentClaim.update({ where: { id }, data, select: { id: true } }))
-        ).catch(() => {});
+          chunk.map(([id, data]) => prisma.accidentClaim.update({ where: { id }, data, select: { id: true } })),
+          { timeout: 25000 }
+        ).catch((err) => {
+          console.warn(`AccidentClaim batch update warning (offset ${i}):`, err);
+        });
       }
     }
     if (claimIdsToSetVehicleBack.size > 0) {
@@ -1357,7 +1461,9 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             timeline_step: "VEHICLE_BACK",
             step_updated_at: new Date(),
           },
-        }).catch(() => {});
+        }).catch((err) => {
+          console.warn(`AccidentClaim VEHICLE_BACK updateMany warning (offset ${i}):`, err);
+        });
       }
     }
 

@@ -27,9 +27,10 @@
 - [`MEM-2026-12-01-022`](#mem-2026-12-01-022-crm-wide-page-load-acceleration--base64-blob-streaming-architecture): CRM-Wide Page Load Acceleration & Base64 Blob Streaming Architecture
 - [`MEM-2026-12-04-023`](#mem-2026-12-04-023-centralized-facturation--dpenses-hub--isolated-attachment-streaming): Centralized Facturation & Dépenses Hub & Isolated Attachment Streaming
 - [`MEM-2026-12-07-024`](#mem-2026-12-07-024-strict-paymentledger-bulk-insert-typing--turso-ipv4-first-batch-resilience): Strict PaymentLedger Bulk Insert Typing & Turso IPv4-First Batch Resilience
-- [`MEM-2026-12-28-027`](#mem-2026-12-28-027-open-perf-opportunity-evening-collection--transactions-sync-latency-4m44s): [OPEN PERF] Evening Collection & Transactions Sync Latency (`4m44s`)
-- [`MEM-2026-12-28-028`](#mem-2026-12-28-028-open-perf--livesync-fleet-vehicles-sync-87s--fire-and-forget-processexit0): [OPEN PERF / LIVESYNC] Fleet Vehicles Sync (`87s`) & Fire-and-Forget `process.exit(0)`
-- [`MEM-2026-12-29-029`](#mem-2026-12-29-029-open-bug-sync-indrive-perfts-cli-hang-1m31s-on-referenced-google-drive-backup-timer): [OPEN BUG] `sync-indrive-perf.ts` CLI Hang (`>1m31s`) on Referenced Google Drive Backup Timer
+- [`MEM-2026-12-28-027`](#mem-2026-12-28-027-resolved-evening-collection--transactions-sync-latency-4m44s--57s): [RESOLVED] Evening Collection & Transactions Sync Latency (`4m44s → ~57s`)
+- [`MEM-2026-12-28-028`](#mem-2026-12-28-028-resolved-fleet-vehicles-sync-87s--88s--fire-and-forget-processexit0): [RESOLVED] Fleet Vehicles Sync (`87s → 8.8s`) & Fire-and-Forget `process.exit(0)`
+- [`MEM-2026-12-29-029`](#mem-2026-12-29-029-resolved-sync-indrive-perfts-cli-hang-90s--50s-on-referenced-google-drive-backup-timer): [RESOLVED] `sync-indrive-perf.ts` CLI Hang (`>90s → 5.0s`) on Referenced Google Drive Backup Timer
+- [`MEM-2026-12-29-030`](#mem-2026-12-29-030-resolved-fleet-sync-swap-clobber-ticket-auto-resolve-guard--diff-skip-46s-idempotent): [RESOLVED] Fleet Sync Swap Clobber, Ticket Auto-Resolve Guard & Diff-Skip (`4.6s` Idempotent)
 
 ---
 
@@ -573,6 +574,29 @@
 - **Verified Runtimes**: **`>90s hang → 5.0s`** (`EXIT=0`, `270/270` matched vehicles & drivers).
 - **Anti-Regression Guardrail**:
   - Background debounce timers inside shared server libs must call `.unref?.()`, external `fetch()` calls must specify `AbortSignal.timeout(...)`, and CLI scripts must call `flushTouchSyncState()` before exiting with preserved `exitCode`.
+
+### `MEM-2026-12-29-030` [RESOLVED] Fleet Sync Swap Clobber, Ticket Auto-Resolve Guard & Diff-Skip (`4.6s` Idempotent)
+- **Date**: 2026-12-29
+- **Layer**: Backend Service (`src/lib/services/vehicleImportService.ts`) / Live Turso DB Repair
+- **Symptom**:
+  During `task-52992` (`export-9731-vehicles.xlsx`, `127` rows, `15.1s`), `quality-critic-coach` caught 2 critical live DB bugs:
+  1. Two-way driver swap clobbered: `26517-Y-6` (`ABDELLAH CHAKIR`) and `26684-Y-6` (`RACHYK MOHAMED`) both had `assigned_driver_name` wiped to `null` (leaving `ABDELLAH CHAKIR.assignedVehicleId = null`).
+  2. Six active staff tickets falsely auto-resolved with `"Véhicule remis en service le 29/12/2026"` (`WW77798` `Repair`, `26678-Y-6` `Vidange`, and 4 same-day `Custom` tickets on `43889-Y-6`, `26554-Y-6`, `26594-Y-6`, `43898-Y-6`), plus unconditional `tickets_updated: 3` churn and silent `.catch(() => {})` calls.
+- **Root Cause**:
+  1. Phase 2 Step 5 (`formerVehicleHistoryUpdates`) ran *after* Step 3 (`vehicleUpdates`) without excluding `vehicleId`s already receiving an active driver in the same import; `matchedDriver.assignedVehicleId` was also not added to `driverUnlinkVehicleIds` before Step 7 reassignment.
+  2. The `Actif`/`Available` ticket resolution filter (`t.ticket_type !== "VEHICLE_RECOVERY"`) closed every manual/staff ticket instead of restricting auto-resolution to system-created CSV immobilization tickets.
+  3. `ticketsToUpdate` had no field-equality diff check across `(description, priority, driver_name, driver_phone)`, and 9 `.catch(() => {})` handlers swallowed DB errors silently.
+- **Applied Solution**:
+  1. Added `activeAssignedVehicleIds` guard filtering `formerVehicleHistoryUpdates` (deduped by `vehicleId`) and added `matchedDriver.assignedVehicleId` to `driverUnlinkVehicleIds` so former links clear in Step 5a prior to Step 7 reassignment.
+  2. Added `isAutoSyncImmobilizationTicket()` requiring `!initiated_by_email`, immobilization ticket type, and CSV-import description signature before auto-resolving on `Actif`/`Available`.
+  3. Added `queueTicketUpdateIfChanged()` diff-skip across `impounded`, `police_immobilization`, `missing_document`, and `missing_key` branches.
+  4. Replaced all silent `.catch(() => {})` handlers with `console.warn(...)`, added `{ timeout: 25000 }` on chunked `$transaction` batches, and added logged per-row fallback on Step 7 `driverUpdateEntries`.
+  5. Repaired live Turso DB state (`26517-Y-6` → `ABDELLAH CHAKIR`, `26684-Y-6` → `RACHYK MOHAMED`, reopened all 6 staff tickets with original `IN_PROGRESS`/`OPEN` statuses and `resolved_at: null`, left `26516-Y-6`'s legitimate `In garage` `Accident` ticket intact).
+- **Verified**:
+  - Re-sync #1 (`export-9731-vehicles.xlsx`): `5.7s`, `tickets_created: 0`, `tickets_updated: 0`, `tickets_resolved: 0`, `VERIFY_OK=true` (`028116WW` synced 102d drift).
+  - Re-sync #2: **`4.6s`**, **`updated: 0`, `unchanged: 127`**, **`tickets_created: 0`, `tickets_updated: 0`, `tickets_resolved: 0`**.
+- **Anti-Regression Guardrail**:
+  - Never clear `assigned_driver_name` in post-update history passes for any `vehicleId` actively assigned in the same import; never auto-resolve manually created tickets during CSV syncs.
 
 ---
 
