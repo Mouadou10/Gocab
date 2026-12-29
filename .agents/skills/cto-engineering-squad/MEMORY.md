@@ -32,6 +32,7 @@
 - [`MEM-2026-12-29-029`](#mem-2026-12-29-029-resolved-sync-indrive-perfts-cli-hang-90s--50s-on-referenced-google-drive-backup-timer): [RESOLVED] `sync-indrive-perf.ts` CLI Hang (`>90s → 5.0s`) on Referenced Google Drive Backup Timer
 - [`MEM-2026-12-29-030`](#mem-2026-12-29-030-resolved-fleet-sync-swap-clobber-ticket-auto-resolve-guard--diff-skip-46s-idempotent): [RESOLVED] Fleet Sync Swap Clobber, Ticket Auto-Resolve Guard & Diff-Skip (`4.6s` Idempotent)
 - [`MEM-2026-12-29-031`](#mem-2026-12-29-031-resolved-indrive-fleet-m2m-api-v1-full-integration--tenders-kpi--live-audit--vercel-cron): [RESOLVED] inDrive Fleet M2M API v1 Full Integration (`tenders` KPI, Live Audit, Push Actions & Vercel Cron)
+- [`MEM-2026-12-29-032`](#mem-2026-12-29-032-resolved-indrive-septdec-backfill-96102-binding-sync--cron-fail-closed-hardening): [RESOLVED] inDrive Sept–Dec Backfill, `96/102` Binding Sync & Cron Fail-Closed Hardening
 
 ---
 
@@ -617,6 +618,24 @@
   - Live read-only audit (`102` active CRM cars vs `183` cars / `226` drivers on inDrive): `53` synced OK, `39` wrong binding, `3` unbound, `0` missing car, `7` missing driver, `0` missing both, `60` `WW → Y` plate mismatches.
 - **Anti-Regression Guardrail**:
   - Never hardcode M2M credentials or commit `.env.local`; always convert `/reports` `mileage` (meters → `/1000` km) and `supply_hours` (hours → `*60` min) inside `parseInDriveM2mReportCsv()`. Never auto-execute inDrive write/push endpoints during background verification without explicit user clicks.
+
+### `MEM-2026-12-29-032` [RESOLVED] inDrive Sept–Dec Backfill, `96/102` Binding Sync & Cron Fail-Closed Hardening
+- **Date**: 2026-12-29
+- **Layer**: Full-Stack / M2M Sync / Audit Matching / Security Hardening / Live inDrive Repair
+- **Symptom**:
+  1. `InDriveDailyPerf` only began `2026-11-21` (`1,789` rows), hiding earlier Sept–Nov rides.
+  2. Initial audit showed `53/102` synced OK because `44` duplicate `WW`+`Y` vehicle records sharing the same VIN triggered `35` false `WRONG_BINDING` alerts, and `3` drivers (`RAYAN ABDEL-ALI`, `LMIR LMASLOHI`, `ABDELLAH CHAKIR`) had mismatched phones/typos.
+  3. Critic `Rule #11` flagged fail-open `CRON_SECRET` check in `/api/cron/indrive-sync`, missing in-flight OAuth dedup, hardcoded French toasts in `InDrivePerfView.tsx`, and unused `meta.m2mConfigured`.
+- **Applied Solution**:
+  1. Added the 3 verified aliases (`624242615`, `242871499`, `656667911`) to `DEFAULT_INDRIVE_PHONE_ALIASES` and persisted them in Turso `Setting["indrive_phone_aliases"]` (`38` total).
+  2. Backfilled **`2026-09-01 → 2026-12-21`** (`112` days + `2026-12-22 → 12-28` already synced = **`119` continuous days, `0` missing**, **`4,700` rows**, **`34,291` trips**, **`42,174` orders**, **`135,829` tenders**, **`1,356,407.50 MAD` GMV**, **`1,197,647.49 MAD` Net**).
+  3. Upgraded `GET /api/indrive-perf/audit` with multi-vehicle (`PLATE` > `VIN` > `OLD_PLATE`) matching, multi-profile driver matching (preferring bound profile), and `suggestedInDriveDriver` reverse-lookup.
+  4. Hardened `src/app/api/cron/indrive-sync/route.ts` to fail closed (require `Bearer CRON_SECRET` OR `ADMIN`/`OPS_MANAGER` session), created sensitive `CRON_SECRET` in Vercel & `.env.local`, added in-flight OAuth promise dedup + safe write response parsing in `indriveM2mClient.ts`, moved remaining French strings into `INDRIVE_PERF_I18N` (FR/EN/RU), disabled `Sync API` when `!m2mConfigured`, and replaced early `process.exit()` in `scripts/sync-indrive-perf.ts` with thrown errors so `.finally()` flushes cleanly.
+  5. Fixed live bindings via inDrive M2M API (explicitly user-approved `"1,2,3,4"`): unbound 4 wrong bindings and bound **`RAIK FATIMAZAHRA` → `26675Y6`**, **`RACHYK MOHAMED` → `26684Y6`**, **`ELHOUSSAINI HAMZA` → `26598Y6`**, **`YASSINE ABAZAID` → `26595Y6`**, **`SAFIR HOUCINE` → `39445Y6`**. Verified `KHRUBICHE ACHRAF` already bound on active profile `212634389022` → `WW028114`; `ABDELLAH CHAKIR` (`212656667911`) & `LMIR LMASLOHI` (`21242871499`) returned `404` on `createBinding` because their inDrive contracts expired **`2026-12-07`** (`is_active: false`).
+- **Verified**:
+  - Live post-fix audit: **`96 / 102` Synced OK** (up from `53`!), **`0` wrong bindings**, **`2` unbound (expired `2026-12-07` contracts)**, **`0` missing vehicles**, **`4` genuinely unregistered drivers** (`BACHIR ELKHAOUA`, `CHAKIR ISSAM`, `HASSAN KHIJJA`, `GAJJA ZAKARIA`), **`16` real `WW`-only plate mismatches**.
+- **Anti-Regression Guardrail**:
+  - Always match across *all* duplicate `WW`/`Y` vehicle IDs and *all* candidate driver profiles in audit endpoints; always fail closed on cron routes using `CRON_SECRET`.
 
 ---
 

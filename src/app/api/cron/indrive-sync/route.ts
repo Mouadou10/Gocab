@@ -10,22 +10,22 @@ export const maxDuration = 60;
  * GET /api/cron/indrive-sync
  * Scheduled daily at 12:15 UTC via vercel.json to sync the last 7 days
  * directly from inDrive Fleet M2M API v1 (no browser scraping required).
+ * Fail-closed auth: requires either valid Bearer CRON_SECRET OR ADMIN/OPS_MANAGER session.
  */
 export async function GET(request: NextRequest) {
   try {
     const authHeader = request.headers.get("authorization");
-    const cronSecret = process.env.CRON_SECRET;
+    const cronSecret = (process.env.CRON_SECRET || "").trim();
+    const hasValidCronToken = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
 
-    if (cronSecret) {
-      if (authHeader !== `Bearer ${cronSecret}`) {
-        const authResult = await requireAuth();
-        if ("error" in authResult) {
-          return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-        }
-        const role = (authResult.user.role || "").toUpperCase();
-        if (role !== "ADMIN" && role !== "OPS_MANAGER") {
-          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-        }
+    if (!hasValidCronToken) {
+      const authResult = await requireAuth();
+      if ("error" in authResult) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      const role = (authResult.user.role || "").toUpperCase();
+      if (role !== "ADMIN" && role !== "OPS_MANAGER") {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
     }
 

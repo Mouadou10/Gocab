@@ -147,12 +147,19 @@ interface AuditRow {
   plateMismatch: boolean;
   vehicleMatchType: "VIN" | "PLATE" | "OLD_PLATE" | null;
   driverMatchType: "PHONE" | "ALIAS" | "NAME" | null;
+  matchedVehicleCount?: number;
   inDriveVehicle: { vehicle_id: string; license_plate: string; vin: string | null } | null;
   inDriveDriver: {
     driver_id: string;
     name: string;
     phone_number: string;
     bound_vehicles: { vehicle_id: string; license_plate: string; binding_end_date: string | null }[];
+  } | null;
+  suggestedInDriveDriver?: {
+    driver_id: string;
+    name: string;
+    phone_number: string;
+    bound_plate: string;
   } | null;
 }
 
@@ -443,7 +450,7 @@ export default function InDrivePerfView() {
 
   const handleAuditPushCar = async (row: AuditRow) => {
     if (!row.crmVin) {
-      toast.error(`VIN manquant pour ${row.crmPlate}`);
+      toast.error(copy.auditMissingVin(row.crmPlate));
       return;
     }
     setAuditBusyKey(row.vehicleId);
@@ -459,11 +466,11 @@ export default function InDrivePerfView() {
         }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Failed");
+      if (!res.ok) throw new Error(json?.error || copy.auditErrCreateCar);
       toast.success(`${row.crmPlate} → inDrive OK`);
       await fetchAudit();
     } catch (err: any) {
-      toast.error(err?.message || "Erreur création véhicule");
+      toast.error(err?.message || copy.auditErrCreateCar);
     } finally {
       setAuditBusyKey(null);
     }
@@ -484,11 +491,11 @@ export default function InDrivePerfView() {
         }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Failed");
+      if (!res.ok) throw new Error(json?.error || copy.auditErrBind);
       toast.success(`${row.crmDriverName} ↔ ${row.inDriveVehicle.license_plate} OK`);
       await fetchAudit();
     } catch (err: any) {
-      toast.error(err?.message || "Erreur liaison");
+      toast.error(err?.message || copy.auditErrBind);
     } finally {
       setAuditBusyKey(null);
     }
@@ -518,12 +525,12 @@ export default function InDrivePerfView() {
         }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Failed");
+      if (!res.ok) throw new Error(json?.error || copy.auditErrAddDriver);
       toast.success(`${addDriverModal.row.crmDriverName} → inDrive OK`);
       setAddDriverModal(null);
       await fetchAudit();
     } catch (err: any) {
-      toast.error(err?.message || "Erreur ajout chauffeur");
+      toast.error(err?.message || copy.auditErrAddDriver);
     } finally {
       setAuditBusyKey(null);
     }
@@ -561,12 +568,12 @@ export default function InDrivePerfView() {
         }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Failed");
+      if (!res.ok) throw new Error(json?.error || copy.auditErrBulk);
       const s = json.summary || { ok: 0, skipped: 0, errors: 0 };
       toast.success(copy.auditBulkDone(s.ok, s.skipped, s.errors));
       await fetchAudit();
     } catch (err: any) {
-      toast.error(err?.message || "Erreur synchro groupée");
+      toast.error(err?.message || copy.auditErrBulk);
     } finally {
       setIsBulkSyncing(false);
     }
@@ -764,7 +771,8 @@ export default function InDrivePerfView() {
             <button
               type="button"
               onClick={handleSyncApi}
-              disabled={isSyncingApi}
+              disabled={isSyncingApi || meta?.m2mConfigured === false}
+              title={meta?.m2mConfigured === false ? copy.syncApiNotConfigured : copy.syncApi}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
             >
               <Zap className={`w-3.5 h-3.5 ${isSyncingApi ? "animate-pulse" : ""}`} />
@@ -1098,6 +1106,13 @@ export default function InDrivePerfView() {
                                     : copy.auditNoBinding}
                                 </div>
                               </div>
+                            ) : row.suggestedInDriveDriver ? (
+                              <div className="space-y-0.5">
+                                <span className="text-violet-600 font-semibold">—</span>
+                                <div className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 inline-block">
+                                  {copy.auditSuggestedLabel}: {row.suggestedInDriveDriver.name} ({row.suggestedInDriveDriver.phone_number})
+                                </div>
+                              </div>
                             ) : (
                               <span className="text-violet-500 font-semibold">—</span>
                             )}
@@ -1147,6 +1162,7 @@ export default function InDrivePerfView() {
                                 <button
                                   type="button"
                                   disabled={busy || !row.crmDriverPhone}
+                                  title={!row.crmDriverPhone ? copy.auditNoPhoneTitle : copy.auditAddDriver}
                                   onClick={() =>
                                     setAddDriverModal({
                                       row,
@@ -1189,7 +1205,7 @@ export default function InDrivePerfView() {
                   <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
                     <div><span className="font-bold text-slate-500">{copy.auditModalName} :</span> <span className="font-black text-slate-900">{addDriverModal.row.crmDriverName}</span></div>
                     <div><span className="font-bold text-slate-500">{copy.auditModalPhone} :</span> <span className="font-mono font-bold text-slate-900">{addDriverModal.row.crmDriverPhone}</span></div>
-                    <div><span className="font-bold text-slate-500">Plate :</span> <span className="font-mono font-bold text-amber-800">{addDriverModal.row.crmPlate}</span></div>
+                    <div><span className="font-bold text-slate-500">{copy.auditPlateLabel} :</span> <span className="font-mono font-bold text-amber-800">{addDriverModal.row.crmPlate}</span></div>
                   </div>
                   <label className="block space-y-1">
                     <span className="font-bold text-slate-700">{copy.auditModalLicense}</span>

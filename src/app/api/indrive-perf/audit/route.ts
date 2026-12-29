@@ -13,6 +13,7 @@ import {
   isInDriveM2mConfigured,
   listInDriveDrivers,
   listInDriveVehicles,
+  type InDriveM2mDriver,
   type InDriveM2mVehicle,
 } from "@/lib/services/indriveM2mClient";
 
@@ -34,7 +35,12 @@ function normVin(raw: string | null | undefined): string {
 /**
  * GET /api/indrive-perf/audit
  * Real-time cross-check between active GoCab CRM vehicles/drivers and inDrive Fleet M2M API.
- * Matches vehicles by VIN first, then normalized plate (+ WW/Y aliases); drivers by phone, alias, then name.
+ * Upgrades:
+ *  - Multi-vehicle matching: collects ALL inDrive vehicles sharing current Y-plate, VIN, or Ancien N°
+ *    (eliminating false WRONG_BINDING flags caused by duplicate WW + Y records in inDrive).
+ *  - Multi-profile driver matching: collects ALL candidate profiles (direct phone, aliases, name)
+ *    and prefers the profile already bound to a matched vehicle.
+ *  - Reverse-lookup: surfaces any driver bound to the car in inDrive when CRM driver is unmatched.
  */
 export async function GET() {
   try {
@@ -97,29 +103,36 @@ export async function GET() {
         loadInDrivePhoneAliases(),
       ]);
 
-    // Index inDrive vehicles by vehicle_id, VIN, and normalized plate
+    // Index inDrive vehicles & reverse map vehicle_id -> bound drivers
     const indVehicleById = new Map<string, InDriveM2mVehicle>();
-    const indVehicleByVin = new Map<string, InDriveM2mVehicle>();
-    const indVehicleByPlate = new Map<string, InDriveM2mVehicle>();
     for (const iv of inDriveVehicles) {
       indVehicleById.set(iv.vehicle_id, iv);
-      const vKey = normVin(iv.vin);
-      if (vKey) indVehicleByVin.set(vKey, iv);
-      const pKey = normalizePlate(iv.license_plate);
-      if (pKey) indVehicleByPlate.set(pKey, iv);
     }
 
-    // Index inDrive drivers by phoneKey and normalized name
-    const indDriverByPhone = new Map<string, (typeof inDriveDrivers)[0]>();
-    const indDriverByName = new Map<string, (typeof inDriveDrivers)[0]>();
+    const indDriversByPhone = new Map<string, InDriveM2mDriver[]>();
+    const indDriversByName = new Map<string, InDriveM2mDriver[]>();
+    const indDriversByBoundVid = new Map<string, InDriveM2mDriver[]>();
     for (const idrv of inDriveDrivers) {
       const pk = extractPhoneKey(idrv.phone_number);
-      if (pk) indDriverByPhone.set(pk, idrv);
+      if (pk) {
+        const list = indDriversByPhone.get(pk) || [];
+        list.push(idrv);
+        indDriversByPhone.set(pk, list);
+      }
       const nm = normalizeName(idrv.name);
-      if (nm) indDriverByName.set(nm, idrv);
+      if (nm) {
+        const list = indDriversByName.get(nm) || [];
+        list.push(idrv);
+        indDriversByName.set(nm, list);
+      }
+      for (const b of idrv.bound_vehicles || []) {
+        const list = indDriversByBoundVid.get(b.vehicle_id) || [];
+        list.push(idrv);
+        indDriversByBoundVid.set(b.vehicle_id, list);
+      }
     }
 
-    // Map GoCab phoneKey -> inFleet alias phoneKey(s)
+    // Map GoCab phoneKey & plate -> inFleet alias phoneKey(s)
     const aliasInFleetByGocabPhone = new Map<string, string[]>();
     const aliasInFleetByPlate = new Map<string, string[]>();
     for (const alias of Object.values(phoneAliases)) {
@@ -161,57 +174,97 @@ export async function GET() {
         const crmVin = normVin(v.vin);
         const crmPlateNorm = normalizePlate(v.plate_number);
 
-        // 1. Match vehicle: VIN first, then current plate, then Ancien N° / Enreg aliases
-        let matchedVehicle = crmVin ? indVehicleByVin.get(crmVin) || null : null;
-        let vehicleMatchType: "VIN" | "PLATE" | "OLD_PLATE" | null = matchedVehicle ? "VIN" : null;
-        if (!matchedVehicle && crmPlateNorm) {
-          matchedVehicle = indVehicleByPlate.get(crmPlateNorm) || null;
-          if (matchedVehicle) vehicleMatchType = "PLATE";
-        }
-        if (!matchedVehicle) {
-          const oldMatches =
-            (v.notes || "").match(/(?:Ancien N°|Enreg):\s*([A-Za-z0-9\u0600-\u06FF-]+)/gi) || [];
-          for (const m of oldMatches) {
-            const aliasNorm = normalizePlate(m.split(":")[1]?.trim());
-            if (aliasNorm && indVehicleByPlate.has(aliasNorm)) {
-              matchedVehicle = indVehicleByPlate.get(aliasNorm)!;
-              vehicleMatchType = "OLD_PLATE";
-              break;
-            }
+        // 1. Collect ALL matching inDrive vehicles (current Y plate, VIN, Ancien N°/Enreg)
+        const oldPlates = (
+          (v.notes || "").match(/(?:Ancien N°|Enreg):\s*([A-Za-z0-9\u0600-\u06FF-]+)/gi) || []
+        )
+          .map((m) => normalizePlate(m.split(":")[1]?.trim()))
+          .filter(Boolean);
+
+        const matchedVehicleMap = new Map<
+          string,
+          { vehicle: InDriveM2mVehicle; matchType: "PLATE" | "VIN" | "OLD_PLATE"; rank: number }
+        >();
+        for (const iv of inDriveVehicles) {
+          const ivPlate = normalizePlate(iv.license_plate);
+          const ivVin = normVin(iv.vin);
+          if (crmPlateNorm && ivPlate === crmPlateNorm) {
+            matchedVehicleMap.set(iv.vehicle_id, { vehicle: iv, matchType: "PLATE", rank: 0 });
+          } else if (crmVin && ivVin && ivVin === crmVin) {
+            matchedVehicleMap.set(iv.vehicle_id, { vehicle: iv, matchType: "VIN", rank: 1 });
+          } else if (oldPlates.includes(ivPlate)) {
+            matchedVehicleMap.set(iv.vehicle_id, { vehicle: iv, matchType: "OLD_PLATE", rank: 2 });
           }
         }
-
-        const plateMismatch = Boolean(
-          matchedVehicle &&
-            crmPlateNorm &&
-            normalizePlate(matchedVehicle.license_plate) !== crmPlateNorm
+        const matchedEntries = Array.from(matchedVehicleMap.values()).sort(
+          (a, b) => a.rank - b.rank
         );
+        const matchedVehicleIds = new Set(matchedEntries.map((e) => e.vehicle.vehicle_id));
+        const preferredVehicleEntry = matchedEntries[0] || null;
+        const matchedVehicle = preferredVehicleEntry?.vehicle || null;
+        const vehicleMatchType = preferredVehicleEntry?.matchType || null;
 
-        // 2. Match driver: direct phone -> inFleet alias phone -> normalized name
-        const phoneKey = extractPhoneKey(crmDriverPhone);
-        let matchedDriver = phoneKey ? indDriverByPhone.get(phoneKey) || null : null;
-        let driverMatchType: "PHONE" | "ALIAS" | "NAME" | null = matchedDriver ? "PHONE" : null;
+        // Only flag plateMismatch if NO matched inDrive vehicle carries the current CRM plate
+        const hasExactCurrentPlate = matchedEntries.some((e) => e.matchType === "PLATE");
+        const plateMismatch = Boolean(matchedVehicle && crmPlateNorm && !hasExactCurrentPlate);
 
-        if (!matchedDriver) {
-          const candidateKeys = [
-            ...(phoneKey ? aliasInFleetByGocabPhone.get(phoneKey) || [] : []),
-            ...(crmPlateNorm ? aliasInFleetByPlate.get(crmPlateNorm) || [] : []),
-          ];
-          for (const ck of candidateKeys) {
-            if (indDriverByPhone.has(ck)) {
-              matchedDriver = indDriverByPhone.get(ck)!;
-              driverMatchType = "ALIAS";
-              break;
+        // 2. Collect ALL candidate inDrive driver profiles (direct phone, aliases, exact name)
+        const candidatesMap = new Map<
+          string,
+          { driver: InDriveM2mDriver; matchType: "PHONE" | "ALIAS" | "NAME"; rank: number }
+        >();
+        const addCandidates = (
+          list: InDriveM2mDriver[] | undefined,
+          matchType: "PHONE" | "ALIAS" | "NAME",
+          rank: number
+        ) => {
+          if (!list) return;
+          for (const d of list) {
+            const existing = candidatesMap.get(d.driver_id);
+            if (!existing || rank < existing.rank) {
+              candidatesMap.set(d.driver_id, { driver: d, matchType, rank });
             }
           }
+        };
+
+        const phoneKey = extractPhoneKey(crmDriverPhone);
+        if (phoneKey) addCandidates(indDriversByPhone.get(phoneKey), "PHONE", 0);
+
+        const aliasKeys = [
+          ...(phoneKey ? aliasInFleetByGocabPhone.get(phoneKey) || [] : []),
+          ...(crmPlateNorm ? aliasInFleetByPlate.get(crmPlateNorm) || [] : []),
+        ];
+        for (const ak of aliasKeys) {
+          addCandidates(indDriversByPhone.get(ak), "ALIAS", 1);
         }
-        if (!matchedDriver && crmDriverName) {
+
+        if (crmDriverName) {
           const nm = normalizeName(crmDriverName);
-          if (nm && indDriverByName.has(nm)) {
-            matchedDriver = indDriverByName.get(nm)!;
-            driverMatchType = "NAME";
-          }
+          if (nm) addCandidates(indDriversByName.get(nm), "NAME", 2);
         }
+
+        // Prefer any candidate profile that is ALREADY bound to one of the car's matched vehicle_ids!
+        const candidates = Array.from(candidatesMap.values()).sort((a, b) => {
+          const aBoundOk = (a.driver.bound_vehicles || []).some((bv) =>
+            matchedVehicleIds.has(bv.vehicle_id)
+          )
+            ? 0
+            : 1;
+          const bBoundOk = (b.driver.bound_vehicles || []).some((bv) =>
+            matchedVehicleIds.has(bv.vehicle_id)
+          )
+            ? 0
+            : 1;
+          if (aBoundOk !== bBoundOk) return aBoundOk - bBoundOk;
+          if (a.rank !== b.rank) return a.rank - b.rank;
+          const aAnyBound = (a.driver.bound_vehicles || []).length > 0 ? 0 : 1;
+          const bAnyBound = (b.driver.bound_vehicles || []).length > 0 ? 0 : 1;
+          return aAnyBound - bAnyBound;
+        });
+
+        const chosenDriver = candidates[0] || null;
+        const matchedDriver = chosenDriver?.driver || null;
+        const driverMatchType = chosenDriver?.matchType || null;
 
         const boundVehicles = (matchedDriver?.bound_vehicles || []).map((b) => {
           const bv = indVehicleById.get(b.vehicle_id);
@@ -222,6 +275,28 @@ export async function GET() {
           };
         });
 
+        // Reverse-lookup clue when CRM driver is unmatched: who is currently bound to this car in inDrive?
+        let suggestedInDriveDriver: {
+          driver_id: string;
+          name: string;
+          phone_number: string;
+          bound_plate: string;
+        } | null = null;
+        if (!matchedDriver && matchedEntries.length > 0) {
+          for (const e of matchedEntries) {
+            const boundDrivers = indDriversByBoundVid.get(e.vehicle.vehicle_id) || [];
+            if (boundDrivers.length > 0) {
+              suggestedInDriveDriver = {
+                driver_id: boundDrivers[0].driver_id,
+                name: boundDrivers[0].name,
+                phone_number: boundDrivers[0].phone_number,
+                bound_plate: e.vehicle.license_plate,
+              };
+              break;
+            }
+          }
+        }
+
         let status: AuditRowStatus;
         if (!matchedVehicle && !matchedDriver) {
           status = "MISSING_BOTH";
@@ -230,8 +305,8 @@ export async function GET() {
         } else if (!matchedDriver) {
           status = "MISSING_DRIVER";
         } else {
-          const isBoundToTarget = boundVehicles.some(
-            (b) => b.vehicle_id === matchedVehicle!.vehicle_id
+          const isBoundToTarget = boundVehicles.some((b) =>
+            matchedVehicleIds.has(b.vehicle_id)
           );
           if (isBoundToTarget) {
             status = "SYNCED_OK";
@@ -254,6 +329,7 @@ export async function GET() {
           plateMismatch,
           vehicleMatchType,
           driverMatchType,
+          matchedVehicleCount: matchedEntries.length,
           inDriveVehicle: matchedVehicle
             ? {
                 vehicle_id: matchedVehicle.vehicle_id,
@@ -269,6 +345,7 @@ export async function GET() {
                 bound_vehicles: boundVehicles,
               }
             : null,
+          suggestedInDriveDriver,
         };
       })
       .sort((a, b) => {

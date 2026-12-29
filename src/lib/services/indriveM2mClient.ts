@@ -105,8 +105,9 @@ function requireConfig(): InDriveM2mConfig {
   return cfg;
 }
 
-// In-memory OAuth2 Bearer token cache (refreshed 5 minutes before expiration)
+// In-memory OAuth2 Bearer token cache (refreshed 5 minutes before expiration) + in-flight dedup
 let cachedToken: { token: string; expiresAt: number; cacheKey: string } | null = null;
+let inFlightToken: { cacheKey: string; promise: Promise<string> } | null = null;
 
 export async function getInDriveAccessToken(forceRefresh = false): Promise<string> {
   const cfg = requireConfig();
@@ -121,38 +122,51 @@ export async function getInDriveAccessToken(forceRefresh = false): Promise<strin
     return cachedToken.token;
   }
 
-  const basic = Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString("base64");
-  const res = await fetch(cfg.authUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Authorization: `Basic ${basic}`,
-      Accept: "application/json",
-    },
-    body: new URLSearchParams({ grant_type: "client_credentials" }),
-    signal: AbortSignal.timeout(15_000),
-    cache: "no-store",
+  if (!forceRefresh && inFlightToken && inFlightToken.cacheKey === cacheKey) {
+    return inFlightToken.promise;
+  }
+
+  const promise = (async () => {
+    const basic = Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString("base64");
+    const res = await fetch(cfg.authUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Authorization: `Basic ${basic}`,
+        Accept: "application/json",
+      },
+      body: new URLSearchParams({ grant_type: "client_credentials" }),
+      signal: AbortSignal.timeout(15_000),
+      cache: "no-store",
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(
+        `inDrive OAuth token request failed (HTTP ${res.status}): ${errText.slice(0, 240)}`
+      );
+    }
+
+    const data = (await res.json()) as { access_token?: string; expires_in?: number };
+    if (!data.access_token) {
+      throw new Error("inDrive OAuth response missing access_token.");
+    }
+
+    const expiresInSec = Number(data.expires_in) > 0 ? Number(data.expires_in) : 3600;
+    cachedToken = {
+      token: data.access_token,
+      expiresAt: Date.now() + expiresInSec * 1000,
+      cacheKey,
+    };
+    return data.access_token;
+  })().finally(() => {
+    if (inFlightToken && inFlightToken.promise === promise) {
+      inFlightToken = null;
+    }
   });
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(
-      `inDrive OAuth token request failed (HTTP ${res.status}): ${errText.slice(0, 240)}`
-    );
-  }
-
-  const data = (await res.json()) as { access_token?: string; expires_in?: number };
-  if (!data.access_token) {
-    throw new Error("inDrive OAuth response missing access_token.");
-  }
-
-  const expiresInSec = Number(data.expires_in) > 0 ? Number(data.expires_in) : 3600;
-  cachedToken = {
-    token: data.access_token,
-    expiresAt: now + expiresInSec * 1000,
-    cacheKey,
-  };
-  return data.access_token;
+  inFlightToken = { cacheKey, promise };
+  return promise;
 }
 
 async function indriveFetch(
@@ -429,6 +443,15 @@ export function parseInDriveM2mReportCsv(
 
 // ── Write Methods (invoked strictly by explicit authenticated user actions) ──
 
+function parseWriteResponse(text: string): Record<string, unknown> {
+  if (!text) return { ok: true };
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return { ok: true, raw: text.slice(0, 300) };
+  }
+}
+
 export async function createInDriveVehicle(payload: {
   license_plate: string;
   vin: string;
@@ -447,7 +470,7 @@ export async function createInDriveVehicle(payload: {
     );
   }
   const text = await res.text().catch(() => "");
-  return text ? (JSON.parse(text) as Record<string, unknown>) : { ok: true };
+  return parseWriteResponse(text);
 }
 
 export async function undeleteInDriveVehicle(
@@ -467,7 +490,7 @@ export async function undeleteInDriveVehicle(
     );
   }
   const text = await res.text().catch(() => "");
-  return text ? (JSON.parse(text) as Record<string, unknown>) : { ok: true };
+  return parseWriteResponse(text);
 }
 
 export async function createInDriveDriver(payload: {
@@ -488,7 +511,7 @@ export async function createInDriveDriver(payload: {
     );
   }
   const text = await res.text().catch(() => "");
-  return text ? (JSON.parse(text) as Record<string, unknown>) : { ok: true };
+  return parseWriteResponse(text);
 }
 
 export async function createInDriveBinding(payload: {
@@ -509,7 +532,7 @@ export async function createInDriveBinding(payload: {
     );
   }
   const text = await res.text().catch(() => "");
-  return text ? (JSON.parse(text) as Record<string, unknown>) : { ok: true };
+  return parseWriteResponse(text);
 }
 
 export async function deleteInDriveBinding(bindingId: string): Promise<void> {

@@ -13,6 +13,7 @@ import { flushTouchSyncState } from "../src/lib/sync";
  *
  * Usage:
  *   node --env-file=.env.local --import tsx scripts/sync-indrive-perf.ts --api [days]
+ *   node --env-file=.env.local --import tsx scripts/sync-indrive-perf.ts --range YYYY-MM-DD YYYY-MM-DD
  *   node --env-file=.env.local --import tsx scripts/sync-indrive-perf.ts "<path_to_file>"
  */
 async function main() {
@@ -20,19 +21,32 @@ async function main() {
 
   if (arg === "--api") {
     const daysArg = Number(process.argv[3] || "7");
-    const days = Number.isFinite(daysArg) ? Math.min(31, Math.max(1, Math.round(daysArg))) : 7;
+    const days = Number.isFinite(daysArg) ? Math.min(150, Math.max(1, Math.round(daysArg))) : 7;
     const stats = await syncInDrivePerfFromM2mApi({ days });
     console.log("SYNC STATUS: 200");
     console.log(JSON.stringify({ success: true, source: "m2m_api", days, ...stats }, null, 2));
     return;
   }
 
+  if (arg === "--range") {
+    const fromDate = (process.argv[3] || "").trim();
+    const toDate = (process.argv[4] || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate) || !/^\d{4}-\d{2}-\d{2}$/.test(toDate)) {
+      throw new Error(
+        "Usage: node --env-file=.env.local --import tsx scripts/sync-indrive-perf.ts --range YYYY-MM-DD YYYY-MM-DD"
+      );
+    }
+    const stats = await syncInDrivePerfFromM2mApi({ fromDate, toDate });
+    console.log("SYNC STATUS: 200");
+    console.log(JSON.stringify({ success: true, source: "m2m_api_range", fromDate, toDate, ...stats }, null, 2));
+    return;
+  }
+
   const filePath = arg;
   if (!filePath || !fs.existsSync(filePath)) {
-    console.error(
-      'Usage:\n  node --env-file=.env.local --import tsx scripts/sync-indrive-perf.ts --api [days]\n  node --env-file=.env.local --import tsx scripts/sync-indrive-perf.ts "<path_to_file>"'
+    throw new Error(
+      'Usage:\n  node --env-file=.env.local --import tsx scripts/sync-indrive-perf.ts --api [days]\n  node --env-file=.env.local --import tsx scripts/sync-indrive-perf.ts --range YYYY-MM-DD YYYY-MM-DD\n  node --env-file=.env.local --import tsx scripts/sync-indrive-perf.ts "<path_to_file>"'
     );
-    process.exit(1);
   }
 
   const buffer = fs.readFileSync(filePath);
@@ -44,8 +58,7 @@ async function main() {
   console.log(`Raw rows: ${parsed.totalRawRows} · Parsed: ${parsed.rows.length} · Skipped: ${parsed.skippedRows}`);
 
   if (parsed.rows.length === 0) {
-    console.error("ERROR: 0 valid rows parsed. Inspect headers/columns of:", filePath);
-    process.exit(2);
+    throw new Error(`0 valid rows parsed. Inspect headers/columns of: ${filePath}`);
   }
 
   const stats = await syncInDrivePerfRows(parsed.rows);

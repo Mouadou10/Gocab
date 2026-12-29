@@ -113,6 +113,27 @@ export const DEFAULT_INDRIVE_PHONE_ALIASES: Record<string, InDrivePhoneAliasEntr
     driverName: "ISNAD OUSSAMA",
     plateNumber: "39685-Y-6",
   },
+  "624242615": {
+    inFleetPhoneKey: "624242615",
+    inFleetPhone: "+212624242615",
+    gocabPhoneKey: "663170883",
+    driverName: "RAYAN ABDEL-ALI",
+    plateNumber: "WW77795",
+  },
+  "242871499": {
+    inFleetPhoneKey: "242871499",
+    inFleetPhone: "+21242871499",
+    gocabPhoneKey: "642871499",
+    driverName: "LMIR LMASLOHI",
+    plateNumber: "21530-Y-6",
+  },
+  "656667911": {
+    inFleetPhoneKey: "656667911",
+    inFleetPhone: "+212656667911",
+    gocabPhoneKey: "661738607",
+    driverName: "ABDELLAH CHAKIR",
+    plateNumber: "26517-Y-6",
+  },
 };
 
 export async function loadInDrivePhoneAliases(): Promise<Record<string, InDrivePhoneAliasEntry>> {
@@ -731,7 +752,7 @@ export async function syncInDrivePerfFromM2mApi(opts?: {
   } = await import("@/lib/services/indriveM2mClient");
 
   const yesterday = addDaysUtcKey(new Date().toISOString().slice(0, 10), -1);
-  const days = Math.min(31, Math.max(1, Math.round(opts?.days ?? 7)));
+  const days = Math.min(150, Math.max(1, Math.round(opts?.days ?? 7)));
 
   const toDate =
     opts?.toDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.toDate) ? opts.toDate : yesterday;
@@ -745,7 +766,7 @@ export async function syncInDrivePerfFromM2mApi(opts?: {
 
   const dateKeys: string[] = [];
   let cur = safeFrom;
-  while (cur <= safeTo && dateKeys.length < 31) {
+  while (cur <= safeTo && dateKeys.length < 150) {
     dateKeys.push(cur);
     cur = addDaysUtcKey(cur, 1);
   }

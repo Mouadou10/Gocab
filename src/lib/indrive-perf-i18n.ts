@@ -144,6 +144,15 @@ export interface InDrivePerfCopy {
   auditModalCancel: string;
   auditModalSubmit: string;
   auditModalSubmitting: string;
+  auditMissingVin: (plate: string) => string;
+  auditErrCreateCar: string;
+  auditErrBind: string;
+  auditErrAddDriver: string;
+  auditErrBulk: string;
+  auditPlateLabel: string;
+  auditNoPhoneTitle: string;
+  auditSuggestedLabel: string;
+  syncApiNotConfigured: string;
   // CSV export header
   csvHeaders: string[];
 }
@@ -289,6 +298,15 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
     auditModalCancel: "Annuler",
     auditModalSubmit: "Créer sur inDrive",
     auditModalSubmitting: "Création...",
+    auditMissingVin: (plate) => `VIN manquant pour ${plate}`,
+    auditErrCreateCar: "Erreur création véhicule",
+    auditErrBind: "Erreur liaison",
+    auditErrAddDriver: "Erreur ajout chauffeur",
+    auditErrBulk: "Erreur synchro groupée",
+    auditPlateLabel: "Matricule",
+    auditNoPhoneTitle: "Numéro de téléphone manquant dans le CRM",
+    auditSuggestedLabel: "Lié sur inDrive",
+    syncApiNotConfigured: "API inDrive M2M non configurée sur ce serveur",
     csvHeaders: [
       "Chauffeur",
       "Téléphone",
@@ -451,6 +469,15 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
     auditModalCancel: "Cancel",
     auditModalSubmit: "Create in inDrive",
     auditModalSubmitting: "Creating...",
+    auditMissingVin: (plate) => `Missing VIN for ${plate}`,
+    auditErrCreateCar: "Vehicle creation error",
+    auditErrBind: "Binding error",
+    auditErrAddDriver: "Driver creation error",
+    auditErrBulk: "Bulk sync error",
+    auditPlateLabel: "Plate",
+    auditNoPhoneTitle: "Driver phone number missing in CRM",
+    auditSuggestedLabel: "Bound in inDrive",
+    syncApiNotConfigured: "inDrive M2M API not configured on this server",
     csvHeaders: [
       "Driver",
       "Phone",
@@ -613,6 +640,15 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
     auditModalCancel: "Отмена",
     auditModalSubmit: "Создать в inDrive",
     auditModalSubmitting: "Создание...",
+    auditMissingVin: (plate) => `Отсутствует VIN для ${plate}`,
+    auditErrCreateCar: "Ошибка создания авто",
+    auditErrBind: "Ошибка привязки",
+    auditErrAddDriver: "Ошибка добавления водителя",
+    auditErrBulk: "Ошибка групповой синхронизации",
+    auditPlateLabel: "Госномер",
+    auditNoPhoneTitle: "В CRM отсутствует номер телефона водителя",
+    auditSuggestedLabel: "Привязан в inDrive",
+    syncApiNotConfigured: "API inDrive M2M не настроен на сервере",
     csvHeaders: [
       "Водитель",
       "Телефон",
