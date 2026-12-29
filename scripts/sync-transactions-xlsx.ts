@@ -125,11 +125,11 @@ async function main() {
     const normName = driverName.toLowerCase();
     const phone = String(r["Phone Number"] || "").replace(/\D/g, "").slice(-9);
 
-    // Prefer active assigned driver; fallback to driver who already has a ledger on that date
-    const activeMatch = byName.get(normName) || (phone ? byPhone.get(phone) : undefined);
+    // Prefer phone-first matching to avoid collisions across duplicate driver names
+    const activeMatch = (phone ? byPhone.get(phone) : undefined) || byName.get(normName);
     const ledgerMatch =
-      ledgerDriverByNameDate.get(`${normName}|${dateKey}`) ||
-      (phone ? ledgerDriverByPhoneDate.get(`${phone}|${dateKey}`) : undefined);
+      (phone ? ledgerDriverByPhoneDate.get(`${phone}|${dateKey}`) : undefined) ||
+      ledgerDriverByNameDate.get(`${normName}|${dateKey}`);
     const driver =
       activeMatch && driverPriority(activeMatch) === 2
         ? activeMatch
@@ -170,6 +170,7 @@ async function main() {
   let updatedCount = 0;
   let unchangedCount = 0;
   let createdCount = 0;
+  let skippedNonRentCount = 0;
   let reconciledZeroCount = 0;
   let totalCashinMAD = 0;
   let totalDebitRentMAD = 0;
@@ -245,6 +246,8 @@ async function main() {
         })
       );
       createdCount++;
+    } else {
+      skippedNonRentCount++;
     }
   }
 
@@ -302,6 +305,7 @@ async function main() {
         updatedCount,
         unchangedCount,
         createdCount,
+        skippedNonRentCount,
         reconciledZeroCount,
         totalCashinMAD: Math.round(totalCashinMAD),
         totalDebitRentMAD: Math.round(totalDebitRentMAD),

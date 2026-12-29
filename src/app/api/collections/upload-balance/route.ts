@@ -1104,7 +1104,7 @@ export async function POST(request: NextRequest) {
           })
         );
       }
-      await prisma.$transaction(ledgerOps);
+      await prisma.$transaction(ledgerOps, { timeout: 25000 });
     }
 
     if (pendingDriverUpdates.length > 0) {

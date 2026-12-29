@@ -33,6 +33,7 @@
 - [`MEM-2026-12-29-030`](#mem-2026-12-29-030-resolved-fleet-sync-swap-clobber-ticket-auto-resolve-guard--diff-skip-46s-idempotent): [RESOLVED] Fleet Sync Swap Clobber, Ticket Auto-Resolve Guard & Diff-Skip (`4.6s` Idempotent)
 - [`MEM-2026-12-29-031`](#mem-2026-12-29-031-resolved-indrive-fleet-m2m-api-v1-full-integration--tenders-kpi--live-audit--vercel-cron): [RESOLVED] inDrive Fleet M2M API v1 Full Integration (`tenders` KPI, Live Audit, Push Actions & Vercel Cron)
 - [`MEM-2026-12-29-032`](#mem-2026-12-29-032-resolved-indrive-septdec-backfill-96102-binding-sync--cron-fail-closed-hardening): [RESOLVED] inDrive Sept–Dec Backfill, `96/102` Binding Sync & Cron Fail-Closed Hardening
+- [`MEM-2026-12-29-033`](#mem-2026-12-29-033-resolved-guard-phone-fallback--driver-name-overwrite-in-fleet-sync--repair-19a10268-ww77798): [RESOLVED] Guard Phone-Fallback & Driver Name Overwrite in Fleet Sync + Repair `19a10268` (`WW77798`)
 
 ---
 
@@ -636,6 +637,26 @@
   - Live post-fix audit: **`96 / 102` Synced OK** (up from `53`!), **`0` wrong bindings**, **`2` unbound (expired `2026-12-07` contracts)**, **`0` missing vehicles**, **`4` genuinely unregistered drivers** (`BACHIR ELKHAOUA`, `CHAKIR ISSAM`, `HASSAN KHIJJA`, `GAJJA ZAKARIA`), **`16` real `WW`-only plate mismatches**.
 - **Anti-Regression Guardrail**:
   - Always match across *all* duplicate `WW`/`Y` vehicle IDs and *all* candidate driver profiles in audit endpoints; always fail closed on cron routes using `CRON_SECRET`.
+
+### `MEM-2026-12-29-033` [RESOLVED] Guard Phone-Fallback & Driver Name Overwrite in Fleet Sync + Repair `19a10268` (`WW77798`)
+- **Date**: 2026-12-29
+- **Layer**: Backend Services (`vehicleImportService.ts`, `sync-transactions-xlsx.ts`, `upload-balance/route.ts`) / Live Turso DB Repair
+- **Symptom**:
+  Evening collection sanity check (`export-9737-drivers.xlsx`) caught both `WW77798` and `26629-Y-6` assigned to `'MOUAD ALOUAOUI'`. Master profile `19a10268-51e6-4d99-ab45-f4120c4667ee` (`+212665843773`, `BK606043`, `90` payments, `1` accidentClaim — real `MOUDAOUI YOUSSEF`) had `fullName` overwritten to `'MOUAD ALOUAOUI'`. Separately, `sync-transactions-xlsx.ts` reported `92 + 442 = 534` vs `matchedDriverDays: 535` (bail-only `EDDAHBI ABDESSAMAD` `2026-12-24`, `1,000 MAD`).
+- **Root Cause**:
+  1. `vehicleImportService.ts` line `742` fell back to `existing?.assigned_driver_phone` (previous driver) after `Object.assign(existing, updateData)` had already mutated `existing.assigned_driver_name`, and lines `810–813` blindly overwrote `matchedDriver.fullName` with zero name-compatibility check.
+  2. `sync-transactions-xlsx.ts` line `127` matched `byName` before `byPhone` (collision risk across duplicate active driver names), and lines `173–224` skipped `!existing && cashin=0 && debitRent=0` rows without counting them.
+  3. `upload-balance/route.ts` line `1107` lacked `{ timeout: 25000 }` on the `ledgerOps` `$transaction`.
+- **Applied Solution**:
+  1. Added `areDriverNamesCompatible()` in `src/lib/services/vehicleImportService.ts`, captured `prevAssignedDriverName`/`prevAssignedDriverPhone` prior to `Object.assign(existing, updateData)`, gated `prevAssignedDriverPhone` fallback on name compatibility (for both previous vehicle name and candidate profile name), and gated `driverNameUpdates` on `areDriverNamesCompatible(matchedDriver.fullName, item.driverName)`.
+  2. Switched `scripts/sync-transactions-xlsx.ts` to phone-first matching (`byPhone` > `byName` and `ledgerDriverByPhoneDate` > `ledgerDriverByNameDate`) and added `skippedNonRentCount` to the JSON summary.
+  3. Added `{ timeout: 25000 }` to `prisma.$transaction(ledgerOps, ...)` in `src/app/api/collections/upload-balance/route.ts`.
+  4. Repaired live Turso DB: `DriverProfile` `19a10268` and `Vehicle.WW77798` restored to **`MOUDAOUI YOUSSEF`** (`+212665843773`); `33635fac` & `26629-Y-6` verified as **`MOUAD ALOUAOUI`** (`+212772405526`); `0` duplicate `assigned_driver_name` across active vehicles.
+- **Verified**:
+  - `npx tsc --noEmit`: 0 errors.
+  - `sync-transactions-xlsx.ts` idempotent re-run (`export-9738-transactions.xlsx`, **`6.29s`**): `matchedDriverDays: 535, updatedCount: 0, unchangedCount: 534, createdCount: 0, skippedNonRentCount: 1, reconciledZeroCount: 0` (`2026-12-29`: `25` paid, `19,800 MAD`).
+- **Anti-Regression Guardrail**:
+  - Never fall back to a vehicle's previous driver phone (always capture pre-mutation `prevAssignedDriverName`/`prevAssignedDriverPhone` before `Object.assign`) or overwrite `DriverProfile.fullName` across incompatible identities during XLSX imports; always match transactions by phone before name.
 
 ---
 

@@ -16,6 +16,30 @@ import { isMehdiPlate, normalizeFleetManagerName } from "@/lib/fleet-managers";
 import { invalidateDriverCache } from "@/lib/driverCache";
 
 
+function areDriverNamesCompatible(nameA?: string | null, nameB?: string | null): boolean {
+  const normA = (nameA || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const normB = (nameB || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  if (!normA || !normB) return false;
+  const compactA = normA.replace(/\s+/g, "");
+  const compactB = normB.replace(/\s+/g, "");
+  if (compactA === compactB || compactA.includes(compactB) || compactB.includes(compactA)) {
+    return true;
+  }
+  const wA = normA.split(" ").filter((w) => w.length >= 3);
+  const wB = normB.split(" ").filter((w) => w.length >= 3);
+  if (wA.length >= 2 && wB.length >= 2) {
+    if (wA.every((w) => normB.includes(w)) || wB.every((w) => normA.includes(w))) {
+      return true;
+    }
+    const lastA = wA[wA.length - 1];
+    const lastB = wB[wB.length - 1];
+    if (wA[0] === wB[0] && (lastA.startsWith(lastB.slice(0, 4)) || lastB.startsWith(lastA.slice(0, 4)))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function mapStatus(rawStatus: string | undefined, hasDriver: boolean): string {
   if (!rawStatus) return hasDriver ? "Actif" : "Available";
   const s = rawStatus.toLowerCase().trim();
@@ -540,6 +564,8 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
         }
 
         let vehicleId: string;
+        const prevAssignedDriverName: string | null = existing?.assigned_driver_name ?? null;
+        const prevAssignedDriverPhone: string | null = existing?.assigned_driver_phone ?? null;
 
         if (!existing) {
           vehicleId = crypto.randomUUID();
@@ -740,11 +766,22 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
         // Driver profile auto-link (Multi-strategy: Phone -> Vehicle Existing Driver -> Fuzzy Name)
         let matchedDriver: any = null;
         if (vehicleId) {
-          const targetPhone = item.driverPhone || existing?.assigned_driver_phone;
-          if (targetPhone) {
-            const cleanP = targetPhone.replace(/\D/g, "").slice(-9);
+          if (item.driverPhone) {
+            const cleanP = item.driverPhone.replace(/\D/g, "").slice(-9);
             if (cleanP && driverByPhone.has(cleanP)) {
               matchedDriver = driverByPhone.get(cleanP);
+            }
+          } else if (
+            prevAssignedDriverPhone &&
+            (!item.driverName || areDriverNamesCompatible(prevAssignedDriverName, item.driverName))
+          ) {
+            const cleanP = prevAssignedDriverPhone.replace(/\D/g, "").slice(-9);
+            const candidate = cleanP ? driverByPhone.get(cleanP) : undefined;
+            if (
+              candidate &&
+              (!item.driverName || areDriverNamesCompatible(candidate.fullName, item.driverName))
+            ) {
+              matchedDriver = candidate;
             }
           }
 
@@ -806,8 +843,12 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             }
             driverByAssignedVehicleId.delete(vehicleId);
           } else if (matchedDriver) {
-            // Update driver name if vehicle CSV has a better/updated spelling
-            if (item.driverName && matchedDriver.fullName !== item.driverName) {
+            // Update driver name only when CSV spelling is compatible with the matched profile
+            if (
+              item.driverName &&
+              matchedDriver.fullName !== item.driverName &&
+              areDriverNamesCompatible(matchedDriver.fullName, item.driverName)
+            ) {
               driverNameUpdates.set(matchedDriver.id, item.driverName);
               matchedDriver.fullName = item.driverName;
             }
