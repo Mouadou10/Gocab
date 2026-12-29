@@ -85,6 +85,13 @@ export const DEFAULT_INDRIVE_PHONE_ALIASES: Record<string, InDrivePhoneAliasEntr
     driverName: "LAMSADAK SAID",
     plateNumber: "39686-Y-6",
   },
+  "619536017": {
+    inFleetPhoneKey: "619536017",
+    inFleetPhone: "+212619536017",
+    gocabPhoneKey: "777690520",
+    driverName: "HASSINE HAMZA",
+    plateNumber: "43999-Y-6",
+  },
   "718547582": {
     inFleetPhoneKey: "718547582",
     inFleetPhone: "+212718547582",
@@ -179,7 +186,7 @@ export function sanitizePhoneDisplay(raw: string | null | undefined): string {
 export function normalizePlate(raw: string | null | undefined): string {
   if (!raw) return "";
   return String(raw)
-    .replace(/ي/g, "Y")
+    .replace(/[يى]/g, "Y")
     .replace(/ب/g, "B")
     .replace(/[أإآا]/g, "A")
     .replace(/د/g, "D")
