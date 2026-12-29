@@ -31,6 +31,7 @@
 - [`MEM-2026-12-28-028`](#mem-2026-12-28-028-resolved-fleet-vehicles-sync-87s--88s--fire-and-forget-processexit0): [RESOLVED] Fleet Vehicles Sync (`87s → 8.8s`) & Fire-and-Forget `process.exit(0)`
 - [`MEM-2026-12-29-029`](#mem-2026-12-29-029-resolved-sync-indrive-perfts-cli-hang-90s--50s-on-referenced-google-drive-backup-timer): [RESOLVED] `sync-indrive-perf.ts` CLI Hang (`>90s → 5.0s`) on Referenced Google Drive Backup Timer
 - [`MEM-2026-12-29-030`](#mem-2026-12-29-030-resolved-fleet-sync-swap-clobber-ticket-auto-resolve-guard--diff-skip-46s-idempotent): [RESOLVED] Fleet Sync Swap Clobber, Ticket Auto-Resolve Guard & Diff-Skip (`4.6s` Idempotent)
+- [`MEM-2026-12-29-031`](#mem-2026-12-29-031-resolved-indrive-fleet-m2m-api-v1-full-integration--tenders-kpi--live-audit--vercel-cron): [RESOLVED] inDrive Fleet M2M API v1 Full Integration (`tenders` KPI, Live Audit, Push Actions & Vercel Cron)
 
 ---
 
@@ -597,6 +598,25 @@
   - Re-sync #2: **`4.6s`**, **`updated: 0`, `unchanged: 127`**, **`tickets_created: 0`, `tickets_updated: 0`, `tickets_resolved: 0`**.
 - **Anti-Regression Guardrail**:
   - Never clear `assigned_driver_name` in post-update history passes for any `vehicleId` actively assigned in the same import; never auto-resolve manually created tickets during CSV syncs.
+
+### `MEM-2026-12-29-031` [RESOLVED] inDrive Fleet M2M API v1 Full Integration (`tenders` KPI, Live Audit, Push Actions & Vercel Cron)
+- **Date**: 2026-12-29
+- **Layer**: Full-Stack / External M2M API / Database Schema / Vercel Cron / Live Audit UI
+- **Symptom**:
+  inDrive performance previously depended on daily browser scraping from `inFleet` (`task-52092`), had no `tenders` (bids) KPI, and provided no real-time visibility into unbound/wrongly-bound/missing drivers or `WW → Y` plate mismatches.
+- **Applied Solution**:
+  1. Stored `INDRIVE_M2M_CLIENT_ID`, `INDRIVE_M2M_CLIENT_SECRET`, `INDRIVE_MOROCCO_FLEET_ID`, and `INDRIVE_COUNTRY_CODE` strictly in `.env.local` (git-ignored) and Vercel project env vars (`encrypted` for ID & secret).
+  2. Added `tenders Int @default(0)` to `InDriveDailyPerf` (`prisma/schema.prisma` + idempotent `ALTER TABLE` on live Turso DB).
+  3. Built `src/lib/services/indriveM2mClient.ts` (OAuth2 Basic token cache with 5-min refresh & 401 retry, paginated `/drivers` & `/vehicles`, `/drivers/{id}/bindings`, `/reports?date=`, quote-safe RFC-4180 CSV parser converting `mileage` meters→km & `supply_hours`→minutes, plus verified write methods for create vehicle/driver & bind/unbind).
+  4. Added `syncInDrivePerfFromM2mApi()` in `src/lib/indrive-perf.ts`, `--api [days]` mode in `scripts/sync-indrive-perf.ts`, `tenders` aggregation in `GET /api/indrive-perf`, and 4 routes: `POST /api/indrive-perf/sync-api`, `GET /api/cron/indrive-sync` (registered daily `15 12 * * *` in `vercel.json`), `GET /api/indrive-perf/audit`, and `POST /api/indrive-perf/push`.
+  5. Upgraded `src/components/InDrivePerfView.tsx` & `src/lib/indrive-perf-i18n.ts` (full FR/EN/RU) with **`Sync API inDrive`** button, **`Tenders`** KPI/chart/column/CSV, and **`Audit & Synchro inDrive`** tab (5 filter cards, `WW → Y` mismatch badge, contextual Push Car / Bind / Fix Binding / Add Driver license modal + confirmed Bulk Sync).
+- **Verified**:
+  - `npx tsc --noEmit`: 0 errors.
+  - `sync-indrive-perf.ts --api 7`: **`18.8s`**, `387/387` vehicles & drivers matched (`2026-12-22 → 2026-12-28`, `missingDates: []`, `14,248` tenders, `3,586` trips, `134,401 MAD` GMV, `119,254.20 MAD` Net).
+  - `2026-12-28` DB exact parity: `62/62`, `510` trips, `624` orders, **`2,008` tenders**, `19,145.00 MAD` GMV, `17,081.47 MAD` Net, `25,744 min`, `5,347.08 km`.
+  - Live read-only audit (`102` active CRM cars vs `183` cars / `226` drivers on inDrive): `53` synced OK, `39` wrong binding, `3` unbound, `0` missing car, `7` missing driver, `0` missing both, `60` `WW → Y` plate mismatches.
+- **Anti-Regression Guardrail**:
+  - Never hardcode M2M credentials or commit `.env.local`; always convert `/reports` `mileage` (meters → `/1000` km) and `supply_hours` (hours → `*60` min) inside `parseInDriveM2mReportCsv()`. Never auto-execute inDrive write/push endpoints during background verification without explicit user clicks.
 
 ---
 

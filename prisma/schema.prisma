@@ -707,6 +707,7 @@ model InDriveDailyPerf {
   fleetManager    String?  // "Mehdi Elyattouti" | "Mohamed Aziz" | "Ahmed Elkabba"
   trips           Int      @default(0) // Completed rides
   orders          Int      @default(0) // Total orders
+  tenders         Int      @default(0) // Bids / tenders sent by driver
   gmvMad          Float    @default(0) // Gross GMV MAD
   netGmvMad       Float    @default(0) // Net Income / Net GMV MAD
   supplyMinutes   Int      @default(0) // Exact online supply minutes (e.g. 10h 31m -> 631)

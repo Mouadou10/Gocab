@@ -2,20 +2,26 @@
 
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
+  AlertTriangle,
   Calendar,
   Car,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Download,
+  Link2,
   Navigation,
   RefreshCw,
   Search,
+  ShieldCheck,
   TrendingUp,
   Upload,
+  UserPlus,
   Users,
   Wallet,
   X,
+  Zap,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import InDriveIcon from "./icons/InDriveIcon";
@@ -35,6 +41,7 @@ interface DailyBreakdownItem {
   dateKey: string;
   trips: number;
   orders: number;
+  tenders: number;
   gmvMad: number;
   netGmvMad: number;
   supplyMinutes: number;
@@ -55,7 +62,9 @@ interface DriverPerfRow {
   isInactive: boolean;
   trips: number;
   orders: number;
+  tenders: number;
   completionRatePct: number;
+  tenderConversionPct: number;
   gmvMad: number;
   netGmvMad: number;
   supplyMinutes: number;
@@ -73,6 +82,7 @@ interface DailySeriesPoint {
   dateKey: string;
   trips: number;
   orders: number;
+  tenders: number;
   gmvMad: number;
   netGmvMad: number;
   supplyMinutes: number;
@@ -87,7 +97,9 @@ interface PerfResponse {
   summary: {
     totalTrips: number;
     totalOrders: number;
+    totalTenders: number;
     completionRatePct: number;
+    tenderConversionPct: number;
     totalGmvMad: number;
     totalNetGmvMad: number;
     totalSupplyMinutes: number;
@@ -109,17 +121,67 @@ interface PerfResponse {
     availableDateMax: string | null;
     totalStoredRows: number;
     lastSyncedAt: string | null;
+    m2mConfigured?: boolean;
     scopedManager: string | null;
     managersList: string[];
   };
 }
 
+type AuditStatus =
+  | "SYNCED_OK"
+  | "WRONG_BINDING"
+  | "UNBOUND"
+  | "MISSING_VEHICLE"
+  | "MISSING_DRIVER"
+  | "MISSING_BOTH";
+
+interface AuditRow {
+  vehicleId: string;
+  crmPlate: string;
+  crmVin: string | null;
+  makeModel: string;
+  fleetManager: string;
+  crmDriverName: string;
+  crmDriverPhone: string;
+  status: AuditStatus;
+  plateMismatch: boolean;
+  vehicleMatchType: "VIN" | "PLATE" | "OLD_PLATE" | null;
+  driverMatchType: "PHONE" | "ALIAS" | "NAME" | null;
+  inDriveVehicle: { vehicle_id: string; license_plate: string; vin: string | null } | null;
+  inDriveDriver: {
+    driver_id: string;
+    name: string;
+    phone_number: string;
+    bound_vehicles: { vehicle_id: string; license_plate: string; binding_end_date: string | null }[];
+  } | null;
+}
+
+interface AuditResponse {
+  success: boolean;
+  fleet: { fleet_id: string; name: string; timezone: string };
+  fetchedAt: string;
+  stats: {
+    totalActiveCrm: number;
+    syncedOk: number;
+    wrongBinding: number;
+    unbound: number;
+    missingVehicle: number;
+    missingDriver: number;
+    missingBoth: number;
+    plateMismatches: number;
+    inDriveTotalVehicles: number;
+    inDriveTotalDrivers: number;
+  };
+  rows: AuditRow[];
+}
+
 type DatePreset = "YESTERDAY" | "7D" | "THIS_WEEK" | "THIS_MONTH" | "30D" | "CUSTOM";
-type ChartMetric = "netGmvMad" | "trips" | "supplyHours" | "distanceKm";
+type ChartMetric = "netGmvMad" | "trips" | "tenders" | "supplyHours" | "distanceKm";
 type SortField =
   | "driverName"
   | "fleetManager"
   | "trips"
+  | "tenders"
   | "netGmvMad"
   | "supplyMinutes"
   | "distanceKm"
@@ -200,6 +262,23 @@ export default function InDrivePerfView() {
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
 
   const [isImporting, setIsImporting] = useState(false);
+  const [isSyncingApi, setIsSyncingApi] = useState(false);
+  const [activeTab, setActiveTab] = useState<"performance" | "audit">("performance");
+
+  // Live CRM <-> inDrive Audit state
+  const [auditData, setAuditData] = useState<AuditResponse | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditFilter, setAuditFilter] = useState<"ALL" | "SYNCED_OK" | "BINDING" | "MISSING_CAR" | "MISSING_DRIVER">("ALL");
+  const [auditSearch, setAuditSearch] = useState("");
+  const [auditBusyKey, setAuditBusyKey] = useState<string | null>(null);
+  const [isBulkSyncing, setIsBulkSyncing] = useState(false);
+  const [addDriverModal, setAddDriverModal] = useState<{
+    row: AuditRow;
+    license: string;
+    bindAfter: boolean;
+  } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const initializedDatesRef = useRef(false);
@@ -313,6 +392,202 @@ export default function InDrivePerfView() {
     }
   };
 
+  const fetchAudit = useCallback(async () => {
+    setAuditLoading(true);
+    setAuditError(null);
+    try {
+      const res = await fetch("/api/indrive-perf/audit", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || copy.loadError);
+      setAuditData(json);
+    } catch (err: any) {
+      setAuditError(err?.message || copy.networkError);
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [copy.loadError, copy.networkError]);
+
+  useEffect(() => {
+    if (activeTab === "audit" && !auditData && !auditLoading) {
+      fetchAudit();
+    }
+  }, [activeTab, auditData, auditLoading, fetchAudit]);
+
+  const handleSyncApi = async () => {
+    setIsSyncingApi(true);
+    try {
+      const res = await fetch("/api/indrive-perf/sync-api", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ days: 7 }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || copy.syncApiError);
+      toast.success(
+        copy.syncApiSuccess(
+          json.syncedRecords ?? 0,
+          json.uniqueDrivers ?? 0,
+          json.totalTenders ?? 0,
+          json.dateMin || "",
+          json.dateMax || ""
+        )
+      );
+      await fetchPerf();
+      if (activeTab === "audit") await fetchAudit();
+    } catch (err: any) {
+      toast.error(err?.message || copy.syncApiError);
+    } finally {
+      setIsSyncingApi(false);
+    }
+  };
+
+  const handleAuditPushCar = async (row: AuditRow) => {
+    if (!row.crmVin) {
+      toast.error(`VIN manquant pour ${row.crmPlate}`);
+      return;
+    }
+    setAuditBusyKey(row.vehicleId);
+    try {
+      const res = await fetch("/api/indrive-perf/push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "create_vehicle",
+          vehicleId: row.vehicleId,
+          license_plate: row.crmPlate,
+          vin: row.crmVin,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed");
+      toast.success(`${row.crmPlate} → inDrive OK`);
+      await fetchAudit();
+    } catch (err: any) {
+      toast.error(err?.message || "Erreur création véhicule");
+    } finally {
+      setAuditBusyKey(null);
+    }
+  };
+
+  const handleAuditBind = async (row: AuditRow) => {
+    if (!row.inDriveDriver || !row.inDriveVehicle) return;
+    setAuditBusyKey(row.vehicleId);
+    try {
+      const res = await fetch("/api/indrive-perf/push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "bind",
+          driver_id: row.inDriveDriver.driver_id,
+          vehicle_id: row.inDriveVehicle.vehicle_id,
+          unbindOtherActive: row.status === "WRONG_BINDING",
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed");
+      toast.success(`${row.crmDriverName} ↔ ${row.inDriveVehicle.license_plate} OK`);
+      await fetchAudit();
+    } catch (err: any) {
+      toast.error(err?.message || "Erreur liaison");
+    } finally {
+      setAuditBusyKey(null);
+    }
+  };
+
+  const handleSubmitAddDriver = async () => {
+    if (!addDriverModal) return;
+    const lic = addDriverModal.license.trim();
+    if (!lic) {
+      toast.error(copy.auditModalLicense);
+      return;
+    }
+    setAuditBusyKey(addDriverModal.row.vehicleId);
+    try {
+      const res = await fetch("/api/indrive-perf/push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "create_driver",
+          driverName: addDriverModal.row.crmDriverName,
+          phone_number: addDriverModal.row.crmDriverPhone,
+          driver_license: lic,
+          vehicleIdToBind:
+            addDriverModal.bindAfter && addDriverModal.row.inDriveVehicle
+              ? addDriverModal.row.inDriveVehicle.vehicle_id
+              : null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed");
+      toast.success(`${addDriverModal.row.crmDriverName} → inDrive OK`);
+      setAddDriverModal(null);
+      await fetchAudit();
+    } catch (err: any) {
+      toast.error(err?.message || "Erreur ajout chauffeur");
+    } finally {
+      setAuditBusyKey(null);
+    }
+  };
+
+  const handleBulkSync = async () => {
+    if (!auditData) return;
+    const carCandidates = auditData.rows.filter(
+      (r) => (r.status === "MISSING_VEHICLE" || r.status === "MISSING_BOTH") && Boolean(r.crmVin)
+    );
+    const bindCandidates = auditData.rows.filter(
+      (r) => r.status === "UNBOUND" || r.status === "WRONG_BINDING"
+    );
+    if (!carCandidates.length && !bindCandidates.length) return;
+    if (!window.confirm(copy.auditBulkConfirm(carCandidates.length, bindCandidates.length))) {
+      return;
+    }
+    setIsBulkSyncing(true);
+    try {
+      const items = [...carCandidates, ...bindCandidates].map((r) => ({
+        plate: r.crmPlate,
+        vin: r.crmVin,
+        inDriveVehicleId: r.inDriveVehicle?.vehicle_id || null,
+        inDriveDriverId: r.inDriveDriver?.driver_id || null,
+        status: r.status,
+      }));
+      const res = await fetch("/api/indrive-perf/push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "bulk_sync",
+          createMissingVehicles: carCandidates.length > 0,
+          fixBindings: bindCandidates.length > 0,
+          items,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed");
+      const s = json.summary || { ok: 0, skipped: 0, errors: 0 };
+      toast.success(copy.auditBulkDone(s.ok, s.skipped, s.errors));
+      await fetchAudit();
+    } catch (err: any) {
+      toast.error(err?.message || "Erreur synchro groupée");
+    } finally {
+      setIsBulkSyncing(false);
+    }
+  };
+
+  const filteredAuditRows = useMemo(() => {
+    const rows = auditData?.rows || [];
+    const q = auditSearch.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (auditFilter === "SYNCED_OK" && r.status !== "SYNCED_OK") return false;
+      if (auditFilter === "BINDING" && r.status !== "WRONG_BINDING" && r.status !== "UNBOUND") return false;
+      if (auditFilter === "MISSING_CAR" && r.status !== "MISSING_VEHICLE" && r.status !== "MISSING_BOTH") return false;
+      if (auditFilter === "MISSING_DRIVER" && r.status !== "MISSING_DRIVER" && r.status !== "MISSING_BOTH") return false;
+      if (q) {
+        const hay = `${r.crmPlate} ${r.crmVin || ""} ${r.crmDriverName} ${r.crmDriverPhone} ${r.fleetManager} ${r.inDriveVehicle?.license_plate || ""} ${r.inDriveDriver?.name || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [auditData?.rows, auditFilter, auditSearch]);
+
   const handleSort = (field: SortField) => {
     if (sortField === field) {
       setSortDir((prev) => (prev === "desc" ? "asc" : "desc"));
@@ -355,7 +630,9 @@ export default function InDrivePerfView() {
       d.gocabStatus,
       d.trips,
       d.orders,
+      d.tenders ?? 0,
       d.completionRatePct,
+      d.tenderConversionPct ?? 0,
       d.netGmvMad,
       d.gmvMad,
       formatInDriveSupply(d.supplyMinutes, lang),
@@ -390,6 +667,7 @@ export default function InDrivePerfView() {
   const metricConfig: Record<ChartMetric, { label: string; unit: string; color: string; bgActive: string }> = {
     netGmvMad: { label: copy.metrics.netGmvMad, unit: "MAD", color: "bg-emerald-500 hover:bg-emerald-600", bgActive: "bg-emerald-600 text-white" },
     trips: { label: copy.metrics.trips, unit: copy.tripsUnit, color: "bg-indigo-500 hover:bg-indigo-600", bgActive: "bg-indigo-600 text-white" },
+    tenders: { label: copy.metrics.tenders, unit: copy.tendersUnit, color: "bg-violet-500 hover:bg-violet-600", bgActive: "bg-violet-600 text-white" },
     supplyHours: { label: copy.metrics.supplyHours, unit: copy.hourUnit, color: "bg-sky-500 hover:bg-sky-600", bgActive: "bg-sky-600 text-white" },
     distanceKm: { label: copy.metrics.distanceKm, unit: copy.kmUnit, color: "bg-amber-500 hover:bg-amber-600", bgActive: "bg-amber-600 text-white" },
   };
@@ -483,6 +761,15 @@ export default function InDrivePerfView() {
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              onClick={handleSyncApi}
+              disabled={isSyncingApi}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+            >
+              <Zap className={`w-3.5 h-3.5 ${isSyncingApi ? "animate-pulse" : ""}`} />
+              {isSyncingApi ? copy.syncingApi : copy.syncApi}
+            </button>
             <input
               ref={fileInputRef}
               type="file"
@@ -520,7 +807,49 @@ export default function InDrivePerfView() {
           </div>
         </div>
 
+        {/* Tab Switcher: Performance vs Live Audit */}
+        <div className="flex items-center gap-2 pt-3 border-t border-slate-100 flex-wrap">
+          <div className="inline-flex items-center bg-slate-100 p-1 rounded-2xl border border-slate-200/70">
+            <button
+              type="button"
+              onClick={() => setActiveTab("performance")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                activeTab === "performance"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              {copy.tabPerformance}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("audit")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                activeTab === "audit"
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {copy.tabAudit}
+              {auditData && auditData.stats.totalActiveCrm - auditData.stats.syncedOk > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                    activeTab === "audit"
+                      ? "bg-white/20 text-white"
+                      : "bg-amber-100 text-amber-800"
+                  }`}
+                >
+                  {auditData.stats.totalActiveCrm - auditData.stats.syncedOk}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+
         {/* Date Range Picker & Quick Presets */}
+        {activeTab === "performance" && (
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
           <div className="flex items-center gap-1.5 flex-wrap">
             {(
@@ -588,7 +917,325 @@ export default function InDrivePerfView() {
             )}
           </div>
         </div>
+        )}
       </div>
+
+      {activeTab === "audit" ? (
+        <div className="space-y-4">
+          {auditError && (
+            <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl px-4 py-3 text-xs font-semibold">
+              {auditError}
+            </div>
+          )}
+
+          {/* Audit Summary Filter Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            {[
+              { id: "ALL" as const, label: copy.auditTotal, value: auditData?.stats.totalActiveCrm ?? 0, tone: "text-slate-900 bg-white border-slate-200" },
+              { id: "SYNCED_OK" as const, label: copy.auditSynced, value: auditData?.stats.syncedOk ?? 0, tone: "text-emerald-700 bg-emerald-50/70 border-emerald-200" },
+              { id: "BINDING" as const, label: copy.auditBindingIssues, value: (auditData?.stats.wrongBinding ?? 0) + (auditData?.stats.unbound ?? 0), tone: "text-amber-800 bg-amber-50/70 border-amber-200" },
+              { id: "MISSING_CAR" as const, label: copy.auditMissingCars, value: (auditData?.stats.missingVehicle ?? 0) + (auditData?.stats.missingBoth ?? 0), tone: "text-rose-700 bg-rose-50/70 border-rose-200" },
+              { id: "MISSING_DRIVER" as const, label: copy.auditMissingDrivers, value: (auditData?.stats.missingDriver ?? 0) + (auditData?.stats.missingBoth ?? 0), tone: "text-violet-700 bg-violet-50/70 border-violet-200" },
+            ].map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => setAuditFilter(card.id)}
+                className={`text-left rounded-2xl border p-4 transition cursor-pointer ${card.tone} ${
+                  auditFilter === card.id ? "ring-2 ring-slate-900/80 shadow-sm" : "hover:shadow-xs"
+                }`}
+              >
+                <div className="text-[11px] font-bold opacity-80">{card.label}</div>
+                <div className="text-2xl font-black tabular-nums mt-1">{card.value}</div>
+              </button>
+            ))}
+          </div>
+
+          {/* Audit Toolbar */}
+          <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-sm font-black text-slate-900">{copy.auditTitle}</div>
+              <div className="text-[11px] text-slate-500 font-medium">
+                {copy.auditSubtitle}
+                {auditData && (
+                  <span className="ml-2 font-mono text-slate-600">
+                    ({auditData.fleet.name} · {auditData.stats.inDriveTotalVehicles} cars / {auditData.stats.inDriveTotalDrivers} drivers)
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="relative min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={auditSearch}
+                  onChange={(e) => setAuditSearch(e.target.value)}
+                  placeholder={copy.searchPlaceholder}
+                  className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleBulkSync}
+                disabled={
+                  isBulkSyncing ||
+                  !auditData ||
+                  !auditData.rows.some(
+                    (r) =>
+                      r.status === "UNBOUND" ||
+                      r.status === "WRONG_BINDING" ||
+                      ((r.status === "MISSING_VEHICLE" || r.status === "MISSING_BOTH") && Boolean(r.crmVin))
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-bold transition cursor-pointer"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                {isBulkSyncing ? copy.auditBulkRunning : copy.auditBulkBtn}
+              </button>
+              <button
+                type="button"
+                onClick={fetchAudit}
+                disabled={auditLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${auditLoading ? "animate-spin text-emerald-600" : ""}`} />
+                {copy.auditRefresh}
+              </button>
+            </div>
+          </div>
+
+          {/* Audit Table */}
+          <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3 text-left">{copy.auditColCrm}</th>
+                    <th className="px-4 py-3 text-left">{copy.colManager}</th>
+                    <th className="px-4 py-3 text-left">{copy.auditColInDriveCar}</th>
+                    <th className="px-4 py-3 text-left">{copy.auditColInDriveDriver}</th>
+                    <th className="px-4 py-3 text-left">{copy.auditColStatus}</th>
+                    <th className="px-4 py-3 text-right">{copy.auditColAction}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {auditLoading && !auditData ? (
+                    <tr>
+                      <td colSpan={6} className="px-6 py-12 text-center text-slate-500 font-semibold">
+                        {copy.auditLoading}
+                      </td>
+                    </tr>
+                  ) : filteredAuditRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-6 py-12 text-center text-slate-400 font-semibold">
+                        {copy.auditNoRows}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredAuditRows.map((row) => {
+                      const busy = auditBusyKey === row.vehicleId;
+                      const badgeCls =
+                        row.status === "SYNCED_OK"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : row.status === "WRONG_BINDING" || row.status === "UNBOUND"
+                          ? "bg-amber-50 text-amber-800 border-amber-200"
+                          : row.status === "MISSING_DRIVER"
+                          ? "bg-violet-50 text-violet-700 border-violet-200"
+                          : "bg-rose-50 text-rose-700 border-rose-200";
+                      return (
+                        <tr key={row.vehicleId} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="px-4 py-3">
+                            <div className="font-black text-slate-900">{row.crmDriverName}</div>
+                            <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-500 mt-0.5 flex-wrap">
+                              <span>{row.crmDriverPhone || "—"}</span>
+                              <span className="px-1.5 py-0.2 rounded bg-amber-50 text-amber-900 border border-amber-200 font-bold">
+                                {row.crmPlate}
+                              </span>
+                              {row.crmVin && <span className="text-slate-400">VIN: {row.crmVin}</span>}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${getManagerBadgeClass(row.fleetManager)}`}>
+                              {row.fleetManager}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[11px]">
+                            {row.inDriveVehicle ? (
+                              <div className="space-y-0.5">
+                                <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                                  <span>{row.inDriveVehicle.license_plate}</span>
+                                  {row.vehicleMatchType && (
+                                    <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 text-[9px] font-bold">
+                                      {row.vehicleMatchType}
+                                    </span>
+                                  )}
+                                </div>
+                                {row.plateMismatch && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-orange-100 text-orange-800 text-[10px] font-bold">
+                                    <AlertTriangle className="w-2.5 h-2.5" />
+                                    {copy.auditPlateMismatch}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-rose-500 font-semibold">—</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-[11px]">
+                            {row.inDriveDriver ? (
+                              <div className="space-y-0.5">
+                                <div className="font-bold text-slate-900">{row.inDriveDriver.name}</div>
+                                <div className="text-[10px] font-mono text-slate-500">
+                                  {row.inDriveDriver.phone_number}
+                                  {row.driverMatchType === "ALIAS" && (
+                                    <span className="ml-1 px-1 rounded bg-lime-100 text-slate-800 font-bold">alias</span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-slate-600 font-mono">
+                                  {row.inDriveDriver.bound_vehicles.length > 0
+                                    ? copy.auditBoundTo(row.inDriveDriver.bound_vehicles.map((b) => b.license_plate).join(", "))
+                                    : copy.auditNoBinding}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-violet-500 font-semibold">—</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${badgeCls}`}>
+                              {row.status === "SYNCED_OK" && <CheckCircle2 className="w-3 h-3" />}
+                              {copy.auditStatusLabels[row.status]}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            {row.status === "SYNCED_OK" ? (
+                              <span className="text-[11px] font-bold text-emerald-600">{copy.auditAllGood}</span>
+                            ) : row.status === "MISSING_VEHICLE" ? (
+                              <button
+                                type="button"
+                                disabled={busy || !row.crmVin}
+                                onClick={() => handleAuditPushCar(row)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                <Car className="w-3 h-3" />
+                                {copy.auditPushCar}
+                              </button>
+                            ) : row.status === "UNBOUND" || row.status === "WRONG_BINDING" ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleAuditBind(row)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                <Link2 className="w-3 h-3" />
+                                {row.status === "WRONG_BINDING" ? copy.auditRebind : copy.auditBind}
+                              </button>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5">
+                                {row.status === "MISSING_BOTH" && row.crmVin && (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleAuditPushCar(row)}
+                                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    <Car className="w-3 h-3" />
+                                    {copy.auditPushCar}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={busy || !row.crmDriverPhone}
+                                  onClick={() =>
+                                    setAddDriverModal({
+                                      row,
+                                      license: "",
+                                      bindAfter: Boolean(row.inDriveVehicle),
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  <UserPlus className="w-3 h-3" />
+                                  {copy.auditAddDriver}
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Add Driver License Modal */}
+          {addDriverModal && (
+            <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-black text-slate-900">{copy.auditModalTitle}</h3>
+                  <button
+                    type="button"
+                    onClick={() => setAddDriverModal(null)}
+                    className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="space-y-3 text-xs">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+                    <div><span className="font-bold text-slate-500">{copy.auditModalName} :</span> <span className="font-black text-slate-900">{addDriverModal.row.crmDriverName}</span></div>
+                    <div><span className="font-bold text-slate-500">{copy.auditModalPhone} :</span> <span className="font-mono font-bold text-slate-900">{addDriverModal.row.crmDriverPhone}</span></div>
+                    <div><span className="font-bold text-slate-500">Plate :</span> <span className="font-mono font-bold text-amber-800">{addDriverModal.row.crmPlate}</span></div>
+                  </div>
+                  <label className="block space-y-1">
+                    <span className="font-bold text-slate-700">{copy.auditModalLicense}</span>
+                    <input
+                      type="text"
+                      value={addDriverModal.license}
+                      onChange={(e) => setAddDriverModal({ ...addDriverModal, license: e.target.value })}
+                      placeholder={copy.auditModalLicensePlaceholder}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono focus:border-violet-500 focus:outline-none"
+                    />
+                  </label>
+                  {addDriverModal.row.inDriveVehicle && (
+                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={addDriverModal.bindAfter}
+                        onChange={(e) => setAddDriverModal({ ...addDriverModal, bindAfter: e.target.checked })}
+                        className="rounded border-slate-300"
+                      />
+                      <span>{copy.auditModalBindCheck} ({addDriverModal.row.inDriveVehicle.license_plate})</span>
+                    </label>
+                  )}
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setAddDriverModal(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    {copy.auditModalCancel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSubmitAddDriver}
+                    disabled={auditBusyKey === addDriverModal.row.vehicleId || !addDriverModal.license.trim()}
+                    className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-xs font-bold text-white cursor-pointer"
+                  >
+                    {auditBusyKey === addDriverModal.row.vehicleId ? copy.auditModalSubmitting : copy.auditModalSubmit}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
 
       {error && (
         <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl px-4 py-3 text-xs font-semibold">
@@ -610,8 +1257,13 @@ export default function InDrivePerfView() {
           <div className="text-3xl font-black text-slate-900 tabular-nums">
             {(summary?.totalTrips ?? 0).toLocaleString(locale)}
           </div>
-          <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-            <span>{(summary?.totalOrders ?? 0).toLocaleString(locale)} {copy.orders}</span>
+          <div className="flex items-center justify-between text-xs text-slate-500 font-semibold flex-wrap gap-1">
+            <span>
+              {(summary?.totalOrders ?? 0).toLocaleString(locale)} {copy.orders}
+              {(summary?.totalTenders ?? 0) > 0 && (
+                <> · {(summary?.totalTenders ?? 0).toLocaleString(locale)} {copy.tendersUnit}</>
+              )}
+            </span>
             <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold">
               {formatInDriveDecimal(summary?.completionRatePct ?? 0, 1, lang)}% {copy.completed}
             </span>
@@ -721,7 +1373,7 @@ export default function InDrivePerfView() {
                   key={pt.dateKey}
                   type="button"
                   onClick={() => handleBarClick(pt.dateKey)}
-                  title={`${formatInDriveDate(pt.dateKey, lang)} · ${pt.trips} ${copy.tripsUnit} · ${formatInDriveMoney(pt.netGmvMad, lang)} MAD · ${formatInDriveSupply(pt.supplyMinutes, lang)} · ${formatInDriveDecimal(pt.distanceKm, 1, lang)} ${copy.kmUnit} · ${pt.activeDrivers} ${copy.driversUnit}`}
+                  title={`${formatInDriveDate(pt.dateKey, lang)} · ${pt.trips} ${copy.tripsUnit} · ${pt.tenders ?? 0} ${copy.tendersUnit} · ${formatInDriveMoney(pt.netGmvMad, lang)} MAD · ${formatInDriveSupply(pt.supplyMinutes, lang)} · ${formatInDriveDecimal(pt.distanceKm, 1, lang)} ${copy.kmUnit} · ${pt.activeDrivers} ${copy.driversUnit}`}
                   className="flex-1 min-w-[26px] h-full flex flex-col items-center justify-end gap-1 group cursor-pointer"
                 >
                   <span className="text-[9px] font-bold text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity tabular-nums whitespace-nowrap">
@@ -846,6 +1498,7 @@ export default function InDrivePerfView() {
                 <SortHeader field="driverName" label={copy.colDriverVehicle} align="left" />
                 <SortHeader field="fleetManager" label={copy.colManager} align="left" />
                 <SortHeader field="trips" label={copy.colTrips} />
+                <SortHeader field="tenders" label={copy.colTenders} />
                 <SortHeader field="netGmvMad" label={copy.colNetGmv} />
                 <SortHeader field="supplyMinutes" label={copy.colSupplyHours} />
                 <SortHeader field="distanceKm" label={copy.colDistance} />
@@ -857,14 +1510,14 @@ export default function InDrivePerfView() {
               {loading && !data ? (
                 Array.from({ length: 6 }).map((_, i) => (
                   <tr key={i} className="animate-pulse">
-                    <td colSpan={9} className="px-4 py-4">
+                    <td colSpan={10} className="px-4 py-4">
                       <div className="h-4 bg-slate-100 rounded-lg w-full" />
                     </td>
                   </tr>
                 ))
               ) : sortedDrivers.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-12 text-center text-slate-400 font-semibold">
+                  <td colSpan={10} className="px-6 py-12 text-center text-slate-400 font-semibold">
                     {meta?.totalStoredRows === 0 ? copy.emptyNoData : copy.emptyFiltered}
                   </td>
                 </tr>
@@ -937,6 +1590,16 @@ export default function InDrivePerfView() {
                           )}
                         </td>
                         <td className="px-3.5 py-3 text-right tabular-nums">
+                          <div className="font-bold text-violet-700">
+                            {(d.tenders ?? 0).toLocaleString(locale)}
+                          </div>
+                          {(d.tenders ?? 0) > 0 && (
+                            <div className="text-[10px] text-slate-400">
+                              {formatInDriveDecimal(d.tenderConversionPct ?? 0, 1, lang)}%
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3.5 py-3 text-right tabular-nums">
                           <span className={`font-black ${d.netGmvMad === 0 ? "text-slate-400" : "text-emerald-700"}`}>
                             {formatInDriveMoney(d.netGmvMad, lang)}
                           </span>
@@ -970,7 +1633,7 @@ export default function InDrivePerfView() {
 
                       {isExpanded && (
                         <tr className="bg-slate-50/80">
-                          <td colSpan={9} className="px-6 py-3">
+                          <td colSpan={10} className="px-6 py-3">
                             {d.dailyBreakdown.length === 0 ? (
                               <div className="text-xs text-rose-600 font-semibold py-2">
                                 {copy.noActivityRange(
@@ -987,6 +1650,7 @@ export default function InDrivePerfView() {
                                       <th className="px-3 py-2 text-left">{copy.subInDrivePlate}</th>
                                       <th className="px-3 py-2 text-right">{copy.subTrips}</th>
                                       <th className="px-3 py-2 text-right">{copy.subOrders}</th>
+                                      <th className="px-3 py-2 text-right">{copy.subTenders}</th>
                                       <th className="px-3 py-2 text-right">{copy.subNetGmv}</th>
                                       <th className="px-3 py-2 text-right">{copy.subGrossGmv}</th>
                                       <th className="px-3 py-2 text-right">{copy.subSupplyHours}</th>
@@ -1007,6 +1671,9 @@ export default function InDrivePerfView() {
                                         </td>
                                         <td className="px-3 py-1.5 text-right text-slate-500 tabular-nums">
                                           {day.orders.toLocaleString(locale)}
+                                        </td>
+                                        <td className="px-3 py-1.5 text-right text-violet-700 font-semibold tabular-nums">
+                                          {(day.tenders ?? 0).toLocaleString(locale)}
                                         </td>
                                         <td className="px-3 py-1.5 text-right font-bold text-emerald-700 tabular-nums">
                                           {formatInDriveMoney(day.netGmvMad, lang)} MAD
@@ -1037,6 +1704,8 @@ export default function InDrivePerfView() {
           </table>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

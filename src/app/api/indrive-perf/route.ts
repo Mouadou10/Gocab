@@ -10,6 +10,7 @@ import {
   normalizePlate,
   resolveManagerLabel,
 } from "@/lib/indrive-perf";
+import { isInDriveM2mConfigured } from "@/lib/services/indriveM2mClient";
 
 export const dynamic = "force-dynamic";
 
@@ -169,6 +170,7 @@ export async function GET(request: Request) {
       dateKey: string;
       trips: number;
       orders: number;
+      tenders: number;
       gmvMad: number;
       netGmvMad: number;
       supplyMinutes: number;
@@ -188,6 +190,7 @@ export async function GET(request: Request) {
       inFleetPhoneAliases: string[];
       trips: number;
       orders: number;
+      tenders: number;
       gmvMad: number;
       netGmvMad: number;
       supplyMinutes: number;
@@ -213,6 +216,7 @@ export async function GET(request: Request) {
         inFleetPhoneAliases: aliasPhonesByVehicleId.get(v.id) || [],
         trips: 0,
         orders: 0,
+        tenders: 0,
         gmvMad: 0,
         netGmvMad: 0,
         supplyMinutes: 0,
@@ -230,6 +234,7 @@ export async function GET(request: Request) {
         dateKey: string;
         trips: number;
         orders: number;
+        tenders: number;
         gmvMad: number;
         netGmvMad: number;
         supplyMinutes: number;
@@ -242,6 +247,7 @@ export async function GET(request: Request) {
         dateKey: dk,
         trips: 0,
         orders: 0,
+        tenders: 0,
         gmvMad: 0,
         netGmvMad: 0,
         supplyMinutes: 0,
@@ -264,6 +270,7 @@ export async function GET(request: Request) {
 
       agg.trips += row.trips;
       agg.orders += row.orders;
+      agg.tenders += row.tenders ?? 0;
       agg.gmvMad = Math.round((agg.gmvMad + row.gmvMad) * 100) / 100;
       agg.netGmvMad = Math.round((agg.netGmvMad + row.netGmvMad) * 100) / 100;
       agg.supplyMinutes += row.supplyMinutes;
@@ -275,6 +282,7 @@ export async function GET(request: Request) {
           dateKey: row.dateKey,
           trips: row.trips,
           orders: row.orders,
+          tenders: row.tenders ?? 0,
           gmvMad: Math.round(row.gmvMad * 100) / 100,
           netGmvMad: Math.round(row.netGmvMad * 100) / 100,
           supplyMinutes: row.supplyMinutes,
@@ -285,6 +293,7 @@ export async function GET(request: Request) {
       } else {
         existingDay.trips += row.trips;
         existingDay.orders += row.orders;
+        existingDay.tenders += row.tenders ?? 0;
         existingDay.gmvMad = Math.round((existingDay.gmvMad + row.gmvMad) * 100) / 100;
         existingDay.netGmvMad = Math.round((existingDay.netGmvMad + row.netGmvMad) * 100) / 100;
         existingDay.supplyMinutes += row.supplyMinutes;
@@ -296,6 +305,7 @@ export async function GET(request: Request) {
       if (dayBucket) {
         dayBucket.trips += row.trips;
         dayBucket.orders += row.orders;
+        dayBucket.tenders += row.tenders ?? 0;
         dayBucket.gmvMad = Math.round((dayBucket.gmvMad + row.gmvMad) * 100) / 100;
         dayBucket.netGmvMad = Math.round((dayBucket.netGmvMad + row.netGmvMad) * 100) / 100;
         dayBucket.supplyMinutes += row.supplyMinutes;
@@ -321,6 +331,7 @@ export async function GET(request: Request) {
         activeDays,
         isInactive,
         completionRatePct: d.orders > 0 ? Math.round((d.trips / d.orders) * 1000) / 10 : 0,
+        tenderConversionPct: d.tenders > 0 ? Math.round((d.trips / d.tenders) * 1000) / 10 : 0,
         supplyHours: Math.round(supplyHours * 100) / 100,
         supplyHoursFormatted: formatSupplyMinutes(d.supplyMinutes),
         avgNetGmvPerTrip: d.trips > 0 ? Math.round((d.netGmvMad / d.trips) * 100) / 100 : 0,
@@ -349,6 +360,7 @@ export async function GET(request: Request) {
     // Summary totals over filteredDrivers (so KPI cards respond dynamically to manager/search/status filters too!)
     let totalTrips = 0;
     let totalOrders = 0;
+    let totalTenders = 0;
     let totalGmvMad = 0;
     let totalNetGmvMad = 0;
     let totalSupplyMinutes = 0;
@@ -356,6 +368,7 @@ export async function GET(request: Request) {
     for (const d of filteredDrivers) {
       totalTrips += d.trips;
       totalOrders += d.orders;
+      totalTenders += d.tenders;
       totalGmvMad += d.gmvMad;
       totalNetGmvMad += d.netGmvMad;
       totalSupplyMinutes += d.supplyMinutes;
@@ -366,7 +379,9 @@ export async function GET(request: Request) {
     const summary = {
       totalTrips,
       totalOrders,
+      totalTenders,
       completionRatePct: totalOrders > 0 ? Math.round((totalTrips / totalOrders) * 1000) / 10 : 0,
+      tenderConversionPct: totalTenders > 0 ? Math.round((totalTrips / totalTenders) * 1000) / 10 : 0,
       totalGmvMad: Math.round(totalGmvMad * 100) / 100,
       totalNetGmvMad: Math.round(totalNetGmvMad * 100) / 100,
       totalSupplyMinutes,
@@ -384,6 +399,7 @@ export async function GET(request: Request) {
       dateKey: b.dateKey,
       trips: b.trips,
       orders: b.orders,
+      tenders: b.tenders,
       gmvMad: b.gmvMad,
       netGmvMad: b.netGmvMad,
       supplyMinutes: b.supplyMinutes,
@@ -413,6 +429,7 @@ export async function GET(request: Request) {
           availableDateMax,
           totalStoredRows: bounds._count.id,
           lastSyncedAt,
+          m2mConfigured: isInDriveM2mConfigured(),
           scopedManager,
           managersList: Array.from(managersSet).sort(),
         },

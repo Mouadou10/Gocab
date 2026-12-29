@@ -153,6 +153,7 @@ export interface ParsedInDrivePerfRow {
   vehicleModel: string | null;
   trips: number;
   orders: number;
+  tenders?: number;
   gmvMad: number;
   netGmvMad: number;
   supplyMinutes: number;
@@ -397,6 +398,7 @@ export async function parseInDrivePerfSpreadsheet(file: File): Promise<{
     "supply",
   ]);
   const colOrders = findColumn(headers, ["orders", "total orders", "commandes"]);
+  const colTenders = findColumn(headers, ["number_of_tenders", "tenders", "bids", "offres"]);
   const colTrips = findColumn(headers, [
     "rides",
     "completed rides",
@@ -439,6 +441,7 @@ export async function parseInDrivePerfSpreadsheet(file: File): Promise<{
       vehicleModel: colVehicle ? String(r[colVehicle] || "").trim() || null : null,
       trips: Math.max(0, Math.round(parseNum(colTrips ? r[colTrips] : 0))),
       orders: Math.max(0, Math.round(parseNum(colOrders ? r[colOrders] : 0))),
+      tenders: Math.max(0, Math.round(parseNum(colTenders ? r[colTenders] : 0))),
       gmvMad: Math.max(0, Math.round(parseNum(colGmvMad ? r[colGmvMad] : 0) * 100) / 100),
       netGmvMad: Math.max(0, Math.round(parseNum(colNetGmvMad ? r[colNetGmvMad] : 0) * 100) / 100),
       supplyMinutes: parseSupplyMinutes(colSupply ? r[colSupply] : 0),
@@ -543,10 +546,11 @@ export async function syncInDrivePerfRows(parsedRows: ParsedInDrivePerfRow[]): P
     const key = `${row.dateKey}|${row.phoneKey}`;
     const existing = aggMap.get(key);
     if (!existing) {
-      aggMap.set(key, { ...row });
+      aggMap.set(key, { ...row, tenders: row.tenders ?? 0 });
     } else {
       existing.trips += row.trips;
       existing.orders += row.orders;
+      existing.tenders = (existing.tenders ?? 0) + (row.tenders ?? 0);
       existing.gmvMad = Math.round((existing.gmvMad + row.gmvMad) * 100) / 100;
       existing.netGmvMad = Math.round((existing.netGmvMad + row.netGmvMad) * 100) / 100;
       existing.supplyMinutes += row.supplyMinutes;
@@ -597,6 +601,7 @@ export async function syncInDrivePerfRows(parsedRows: ParsedInDrivePerfRow[]): P
       fleetManager,
       trips: row.trips,
       orders: row.orders,
+      tenders: row.tenders ?? 0,
       gmvMad: row.gmvMad,
       netGmvMad: row.netGmvMad,
       supplyMinutes: row.supplyMinutes,
@@ -621,19 +626,13 @@ export async function syncInDrivePerfRows(parsedRows: ParsedInDrivePerfRow[]): P
             item.dateKey
           )},${sqlEsc(item.driverName)},${sqlEsc(item.phoneSanitized)},${sqlEsc(
             item.phoneKey
-          )},${sqlEsc(item.plateNumber)},${sqlEsc(item.vehicleModel)},${sqlEsc(
-            item.driverProfileId
-          )},${sqlEsc(item.vehicleId)},${sqlEsc(item.fleetManager)},${item.trips},${
-            item.orders
-          },${item.gmvMad},${item.netGmvMad},${item.supplyMinutes},${
-            item.distanceKm
-          },${sqlEsc(nowIso)})`
+          )},${sqlEsc(item.plateNumber)},${sqlEsc(item.vehicleModel)},${sqlEsc(item.driverProfileId)},${sqlEsc(item.vehicleId)},${sqlEsc(item.fleetManager)},${item.trips},${item.orders},${item.tenders},${item.gmvMad},${item.netGmvMad},${item.supplyMinutes},${item.distanceKm},${sqlEsc(nowIso)})`
       )
       .join(",\n");
 
     const sql = `INSERT INTO "InDriveDailyPerf" (
       "id","dateKey","driverName","phoneSanitized","phoneKey","plateNumber","vehicleModel",
-      "driverProfileId","vehicleId","fleetManager","trips","orders","gmvMad","netGmvMad",
+      "driverProfileId","vehicleId","fleetManager","trips","orders","tenders","gmvMad","netGmvMad",
       "supplyMinutes","distanceKm","updatedAt"
     ) VALUES ${valuesSql}
     ON CONFLICT("dateKey","phoneKey") DO UPDATE SET
@@ -646,6 +645,7 @@ export async function syncInDrivePerfRows(parsedRows: ParsedInDrivePerfRow[]): P
       "fleetManager"=excluded."fleetManager",
       "trips"=excluded."trips",
       "orders"=excluded."orders",
+      "tenders"=excluded."tenders",
       "gmvMad"=excluded."gmvMad",
       "netGmvMad"=excluded."netGmvMad",
       "supplyMinutes"=excluded."supplyMinutes",
@@ -680,8 +680,12 @@ export async function syncInDrivePerfRows(parsedRows: ParsedInDrivePerfRow[]): P
     update: { value: JSON.stringify(syncMeta) },
   });
 
-  await touchSyncState("collections").catch(() => {});
-  await flushDatabaseSync().catch(() => {});
+  await touchSyncState("collections").catch((err) =>
+    console.warn("inDrive touchSyncState warning:", err)
+  );
+  await flushDatabaseSync().catch((err) =>
+    console.warn("inDrive flushDatabaseSync warning:", err)
+  );
 
   return {
     syncedRecords: upsertPayloads.length,
@@ -690,5 +694,109 @@ export async function syncInDrivePerfRows(parsedRows: ParsedInDrivePerfRow[]): P
     dateMin,
     dateMax,
     uniqueDrivers: uniquePhoneKeys.size,
+  };
+}
+
+function addDaysUtcKey(dateKey: string, delta: number): string {
+  const dt = new Date(`${dateKey}T00:00:00.000Z`);
+  dt.setUTCDate(dt.getUTCDate() + delta);
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Pulls daily performance CSV reports directly from inDrive Fleet M2M API v1
+ * and upserts them into InDriveDailyPerf (including tenders).
+ */
+export async function syncInDrivePerfFromM2mApi(opts?: {
+  fromDate?: string;
+  toDate?: string;
+  days?: number;
+}): Promise<{
+  syncedRecords: number;
+  matchedVehicles: number;
+  matchedDrivers: number;
+  uniqueDrivers: number;
+  dateMin: string | null;
+  dateMax: string | null;
+  syncedDates: string[];
+  missingDates: string[];
+  totalTenders: number;
+  totalTrips: number;
+  totalGmvMad: number;
+  totalNetGmvMad: number;
+}> {
+  const {
+    fetchInDriveDailyReportCsv,
+    parseInDriveM2mReportCsv,
+  } = await import("@/lib/services/indriveM2mClient");
+
+  const yesterday = addDaysUtcKey(new Date().toISOString().slice(0, 10), -1);
+  const days = Math.min(31, Math.max(1, Math.round(opts?.days ?? 7)));
+
+  const toDate =
+    opts?.toDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.toDate) ? opts.toDate : yesterday;
+  const fromDate =
+    opts?.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.fromDate)
+      ? opts.fromDate
+      : addDaysUtcKey(toDate, -(days - 1));
+
+  const safeFrom = fromDate <= toDate ? fromDate : toDate;
+  const safeTo = fromDate <= toDate ? toDate : fromDate;
+
+  const dateKeys: string[] = [];
+  let cur = safeFrom;
+  while (cur <= safeTo && dateKeys.length < 31) {
+    dateKeys.push(cur);
+    cur = addDaysUtcKey(cur, 1);
+  }
+
+  const allRows: ParsedInDrivePerfRow[] = [];
+  const syncedDates: string[] = [];
+  const missingDates: string[] = [];
+
+  const CONCURRENCY = 4;
+  for (let i = 0; i < dateKeys.length; i += CONCURRENCY) {
+    const chunk = dateKeys.slice(i, i + CONCURRENCY);
+    const fetched = await Promise.all(
+      chunk.map(async (dk) => {
+        const res = await fetchInDriveDailyReportCsv(dk);
+        return { dk, res };
+      })
+    );
+    for (const { dk, res } of fetched) {
+      if (res.status === 404 || !res.csv) {
+        missingDates.push(dk);
+        continue;
+      }
+      const parsed = parseInDriveM2mReportCsv(dk, res.csv);
+      if (parsed.length > 0) {
+        allRows.push(...parsed);
+        syncedDates.push(dk);
+      } else {
+        missingDates.push(dk);
+      }
+    }
+  }
+
+  let totalTenders = 0;
+  let totalTrips = 0;
+  let totalGmvMad = 0;
+  let totalNetGmvMad = 0;
+  for (const r of allRows) {
+    totalTenders += r.tenders ?? 0;
+    totalTrips += r.trips;
+    totalGmvMad += r.gmvMad;
+    totalNetGmvMad += r.netGmvMad;
+  }
+
+  const stats = await syncInDrivePerfRows(allRows);
+  return {
+    ...stats,
+    syncedDates,
+    missingDates,
+    totalTenders,
+    totalTrips,
+    totalGmvMad: Math.round(totalGmvMad * 100) / 100,
+    totalNetGmvMad: Math.round(totalNetGmvMad * 100) / 100,
   };
 }

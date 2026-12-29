@@ -41,6 +41,7 @@ export interface InDrivePerfCopy {
   metrics: {
     netGmvMad: string;
     trips: string;
+    tenders: string;
     supplyHours: string;
     distanceKm: string;
   };
@@ -87,6 +88,62 @@ export interface InDrivePerfCopy {
   importFailed: string;
   importError: string;
   importSuccess: (synced: number, drivers: number, min: string, max: string) => string;
+  // M2M API sync & Tenders
+  syncApi: string;
+  syncingApi: string;
+  syncApiSuccess: (synced: number, drivers: number, tenders: number, min: string, max: string) => string;
+  syncApiError: string;
+  tendersUnit: string;
+  tendersShort: string;
+  colTenders: string;
+  subTenders: string;
+  // Tabs & Live Audit
+  tabPerformance: string;
+  tabAudit: string;
+  auditTitle: string;
+  auditSubtitle: string;
+  auditRefresh: string;
+  auditTotal: string;
+  auditSynced: string;
+  auditBindingIssues: string;
+  auditMissingCars: string;
+  auditMissingDrivers: string;
+  auditPlateMismatch: string;
+  auditBulkBtn: string;
+  auditBulkRunning: string;
+  auditBulkConfirm: (cars: number, binds: number) => string;
+  auditBulkDone: (ok: number, skipped: number, err: number) => string;
+  auditColCrm: string;
+  auditColInDriveCar: string;
+  auditColInDriveDriver: string;
+  auditColStatus: string;
+  auditColAction: string;
+  auditPushCar: string;
+  auditAddDriver: string;
+  auditBind: string;
+  auditRebind: string;
+  auditAllGood: string;
+  auditNoRows: string;
+  auditLoading: string;
+  auditStatusLabels: {
+    SYNCED_OK: string;
+    WRONG_BINDING: string;
+    UNBOUND: string;
+    MISSING_VEHICLE: string;
+    MISSING_DRIVER: string;
+    MISSING_BOTH: string;
+  };
+  auditBoundTo: (plate: string) => string;
+  auditNoBinding: string;
+  auditModalTitle: string;
+  auditModalName: string;
+  auditModalPhone: string;
+  auditModalLicense: string;
+  auditModalLicensePlaceholder: string;
+  auditModalBindCheck: string;
+  auditModalCancel: string;
+  auditModalSubmit: string;
+  auditModalSubmitting: string;
   // CSV export header
   csvHeaders: string[];
 }
@@ -131,6 +188,7 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
     metrics: {
       netGmvMad: "Net GMV",
       trips: "Courses",
+      tenders: "Offres (Tenders)",
       supplyHours: "Supply Hours",
       distanceKm: "Distance",
     },
@@ -174,6 +232,63 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
     importError: "Erreur import inDrive",
     importSuccess: (synced, drivers, min, max) =>
       `${synced} lignes importées (${drivers} chauffeurs · ${min} → ${max})`,
+    syncApi: "Sync API inDrive",
+    syncingApi: "Synchro API...",
+    syncApiSuccess: (synced, drivers, tenders, min, max) =>
+      `API inDrive synchro : ${synced} lignes (${drivers} chauffeurs · ${tenders} offres · ${min} → ${max})`,
+    syncApiError: "Erreur synchro API inDrive",
+    tendersUnit: "offres",
+    tendersShort: "tenders",
+    colTenders: "Tenders",
+    subTenders: "Tenders",
+    tabPerformance: "Performance",
+    tabAudit: "Audit & Synchro inDrive",
+    auditTitle: "Audit temps réel CRM ↔ inDrive (API M2M)",
+    auditSubtitle: "Comparaison directe par VIN, matricule et téléphone entre vos véhicules actifs et inDrive.",
+    auditRefresh: "Actualiser audit",
+    auditTotal: "Actifs CRM",
+    auditSynced: "Synchronisés",
+    auditBindingIssues: "Liaison incorrecte / libre",
+    auditMissingCars: "Véhicules absents",
+    auditMissingDrivers: "Chauffeurs absents",
+    auditPlateMismatch: "Écart WW → Y",
+    auditBulkBtn: "Synchro voitures & liaisons",
+    auditBulkRunning: "Envoi vers inDrive...",
+    auditBulkConfirm: (cars, binds) =>
+      `Confirmer l'envoi vers inDrive ?\n• ${cars} véhicule(s) à créer (VIN valide)\n• ${binds} liaison(s) chauffeur ↔ véhicule à corriger`,
+    auditBulkDone: (ok, skipped, err) =>
+      `Synchro groupée terminée : ${ok} OK · ${skipped} ignoré(s) · ${err} erreur(s)`,
+    auditColCrm: "CRM (Chauffeur & Véhicule)",
+    auditColInDriveCar: "Véhicule inDrive",
+    auditColInDriveDriver: "Chauffeur & Liaison inDrive",
+    auditColStatus: "Statut",
+    auditColAction: "Action",
+    auditPushCar: "Créer auto",
+    auditAddDriver: "Ajouter chauffeur",
+    auditBind: "Lier",
+    auditRebind: "Corriger liaison",
+    auditAllGood: "OK",
+    auditNoRows: "Aucun véhicule actif trouvé pour ce filtre.",
+    auditLoading: "Chargement de l'audit temps réel inDrive...",
+    auditStatusLabels: {
+      SYNCED_OK: "Synchronisé",
+      WRONG_BINDING: "Mauvaise voiture",
+      UNBOUND: "Non lié",
+      MISSING_VEHICLE: "Auto absente",
+      MISSING_DRIVER: "Chauffeur absent",
+      MISSING_BOTH: "Auto & Chauffeur absents",
+    },
+    auditBoundTo: (plate) => `Lié à : ${plate}`,
+    auditNoBinding: "Aucune voiture liée",
+    auditModalTitle: "Ajouter le chauffeur sur inDrive",
+    auditModalName: "Chauffeur",
+    auditModalPhone: "Téléphone",
+    auditModalLicense: "N° Permis de conduire",
+    auditModalLicensePlaceholder: "Ex : 51/312123",
+    auditModalBindCheck: "Lier automatiquement au véhicule inDrive après création",
+    auditModalCancel: "Annuler",
+    auditModalSubmit: "Créer sur inDrive",
+    auditModalSubmitting: "Création...",
     csvHeaders: [
       "Chauffeur",
       "Téléphone",
@@ -183,7 +298,9 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
       "Statut GoCab",
       "Courses (Trips)",
       "Commandes",
+      "Tenders (Offres)",
       "Complétion %",
+      "Conv. Tenders %",
       "Net GMV (MAD)",
       "Brut GMV (MAD)",
       "Supply Hours",
@@ -233,6 +350,7 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
     metrics: {
       netGmvMad: "Net GMV",
       trips: "Trips",
+      tenders: "Tenders (Bids)",
       supplyHours: "Supply Hours",
       distanceKm: "Distance",
     },
@@ -276,6 +394,63 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
     importError: "inDrive import error",
     importSuccess: (synced, drivers, min, max) =>
       `${synced} rows imported (${drivers} drivers · ${min} → ${max})`,
+    syncApi: "Sync inDrive API",
+    syncingApi: "Syncing API...",
+    syncApiSuccess: (synced, drivers, tenders, min, max) =>
+      `inDrive API synced: ${synced} rows (${drivers} drivers · ${tenders} tenders · ${min} → ${max})`,
+    syncApiError: "inDrive API sync error",
+    tendersUnit: "tenders",
+    tendersShort: "tenders",
+    colTenders: "Tenders",
+    subTenders: "Tenders",
+    tabPerformance: "Performance",
+    tabAudit: "inDrive Sync & Audit",
+    auditTitle: "Real-Time CRM ↔ inDrive Audit (M2M API)",
+    auditSubtitle: "Direct VIN, plate, and phone cross-check between active GoCab vehicles and inDrive.",
+    auditRefresh: "Refresh audit",
+    auditTotal: "Active CRM",
+    auditSynced: "Synced OK",
+    auditBindingIssues: "Wrong / Unbound",
+    auditMissingCars: "Missing Cars",
+    auditMissingDrivers: "Missing Drivers",
+    auditPlateMismatch: "WW → Y Mismatch",
+    auditBulkBtn: "Bulk Sync Cars & Bindings",
+    auditBulkRunning: "Pushing to inDrive...",
+    auditBulkConfirm: (cars, binds) =>
+      `Push changes to inDrive?\n• ${cars} vehicle(s) to create (valid VIN)\n• ${binds} driver ↔ vehicle binding(s) to fix`,
+    auditBulkDone: (ok, skipped, err) =>
+      `Bulk sync complete: ${ok} OK · ${skipped} skipped · ${err} error(s)`,
+    auditColCrm: "CRM (Driver & Vehicle)",
+    auditColInDriveCar: "inDrive Vehicle",
+    auditColInDriveDriver: "inDrive Driver & Binding",
+    auditColStatus: "Status",
+    auditColAction: "Action",
+    auditPushCar: "Push Car",
+    auditAddDriver: "Add Driver",
+    auditBind: "Bind",
+    auditRebind: "Fix Binding",
+    auditAllGood: "OK",
+    auditNoRows: "No active vehicles found for this filter.",
+    auditLoading: "Loading live inDrive audit...",
+    auditStatusLabels: {
+      SYNCED_OK: "Synced OK",
+      WRONG_BINDING: "Wrong Car",
+      UNBOUND: "Unbound",
+      MISSING_VEHICLE: "Missing Car",
+      MISSING_DRIVER: "Missing Driver",
+      MISSING_BOTH: "Missing Both",
+    },
+    auditBoundTo: (plate) => `Bound to: ${plate}`,
+    auditNoBinding: "No car bound",
+    auditModalTitle: "Add Driver to inDrive",
+    auditModalName: "Driver",
+    auditModalPhone: "Phone",
+    auditModalLicense: "Driver License Number",
+    auditModalLicensePlaceholder: "e.g. 51/312123",
+    auditModalBindCheck: "Automatically bind to inDrive vehicle after creation",
+    auditModalCancel: "Cancel",
+    auditModalSubmit: "Create in inDrive",
+    auditModalSubmitting: "Creating...",
     csvHeaders: [
       "Driver",
       "Phone",
@@ -285,7 +460,9 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
       "GoCab Status",
       "Trips",
       "Orders",
+      "Tenders",
       "Completion %",
+      "Tender Conv %",
       "Net GMV (MAD)",
       "Gross GMV (MAD)",
       "Supply Hours",
@@ -335,6 +512,7 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
     metrics: {
       netGmvMad: "Чистый GMV",
       trips: "Поездки",
+      tenders: "Тендеры (ставки)",
       supplyHours: "Часы на линии",
       distanceKm: "Дистанция",
     },
@@ -378,6 +556,63 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
     importError: "Ошибка импорта inDrive",
     importSuccess: (synced, drivers, min, max) =>
       `Импортировано ${synced} строк (${drivers} водителей · ${min} → ${max})`,
+    syncApi: "Синхр. API inDrive",
+    syncingApi: "Синхр. API...",
+    syncApiSuccess: (synced, drivers, tenders, min, max) =>
+      `API inDrive синхронизирован: ${synced} строк (${drivers} водителей · ${tenders} ставок · ${min} → ${max})`,
+    syncApiError: "Ошибка синхронизации API inDrive",
+    tendersUnit: "ставок",
+    tendersShort: "ставки",
+    colTenders: "Ставки",
+    subTenders: "Ставки",
+    tabPerformance: "Показатели",
+    tabAudit: "Аудит и синхр. inDrive",
+    auditTitle: "Аудит CRM ↔ inDrive в реальном времени (M2M API)",
+    auditSubtitle: "Прямая сверка активных авто GoCab и inDrive по VIN, госномеру и телефону.",
+    auditRefresh: "Обновить аудит",
+    auditTotal: "Актив CRM",
+    auditSynced: "Синхронизировано",
+    auditBindingIssues: "Неверная / нет привязки",
+    auditMissingCars: "Нет авто",
+    auditMissingDrivers: "Нет водителя",
+    auditPlateMismatch: "Расхождение WW → Y",
+    auditBulkBtn: "Синхр. авто и привязки",
+    auditBulkRunning: "Отправка в inDrive...",
+    auditBulkConfirm: (cars, binds) =>
+      `Отправить изменения в inDrive?\n• ${cars} авто для создания (с VIN)\n• ${binds} привязок водитель ↔ авто`,
+    auditBulkDone: (ok, skipped, err) =>
+      `Групповая синхр.: ${ok} OK · ${skipped} проп. · ${err} ошибок`,
+    auditColCrm: "CRM (Водитель и авто)",
+    auditColInDriveCar: "Авто в inDrive",
+    auditColInDriveDriver: "Водитель и привязка",
+    auditColStatus: "Статус",
+    auditColAction: "Действие",
+    auditPushCar: "Создать авто",
+    auditAddDriver: "Добавить водителя",
+    auditBind: "Привязать",
+    auditRebind: "Исправить привязку",
+    auditAllGood: "OK",
+    auditNoRows: "Активных авто по фильтру не найдено.",
+    auditLoading: "Загрузка аудита inDrive...",
+    auditStatusLabels: {
+      SYNCED_OK: "Синхронизировано",
+      WRONG_BINDING: "Другое авто",
+      UNBOUND: "Не привязан",
+      MISSING_VEHICLE: "Нет авто",
+      MISSING_DRIVER: "Нет водителя",
+      MISSING_BOTH: "Нет авто и водителя",
+    },
+    auditBoundTo: (plate) => `Привязан к: ${plate}`,
+    auditNoBinding: "Авто не привязано",
+    auditModalTitle: "Добавить водителя в inDrive",
+    auditModalName: "Водитель",
+    auditModalPhone: "Телефон",
+    auditModalLicense: "Номер водительских прав",
+    auditModalLicensePlaceholder: "Напр.: 51/312123",
+    auditModalBindCheck: "Автоматически привязать к авто после создания",
+    auditModalCancel: "Отмена",
+    auditModalSubmit: "Создать в inDrive",
+    auditModalSubmitting: "Создание...",
     csvHeaders: [
       "Водитель",
       "Телефон",
@@ -387,7 +622,9 @@ export const INDRIVE_PERF_I18N: Record<InDriveLang, InDrivePerfCopy> = {
       "Статус GoCab",
       "Поездки",
       "Заказы",
+      "Ставки (Tenders)",
       "Выполнение %",
+      "Конв. ставок %",
       "Чистый GMV (MAD)",
       "Валовый GMV (MAD)",
       "Часы на линии",
