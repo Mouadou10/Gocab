@@ -49,6 +49,7 @@ export async function getGoogleAccessToken(): Promise<string | null> {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `grant_type=${encodeURIComponent("urn:ietf:params:oauth:grant-type:jwt-bearer")}&assertion=${encodeURIComponent(jwt)}`,
+      signal: AbortSignal.timeout(15000),
     });
 
     const data = await res.json();
@@ -357,6 +358,7 @@ export async function pushDirectToGoogleDrive(payload: BackupPayload): Promise<{
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": `multipart/related; boundary=${boundary}`,
         },
+        signal: AbortSignal.timeout(25000),
         body: multipartRequestBody,
       });
 
@@ -396,6 +398,7 @@ export async function pushToWebhook(webhookUrl: string, payload: BackupPayload) 
       const res = await fetch(webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(20000),
         body: JSON.stringify({
           folderId: GOOGLE_DRIVE_FOLDER_ID,
           timestamp: payload.timestamp,
@@ -486,6 +489,7 @@ export async function uploadMediaToGoogleDrive(options: {
       const res = await fetch(webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(25000),
         body: JSON.stringify(payload),
         redirect: "follow",
       });
@@ -535,6 +539,7 @@ export async function uploadMediaToGoogleDrive(options: {
           Authorization: `Bearer ${token}`,
           "Content-Type": `multipart/related; boundary=${boundary}`,
         },
+        signal: AbortSignal.timeout(25000),
         body: multipartRequestBody,
       });
 
@@ -573,6 +578,13 @@ export async function uploadMediaToGoogleDrive(options: {
 let backupDebounceTimer: NodeJS.Timeout | null = null;
 let isBackingUp = false;
 
+export function cancelScheduledGoogleDriveSync(): void {
+  if (backupDebounceTimer) {
+    clearTimeout(backupDebounceTimer);
+    backupDebounceTimer = null;
+  }
+}
+
 /**
  * Schedules a debounced background synchronization to Google Drive.
  * Keeps Google Drive twin backend updated after mutations without blocking HTTP responses.
@@ -591,6 +603,7 @@ export function scheduleGoogleDriveSync(debounceMs = 10000): void {
       isBackingUp = false;
     }
   }, debounceMs);
+  backupDebounceTimer.unref?.();
 }
 
 /**
@@ -705,7 +718,7 @@ export async function restoreDatabaseFromGoogleDrive(): Promise<{
     // 1. Locate GoCab_Master_Snapshot_Latest.json or gocab_snapshot_latest.json
     const listRes = await fetch(
       `https://www.googleapis.com/drive/v3/files?q='${GOOGLE_DRIVE_FOLDER_ID}'+in+parents+and+trashed=false&fields=files(id,name,modifiedTime)`,
-      { headers: { Authorization: `Bearer ${token}` } }
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) }
     );
     const listData = await listRes.json();
     const snapshotFile = listData.files?.find(
@@ -726,7 +739,7 @@ export async function restoreDatabaseFromGoogleDrive(): Promise<{
     // 2. Download the JSON content
     const mediaRes = await fetch(
       `https://www.googleapis.com/drive/v3/files/${snapshotFile.id}?alt=media`,
-      { headers: { Authorization: `Bearer ${token}` } }
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(25000) }
     );
     const snapshot = await mediaRes.json();
     const data = snapshot.data || {};

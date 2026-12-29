@@ -29,22 +29,26 @@ async function main() {
 
   const results: TaskSlaResult[] = [];
 
-  // 1. Vehicles 3-Hour Sync SLA Check
-  const latestVehicle = await prisma.vehicle.findFirst({
-    where: { is_archived: false },
-    orderBy: { updated_at: "desc" },
-    select: { updated_at: true },
-  });
-  const totalVehicles = await prisma.vehicle.count({ where: { is_archived: false } });
-  const vehicleHoursAgo = latestVehicle?.updated_at
-    ? (now.getTime() - new Date(latestVehicle.updated_at).getTime()) / (1000 * 60 * 60)
-    : 999;
+  // 1. Vehicles 3-Hour Sync SLA Check (use newer of vehicles_last_sync_at or latest Vehicle.updated_at so unchanged syncs still register fresh)
+  const [latestVehicle, lastSyncSetting, totalVehicles] = await Promise.all([
+    prisma.vehicle.findFirst({
+      where: { is_archived: false },
+      orderBy: { updated_at: "desc" },
+      select: { updated_at: true },
+    }),
+    prisma.setting.findUnique({ where: { key: "vehicles_last_sync_at" }, select: { value: true } }),
+    prisma.vehicle.count({ where: { is_archived: false } }),
+  ]);
+  const updatedMs = latestVehicle?.updated_at ? new Date(latestVehicle.updated_at).getTime() : 0;
+  const settingMs = lastSyncSetting?.value ? new Date(lastSyncSetting.value).getTime() : 0;
+  const latestSyncMs = Math.max(updatedMs, Number.isFinite(settingMs) ? settingMs : 0);
+  const vehicleHoursAgo = latestSyncMs > 0 ? (now.getTime() - latestSyncMs) / (1000 * 60 * 60) : 999;
 
   results.push({
     task: "Vehicles Fleet Auto-Sync",
     schedule: "Every 3 hours (0 */3 * * *)",
     status: vehicleHoursAgo <= 4 ? "ON_TIME" : "OVERDUE",
-    lastRunAt: latestVehicle?.updated_at ? new Date(latestVehicle.updated_at).toISOString() : null,
+    lastRunAt: latestSyncMs > 0 ? new Date(latestSyncMs).toISOString() : null,
     metric: `${totalVehicles} vehicles · ${vehicleHoursAgo.toFixed(1)}h ago`,
     detail:
       vehicleHoursAgo <= 4

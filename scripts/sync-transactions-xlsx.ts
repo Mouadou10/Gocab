@@ -1,7 +1,8 @@
 import fs from "node:fs";
+import { Prisma } from "@prisma/client";
 import { parseSpreadsheetFile } from "../src/lib/spreadsheet";
 import { prisma, flushDatabaseSync } from "../src/lib/prisma";
-import { touchSyncState } from "../src/lib/sync";
+import { flushTouchSyncState, touchSyncState } from "../src/lib/sync";
 
 /**
  * Syncs GoCab Fleet `/finances/transactions` export (.xlsx) into PaymentLedger.
@@ -167,6 +168,7 @@ async function main() {
   }
 
   let updatedCount = 0;
+  let unchangedCount = 0;
   let createdCount = 0;
   let reconciledZeroCount = 0;
   let totalCashinMAD = 0;
@@ -174,7 +176,7 @@ async function main() {
   let totalBailMAD = 0;
   const paidDriversByDate: Record<string, { paidDrivers: number; cashinMAD: number }> = {};
 
-  const writeTasks: Array<() => Promise<void>> = [];
+  const writeOps: Prisma.PrismaPromise<unknown>[] = [];
 
   for (const agg of aggMap.values()) {
     totalCashinMAD += agg.cashinMAD;
@@ -200,22 +202,33 @@ async function main() {
       const nextNotes = `Transactions Flotte (${agg.cashinCount} cashin = ${agg.cashinMAD} MAD${
         agg.debitRentMAD > 0 ? `, loyer = ${agg.debitRentMAD} MAD` : ""
       }${agg.bailMAD > 0 ? `, caution = ${agg.bailMAD} MAD` : ""})`;
-      writeTasks.push(async () => {
-        await prisma.paymentLedger.update({
-          where: { id: existing.id },
-          data: {
-            expectedMAD: nextExpected,
-            clearedMAD: agg.cashinMAD,
-            calculatedDelta: agg.cashinMAD,
-            eveningBalance: nextEvening,
-            notes: nextNotes,
-          },
-        });
+      const isUnchanged =
+        existing.expectedMAD === nextExpected &&
+        existing.clearedMAD === agg.cashinMAD &&
+        existing.calculatedDelta === agg.cashinMAD &&
+        (existing.eveningBalance ?? null) === (nextEvening ?? null) &&
+        (existing.notes ?? "") === nextNotes;
+      if (isUnchanged) {
+        unchangedCount++;
+      } else {
+        writeOps.push(
+          prisma.paymentLedger.update({
+            where: { id: existing.id },
+            data: {
+              expectedMAD: nextExpected,
+              clearedMAD: agg.cashinMAD,
+              calculatedDelta: agg.cashinMAD,
+              eveningBalance: nextEvening,
+              notes: nextNotes,
+            },
+            select: { id: true },
+          })
+        );
         updatedCount++;
-      });
+      }
     } else if (agg.cashinMAD > 0 || agg.debitRentMAD > 0) {
-      writeTasks.push(async () => {
-        await prisma.paymentLedger.create({
+      writeOps.push(
+        prisma.paymentLedger.create({
           data: {
             driverId: agg.driverId,
             paymentDate: new Date(`${agg.dateKey}T12:00:00.000Z`),
@@ -228,9 +241,10 @@ async function main() {
             eveningBalance: agg.lastBalance,
             notes: `Transactions Flotte (${agg.cashinCount} cashin = ${agg.cashinMAD} MAD)`,
           },
-        });
-        createdCount++;
-      });
+          select: { id: true },
+        })
+      );
+      createdCount++;
     }
   }
 
@@ -246,24 +260,33 @@ async function main() {
       existing.calculatedDelta !== 0 ||
       existing.notes !== "Transactions Flotte (0 cashin = 0 MAD)"
     ) {
-      writeTasks.push(async () => {
-        await prisma.paymentLedger.update({
+      writeOps.push(
+        prisma.paymentLedger.update({
           where: { id: existing.id },
           data: {
             clearedMAD: 0,
             calculatedDelta: 0,
             notes: "Transactions Flotte (0 cashin = 0 MAD)",
           },
-        });
-        reconciledZeroCount++;
-      });
+          select: { id: true },
+        })
+      );
+      reconciledZeroCount++;
     }
   }
 
-  // Execute with bounded concurrency (chunks of 10) for fast Turso sync
-  const CHUNK_SIZE = 10;
-  for (let i = 0; i < writeTasks.length; i += CHUNK_SIZE) {
-    await Promise.all(writeTasks.slice(i, i + CHUNK_SIZE).map((fn) => fn()));
+  // Execute in chunked non-interactive $transaction array batches for fast Turso sync
+  const CHUNK_SIZE = 25;
+  for (let i = 0; i < writeOps.length; i += CHUNK_SIZE) {
+    const chunk = writeOps.slice(i, i + CHUNK_SIZE);
+    try {
+      await prisma.$transaction(chunk, { timeout: 25000 });
+    } catch (err) {
+      console.warn(`Transactions batch $transaction fallback (offset ${i}):`, err);
+      for (let j = 0; j < chunk.length; j += 5) {
+        await Promise.all(chunk.slice(j, j + 5));
+      }
+    }
   }
 
   await touchSyncState("collections");
@@ -277,6 +300,7 @@ async function main() {
         toDate,
         matchedDriverDays: aggMap.size,
         updatedCount,
+        unchangedCount,
         createdCount,
         reconciledZeroCount,
         totalCashinMAD: Math.round(totalCashinMAD),
@@ -290,9 +314,14 @@ async function main() {
   );
 }
 
+let exitCode = 0;
 main()
-  .then(() => process.exit(0))
   .catch((e) => {
+    exitCode = 1;
     console.error(e);
-    process.exit(1);
+  })
+  .finally(async () => {
+    await flushTouchSyncState().catch(() => {});
+    await prisma.$disconnect().catch(() => {});
+    process.exit(exitCode);
   });

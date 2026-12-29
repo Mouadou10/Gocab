@@ -3,6 +3,7 @@ import path from "node:path";
 import { NextRequest } from "next/server";
 import { POST } from "../src/app/api/collections/upload-balance/route";
 import { prisma, flushDatabaseSync } from "../src/lib/prisma";
+import { flushTouchSyncState } from "../src/lib/sync";
 
 function parseArgs() {
   const args = process.argv.slice(2);
@@ -62,12 +63,14 @@ async function main() {
   await flushDatabaseSync().catch(() => {});
 }
 
+let exitCode = 0;
 main()
   .catch((err) => {
+    exitCode = 1;
     console.error("Collection sync failed:", err);
-    process.exit(1);
   })
   .finally(async () => {
-    await prisma.$disconnect();
-    process.exit(0);
+    await flushTouchSyncState().catch(() => {});
+    await prisma.$disconnect().catch(() => {});
+    process.exit(exitCode);
   });

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseInDrivePerfSpreadsheet, syncInDrivePerfRows } from "../src/lib/indrive-perf";
 import { prisma } from "../src/lib/prisma";
+import { flushTouchSyncState } from "../src/lib/sync";
 
 /**
  * Syncs an exported inDrive Fleet Management (inFleet) driver performance report (.csv / .xlsx)
@@ -35,11 +36,14 @@ async function main() {
   console.log(JSON.stringify({ success: true, fileName, ...stats }, null, 2));
 }
 
+let exitCode = 0;
 main()
   .catch((err) => {
+    exitCode = 1;
     console.error("sync-indrive-perf failed:", err);
-    process.exit(1);
   })
   .finally(async () => {
+    await flushTouchSyncState().catch(() => {});
     await prisma.$disconnect().catch(() => {});
+    process.exit(exitCode);
   });

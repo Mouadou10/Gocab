@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ingestVehiclesFile } from "../src/lib/services/vehicleImportService";
 import { prisma } from "../src/lib/prisma";
+import { flushTouchSyncState } from "../src/lib/sync";
 
 async function main() {
   const filePath = process.argv[2];
@@ -25,12 +26,14 @@ async function main() {
   }
 }
 
+let exitCode = 0;
 main()
   .catch((err) => {
+    exitCode = 1;
     console.error("Sync failed:", err);
-    process.exit(1);
   })
   .finally(async () => {
-    await prisma.$disconnect();
-    process.exit(0);
+    await flushTouchSyncState().catch(() => {});
+    await prisma.$disconnect().catch(() => {});
+    process.exit(exitCode);
   });

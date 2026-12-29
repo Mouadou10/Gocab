@@ -287,6 +287,7 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
     let total_rows = 0;
     let inserted = 0;
     let updated = 0;
+    let unchanged = 0;
     let skipped_invalid = 0;
     let linked_drivers = 0;
     let tickets_created = 0;
@@ -423,8 +424,8 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
     }
 
     // In-memory accumulation collections for high-speed batch execution (eliminates N+1 query latency)
-    const newVehiclesToCreate: any[] = [];
-    const vehicleUpdates = new Map<string, any>();
+    const newVehiclesToCreate: Prisma.VehicleCreateManyInput[] = [];
+    const vehicleUpdates = new Map<string, Prisma.VehicleUpdateInput>();
     const ticketPlateUpdates: { vehicleId: string; newPlate: string }[] = [];
 
     const driverUnlinkVehicleIds = new Set<string>();
@@ -433,7 +434,7 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
     const driverAssignUpdates = new Map<string, string>();
     const newDriversToCreate: Prisma.DriverProfileCreateManyInput[] = [];
 
-    const ticketsToCreate: any[] = [];
+    const ticketsToCreate: Prisma.MaintenanceTicketCreateManyInput[] = [];
     const driverAssignmentAuditLogs: Prisma.AuditLogCreateManyInput[] = [];
     const churnEventsToCreate: Prisma.ChurnEventCreateManyInput[] = [];
     const normPersonName = (s?: string | null) =>
@@ -443,11 +444,11 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
         .filter((it) => it.status === "Actif" && it.driverName)
         .map((it) => normPersonName(it.driverName))
     );
-    const ticketsToUpdate = new Map<string, any>();
+    const ticketsToUpdate = new Map<string, Prisma.MaintenanceTicketUpdateInput>();
     const ticketIdsToResolve = new Set<string>();
 
-    const claimsToCreate: any[] = [];
-    const claimsToUpdate = new Map<string, any>();
+    const claimsToCreate: Prisma.AccidentClaimCreateManyInput[] = [];
+    const claimsToUpdate = new Map<string, Prisma.AccidentClaimUncheckedUpdateInput>();
     const claimIdsToDelete = new Set<string>();
     const claimIdsToSetVehicleBack = new Set<string>();
 
@@ -641,12 +642,33 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
             }
           }
 
-          vehicleUpdates.set(existing.id, updateData);
+          const isVehicleChanged =
+            existing.plate_number !== updateData.plate_number ||
+            existing.make_model !== updateData.make_model ||
+            existing.year !== updateData.year ||
+            (existing.vin ?? null) !== (updateData.vin ?? null) ||
+            existing.hub_city !== updateData.hub_city ||
+            existing.status !== updateData.status ||
+            Boolean(existing.is_archived) !== Boolean(updateData.is_archived) ||
+            (existing.total_downtime_days ?? 0) !== (updateData.total_downtime_days ?? 0) ||
+            (existing.insurance_policy_number ?? null) !== (updateData.insurance_policy_number ?? null) ||
+            Boolean(existing.isInsuranceActive) !== Boolean(updateData.isInsuranceActive) ||
+            (existing.assigned_driver_name ?? null) !== (updateData.assigned_driver_name ?? null) ||
+            (existing.historical_driver_name ?? null) !== (updateData.historical_driver_name ?? null) ||
+            (existing.assigned_supervisor ?? null) !== (updateData.assigned_supervisor ?? null) ||
+            (existing.assigned_collector ?? null) !== (updateData.assigned_collector ?? null) ||
+            (existing.notes ?? null) !== (updateData.notes ?? null);
+
+          if (isVehicleChanged) {
+            vehicleUpdates.set(existing.id, updateData);
+            updated++;
+          } else {
+            unchanged++;
+          }
           Object.assign(existing, updateData);
           vehicleByPlate.set(item.plate_number, existing);
           vehicleByNorm.set(item.normPlate, existing);
           if (existing.vin) vehicleByVin.set(existing.vin.toUpperCase().trim(), existing);
-          updated++;
         }
 
         processedVehicleIds.add(vehicleId);
@@ -707,12 +729,16 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
           if (item.status !== "Actif") {
             // Non-working vehicle (Available, maintenance, police_immobilization, missing_key, etc.):
             // Release any active DriverProfile pointing to this vehicle so immobilized/garage cars
-            // do not inflate active daily collection driver counts.
-            driverUnlinkVehicleIds.add(vehicleId);
+            // do not inflate active daily collection driver counts — skip DB unlink if already unoccupied.
+            let hadAssignedDriver = false;
             for (const d of allDrivers) {
               if (d.assignedVehicleId === vehicleId) {
                 d.assignedVehicleId = null;
+                hadAssignedDriver = true;
               }
+            }
+            if (hadAssignedDriver || driverByAssignedVehicleId.has(vehicleId)) {
+              driverUnlinkVehicleIds.add(vehicleId);
             }
             driverByAssignedVehicleId.delete(vehicleId);
           } else if (matchedDriver) {
@@ -1144,7 +1170,8 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
           await prisma.$transaction(
             chunk.map(([id, data]) => prisma.vehicle.update({ where: { id }, data, select: { id: true } }))
           );
-        } catch {
+        } catch (err) {
+          console.warn(`Vehicle batch $transaction fallback (offset ${i}):`, err);
           for (let j = 0; j < chunk.length; j += 3) {
             const sub = chunk.slice(j, j + 3);
             await Promise.all(
@@ -1210,7 +1237,7 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
     }
 
     // 7. Update driver names and assignments in chunked transactions
-    const driverUpdateOps: any[] = [];
+    const driverUpdateOps: Prisma.PrismaPromise<unknown>[] = [];
     for (const [id, fullName] of driverNameUpdates.entries()) {
       driverUpdateOps.push(
         prisma.driverProfile.update({
@@ -1339,6 +1366,18 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
       console.error("Post-upload vehicle reconciliation error:", err);
     });
 
+    // Record exact sync completion timestamp so watchdog marks unchanged 3h syncs ON_TIME
+    const syncTimestamp = new Date().toISOString();
+    await prisma.setting
+      .upsert({
+        where: { key: "vehicles_last_sync_at" },
+        create: { key: "vehicles_last_sync_at", value: syncTimestamp },
+        update: { value: syncTimestamp },
+      })
+      .catch((err) => {
+        console.warn("vehicles_last_sync_at upsert warning:", err?.message || err);
+      });
+
     // Flush SQLite failover state to cloud replica if active & invalidate caches
     invalidateDriverCache();
     await flushDatabaseSync();
@@ -1350,6 +1389,7 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
         total_rows,
         inserted,
         updated,
+        unchanged,
         archived_orphans,
         skipped_invalid,
         linked_drivers,

@@ -163,30 +163,41 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
       olderHistoricalCars[0].assigned_driver_phone ||
       null;
 
-    // 1. Ensure the current working car has the active driver fields and DriverProfile relation
-    reconciliationOps.push(
-      prisma.vehicle.update({
-        where: { id: currentWorkingCar.id },
-        data: {
-          assigned_driver_name: realDriverName,
-          assigned_driver_phone: realDriverPhone,
-          historical_driver_name: null,
-        },
-        select: { id: true },
-      })
-    );
+    // 1. Ensure the current working car has the active driver fields and DriverProfile relation (diff-skip if already exact)
+    const needsCurrentCarUpdate =
+      currentWorkingCar.assigned_driver_name !== realDriverName ||
+      currentWorkingCar.assigned_driver_phone !== realDriverPhone ||
+      currentWorkingCar.historical_driver_name !== null;
+    if (needsCurrentCarUpdate) {
+      reconciliationOps.push(
+        prisma.vehicle.update({
+          where: { id: currentWorkingCar.id },
+          data: {
+            assigned_driver_name: realDriverName,
+            assigned_driver_phone: realDriverPhone,
+            historical_driver_name: null,
+          },
+          select: { id: true },
+        })
+      );
+    }
 
     if (driverProfile && !claimedVehicleIds.has(currentWorkingCar.id)) {
       claimedVehicleIds.add(currentWorkingCar.id);
-      unlinkOps.push(
-        prisma.driverProfile.updateMany({
-          where: {
-            assignedVehicleId: currentWorkingCar.id,
-            id: { not: driverProfile.id },
-          },
-          data: { assignedVehicleId: null },
-        })
+      const hasOtherLinkedProfile = drivers.some(
+        (d) => d.assignedVehicleId === currentWorkingCar.id && d.id !== driverProfile.id
       );
+      if (hasOtherLinkedProfile) {
+        unlinkOps.push(
+          prisma.driverProfile.updateMany({
+            where: {
+              assignedVehicleId: currentWorkingCar.id,
+              id: { not: driverProfile.id },
+            },
+            data: { assignedVehicleId: null },
+          })
+        );
+      }
 
       if (driverProfile.assignedVehicleId !== currentWorkingCar.id) {
         reconciliationOps.push(
@@ -195,6 +206,7 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
             data: {
               assignedVehicleId: currentWorkingCar.id,
             },
+            select: { id: true },
           })
         );
       }
@@ -207,12 +219,15 @@ export async function reconcileDriverVehicleAssignments(): Promise<Reconciliatio
       historicalPlates.push(oldCar.plate_number);
 
       if (oldCar.id !== currentWorkingCar.id && !claimedVehicleIds.has(oldCar.id)) {
-        unlinkOps.push(
-          prisma.driverProfile.updateMany({
-            where: { assignedVehicleId: oldCar.id },
-            data: { assignedVehicleId: null },
-          })
-        );
+        const hasLinkedProfileOnOldCar = drivers.some((d) => d.assignedVehicleId === oldCar.id);
+        if (hasLinkedProfileOnOldCar) {
+          unlinkOps.push(
+            prisma.driverProfile.updateMany({
+              where: { assignedVehicleId: oldCar.id },
+              data: { assignedVehicleId: null },
+            })
+          );
+        }
       }
 
       // Append to notes for transparent audit history

@@ -357,6 +357,18 @@ export async function POST(request: NextRequest) {
     let newDriversCreated = 0;
     let newVehiclesCreated = 0;
 
+    // In-memory mutation accumulators (flushed in 2-phase chunked $transaction batches outside row loop)
+    const pendingPhoneConflictFrees = new Map<string, string>();
+    const pendingDriverMetaUpdates = new Map<string, Prisma.DriverProfileUncheckedUpdateInput>();
+    const pendingVehicleUnlinkOps: { vehicleId: string; keepDriverId: string }[] = [];
+    const pendingVehicleSyncUpdates = new Map<string, Prisma.VehicleUncheckedUpdateInput>();
+    const queueDriverMeta = (id: string, patch: Prisma.DriverProfileUncheckedUpdateInput) => {
+      pendingDriverMetaUpdates.set(id, { ...(pendingDriverMetaUpdates.get(id) || {}), ...patch });
+    };
+    const queueVehicleSync = (id: string, patch: Prisma.VehicleUncheckedUpdateInput) => {
+      pendingVehicleSyncUpdates.set(id, { ...(pendingVehicleSyncUpdates.get(id) || {}), ...patch });
+    };
+
     // Helper to resolve or link driver and vehicle for any row
     const resolveDriverAndVehicle = async (row: any, hdrs: ReturnType<typeof detectHeaders>) => {
       const rawPlate = hdrs.plateKey ? row[hdrs.plateKey]?.trim() : "";
@@ -417,6 +429,7 @@ export async function POST(request: NextRequest) {
               });
               plateMap.set(normPlate, vehicle);
               if (compPlate) plateMap.set(compPlate, vehicle);
+              newVehiclesCreated++;
             } catch (e) {
               vehicle = plateMap.get(normPlate) || plateMap.get(compPlate) || null;
             }
@@ -508,6 +521,7 @@ export async function POST(request: NextRequest) {
             },
           });
           allDrivers.push(driver);
+          newDriversCreated++;
           if (cleanP) phoneMap.set(cleanP, driver);
           if (rawName) nameMap.set(normalizeName(rawName), driver);
         } catch (createErr) {
@@ -532,15 +546,8 @@ export async function POST(request: NextRequest) {
               if (phoneConflict) {
                 if (!phoneConflict.assignedVehicleId) {
                   const freedPhone = `+212600${Math.floor(100000 + Math.random() * 899999)}`;
-                  try {
-                    await prisma.driverProfile.update({
-                      where: { id: phoneConflict.id },
-                      data: { phoneSanitized: freedPhone },
-                    });
-                    phoneConflict.phoneSanitized = freedPhone;
-                  } catch {
-                    canUpdatePhone = false;
-                  }
+                  pendingPhoneConflictFrees.set(phoneConflict.id, freedPhone);
+                  phoneConflict.phoneSanitized = freedPhone;
                 } else {
                   canUpdatePhone = false;
                 }
@@ -566,97 +573,79 @@ export async function POST(request: NextRequest) {
         }
 
         if (Object.keys(driverProfileUpdates).length > 0) {
-          try {
-            await prisma.driverProfile.update({
-              where: { id: driver.id },
-              data: driverProfileUpdates,
-            });
-            if (driverProfileUpdates.phoneSanitized) {
-              const oldClean = normalizePhone(driver.phoneSanitized);
-              if (oldClean && phoneMap.get(oldClean)?.id === driver.id) {
-                phoneMap.delete(oldClean);
-              }
-              driver.phoneSanitized = driverProfileUpdates.phoneSanitized;
-              phoneMap.set(normalizePhone(driver.phoneSanitized), driver);
+          queueDriverMeta(driver.id, driverProfileUpdates);
+          if (driverProfileUpdates.phoneSanitized) {
+            const oldClean = normalizePhone(driver.phoneSanitized);
+            if (oldClean && phoneMap.get(oldClean)?.id === driver.id) {
+              phoneMap.delete(oldClean);
             }
-            if (driverProfileUpdates.cinNumber) {
-              driver.cinNumber = driverProfileUpdates.cinNumber;
-              cinMap.set(driver.cinNumber.toUpperCase(), driver);
-            }
-          } catch (syncProfileErr) {
-            console.warn("Authoritative driver phone/CIN sync skipped:", syncProfileErr);
+            driver.phoneSanitized = driverProfileUpdates.phoneSanitized;
+            phoneMap.set(normalizePhone(driver.phoneSanitized), driver);
+          }
+          if (driverProfileUpdates.cinNumber) {
+            driver.cinNumber = driverProfileUpdates.cinNumber;
+            cinMap.set(driver.cinNumber.toUpperCase(), driver);
           }
         }
       }
 
       // Auto-link driver to vehicle if plate is present in spreadsheet
       if (driver && vehicle && driver.assignedVehicleId !== vehicle.id) {
-        try {
-          await prisma.driverProfile.updateMany({
-            where: {
-              assignedVehicleId: vehicle.id,
-              id: { not: driver.id },
-            },
-            data: { assignedVehicleId: null },
-          });
-
-          await prisma.driverProfile.update({
-            where: { id: driver.id },
-            data: {
-              assignedVehicleId: vehicle.id,
-              is_archived: false,
-            },
-          });
-
-          const IMMOBILIZED_OR_GARAGE_STATUSES = [
-            "In garage",
-            "in garage",
-            "Accident",
-            "accident",
-            "Accidenté",
-            "Maintenance",
-            "maintenance",
-            "police_immobilization",
-            "impounded",
-            "impounded by police",
-            "missing_document",
-            "missing_key",
-            "Blocked",
-          ];
-          const shouldUpdateStatus = !IMMOBILIZED_OR_GARAGE_STATUSES.includes(vehicle.status);
-
-          await prisma.vehicle.update({
-            where: { id: vehicle.id },
-            data: {
-              assigned_driver_name: driver.fullName,
-              assigned_driver_phone: driver.phoneSanitized,
-              ...(shouldUpdateStatus ? { status: "Actif" } : {}),
-            },
-            select: { id: true },
-          });
-
-          reassignedVehicles.push({
-            plate: vehicle.plate_number,
-            previousDriver: vehicle.assigned_driver_name || "Non assigné",
-            newDriver: driver.fullName,
-          });
-
-          driver.assignedVehicleId = vehicle.id;
-          driver.is_archived = false;
-          vehicle.assigned_driver_name = driver.fullName;
-          vehicle.assigned_driver_phone = driver.phoneSanitized;
-        } catch (linkErr) {
-          console.warn("Auto-linking driver to vehicle failed:", linkErr);
+        const hasOtherDriverOnVehicle = allDrivers.some(
+          (d) => d.assignedVehicleId === vehicle.id && d.id !== driver!.id
+        );
+        if (hasOtherDriverOnVehicle) {
+          pendingVehicleUnlinkOps.push({ vehicleId: vehicle.id, keepDriverId: driver.id });
+          for (const d of allDrivers) {
+            if (d.assignedVehicleId === vehicle.id && d.id !== driver.id) {
+              d.assignedVehicleId = null;
+            }
+          }
         }
+
+        queueDriverMeta(driver.id, {
+          assignedVehicleId: vehicle.id,
+          is_archived: false,
+        });
+
+        const IMMOBILIZED_OR_GARAGE_STATUSES = [
+          "In garage",
+          "in garage",
+          "Accident",
+          "accident",
+          "Accidenté",
+          "Maintenance",
+          "maintenance",
+          "police_immobilization",
+          "impounded",
+          "impounded by police",
+          "missing_document",
+          "missing_key",
+          "Blocked",
+        ];
+        const shouldUpdateStatus = !IMMOBILIZED_OR_GARAGE_STATUSES.includes(vehicle.status);
+
+        queueVehicleSync(vehicle.id, {
+          assigned_driver_name: driver.fullName,
+          assigned_driver_phone: driver.phoneSanitized,
+          ...(shouldUpdateStatus ? { status: "Actif" } : {}),
+        });
+
+        reassignedVehicles.push({
+          plate: vehicle.plate_number,
+          previousDriver: vehicle.assigned_driver_name || "Non assigné",
+          newDriver: driver.fullName,
+        });
+
+        driver.assignedVehicleId = vehicle.id;
+        driver.is_archived = false;
+        vehicle.assigned_driver_name = driver.fullName;
+        vehicle.assigned_driver_phone = driver.phoneSanitized;
+        if (shouldUpdateStatus) vehicle.status = "Actif";
       } else {
         if (driver && driver.is_archived) {
-          try {
-            await prisma.driverProfile.update({
-              where: { id: driver.id },
-              data: { is_archived: false },
-            });
-            driver.is_archived = false;
-          } catch (e) {}
+          queueDriverMeta(driver.id, { is_archived: false });
+          driver.is_archived = false;
         }
         if (
           driver &&
@@ -664,14 +653,8 @@ export async function POST(request: NextRequest) {
           driver.assignedVehicleId === vehicle.id &&
           vehicle.assigned_driver_phone !== driver.phoneSanitized
         ) {
-          try {
-            await prisma.vehicle.update({
-              where: { id: vehicle.id },
-              data: { assigned_driver_phone: driver.phoneSanitized },
-              select: { id: true },
-            });
-            vehicle.assigned_driver_phone = driver.phoneSanitized;
-          } catch (e) {}
+          queueVehicleSync(vehicle.id, { assigned_driver_phone: driver.phoneSanitized });
+          vehicle.assigned_driver_phone = driver.phoneSanitized;
         }
       }
 
@@ -991,6 +974,7 @@ export async function POST(request: NextRequest) {
               ? existingLedger.morningBalance
               : -driver.currentArrearsMAD;
 
+          totalMorningTargetMAD += morningBal < 0 ? Math.abs(morningBal) : 0;
           const collected = computePositiveCollectionDelta(morningBal, balance, directPayment);
           totalCollectedToday += collected;
 
@@ -1045,10 +1029,64 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // ── Flush Batched Driver/Vehicle Sync Updates (2-Phase: pre-release unique constraints first) ──
+    const phaseAOps: Prisma.PrismaPromise<unknown>[] = [];
+    for (const [conflictId, freedPhone] of pendingPhoneConflictFrees.entries()) {
+      phaseAOps.push(
+        prisma.driverProfile.update({
+          where: { id: conflictId },
+          data: { phoneSanitized: freedPhone },
+          select: { id: true },
+        })
+      );
+    }
+    for (const unlink of pendingVehicleUnlinkOps) {
+      phaseAOps.push(
+        prisma.driverProfile.updateMany({
+          where: { assignedVehicleId: unlink.vehicleId, id: { not: unlink.keepDriverId } },
+          data: { assignedVehicleId: null },
+        })
+      );
+    }
+    for (let i = 0; i < phaseAOps.length; i += 25) {
+      const chunk = phaseAOps.slice(i, i + 25);
+      try {
+        await prisma.$transaction(chunk, { timeout: 25000 });
+      } catch (err) {
+        console.warn("Collection Phase A unlink/phone batch fallback:", err);
+        for (let j = 0; j < chunk.length; j += 5) {
+          await Promise.all(chunk.slice(j, j + 5));
+        }
+      }
+    }
+
+    const phaseBOps: Prisma.PrismaPromise<unknown>[] = [];
+    for (const [id, data] of pendingDriverMetaUpdates.entries()) {
+      phaseBOps.push(
+        prisma.driverProfile.update({ where: { id }, data, select: { id: true } })
+      );
+    }
+    for (const [id, data] of pendingVehicleSyncUpdates.entries()) {
+      phaseBOps.push(
+        prisma.vehicle.update({ where: { id }, data, select: { id: true } })
+      );
+    }
+    for (let i = 0; i < phaseBOps.length; i += 25) {
+      const chunk = phaseBOps.slice(i, i + 25);
+      try {
+        await prisma.$transaction(chunk, { timeout: 25000 });
+      } catch (err) {
+        console.warn("Collection Phase B profile/vehicle batch fallback:", err);
+        for (let j = 0; j < chunk.length; j += 5) {
+          await Promise.all(chunk.slice(j, j + 5));
+        }
+      }
+    }
+
     // ── Atomic Pipelined Ledger Swap (single HTTP batch — no interactive stream idle timeout) ──
     if (pendingLedgers.length > 0) {
       const driverIds = Array.from(new Set(pendingLedgers.map((l) => l.driverId)));
-      const ledgerOps: any[] = [
+      const ledgerOps: Prisma.PrismaPromise<unknown>[] = [
         prisma.paymentLedger.deleteMany({
           where: {
             driverId: { in: driverIds },
@@ -1091,8 +1129,9 @@ export async function POST(request: NextRequest) {
           });
 
         try {
-          await prisma.$transaction(chunk.map(buildOp));
-        } catch {
+          await prisma.$transaction(chunk.map(buildOp), { timeout: 25000 });
+        } catch (err) {
+          console.warn("Driver arrears batch $transaction fallback:", err);
           for (let j = 0; j < chunk.length; j += 3) {
             await Promise.all(chunk.slice(j, j + 3).map(buildOp));
           }

@@ -6,7 +6,7 @@
  */
 
 import { prisma, flushDatabaseSync } from "@/lib/prisma";
-import { scheduleGoogleDriveSync } from "@/lib/services/googleDriveBackup";
+import { cancelScheduledGoogleDriveSync, scheduleGoogleDriveSync } from "@/lib/services/googleDriveBackup";
 
 export interface SyncState {
   leads: number;
@@ -29,6 +29,7 @@ const globalForSync = globalThis as unknown as {
   syncCache?: SyncState;
   syncCacheExpiresAt?: number;
   syncInFlightPromise?: Promise<SyncState>;
+  pendingSyncUpsert?: Promise<void> | null;
 };
 
 const SYNC_SETTING_KEY = "data_sync_state";
@@ -166,15 +167,22 @@ export async function touchSyncState(
   globalForSync.syncCacheExpiresAt = Date.now() + SYNC_COALESCE_TTL_MS;
 
   // Persist sync state setting in background (non-blocking for sub-50ms API responses)
-  void prisma.setting
+  const upsertPromise = prisma.setting
     .upsert({
       where: { key: SYNC_SETTING_KEY },
       update: { value: JSON.stringify(nextState) },
       create: { key: SYNC_SETTING_KEY, value: JSON.stringify(nextState) },
     })
+    .then(() => undefined)
     .catch((err) => {
       console.warn("touchSyncState Turso upsert warning:", err?.message || err);
     });
+  globalForSync.pendingSyncUpsert = upsertPromise;
+  void upsertPromise.finally(() => {
+    if (globalForSync.pendingSyncUpsert === upsertPromise) {
+      globalForSync.pendingSyncUpsert = null;
+    }
+  });
 
   // Automatically flush any pending SQLite mutations to cross-container cloud replica
   // in background (non-blocking) ensuring instant sub-100ms API responses
@@ -188,6 +196,22 @@ export async function touchSyncState(
   } catch (_) {}
 
   return nextState;
+}
+
+/**
+ * Flushes any in-flight `data_sync_state` Turso upsert and cancels debounced
+ * post-exit Google Drive backup timers. Call in CLI scripts before `prisma.$disconnect()`
+ * and `process.exit(0)` so LiveSync updates never drop and the event loop never hangs.
+ */
+export async function flushTouchSyncState(): Promise<void> {
+  cancelScheduledGoogleDriveSync();
+  const pending = globalForSync.pendingSyncUpsert;
+  if (pending) {
+    await pending.catch(() => {});
+    if (globalForSync.pendingSyncUpsert === pending) {
+      globalForSync.pendingSyncUpsert = null;
+    }
+  }
 }
 
 export function getServerVersion(): string {

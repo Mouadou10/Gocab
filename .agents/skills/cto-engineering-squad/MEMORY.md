@@ -27,6 +27,9 @@
 - [`MEM-2026-12-01-022`](#mem-2026-12-01-022-crm-wide-page-load-acceleration--base64-blob-streaming-architecture): CRM-Wide Page Load Acceleration & Base64 Blob Streaming Architecture
 - [`MEM-2026-12-04-023`](#mem-2026-12-04-023-centralized-facturation--dpenses-hub--isolated-attachment-streaming): Centralized Facturation & Dépenses Hub & Isolated Attachment Streaming
 - [`MEM-2026-12-07-024`](#mem-2026-12-07-024-strict-paymentledger-bulk-insert-typing--turso-ipv4-first-batch-resilience): Strict PaymentLedger Bulk Insert Typing & Turso IPv4-First Batch Resilience
+- [`MEM-2026-12-28-027`](#mem-2026-12-28-027-open-perf-opportunity-evening-collection--transactions-sync-latency-4m44s): [OPEN PERF] Evening Collection & Transactions Sync Latency (`4m44s`)
+- [`MEM-2026-12-28-028`](#mem-2026-12-28-028-open-perf--livesync-fleet-vehicles-sync-87s--fire-and-forget-processexit0): [OPEN PERF / LIVESYNC] Fleet Vehicles Sync (`87s`) & Fire-and-Forget `process.exit(0)`
+- [`MEM-2026-12-29-029`](#mem-2026-12-29-029-open-bug-sync-indrive-perfts-cli-hang-1m31s-on-referenced-google-drive-backup-timer): [OPEN BUG] `sync-indrive-perf.ts` CLI Hang (`>1m31s`) on Referenced Google Drive Backup Timer
 
 ---
 
@@ -527,6 +530,49 @@
   2. Repaired `BENKADOUR ABDELALI` (`HA71985`, `40843-Y-6`, Mehdi El Yattouti) and `MOHAMMED SAFIOUI` (`B474158`, `+212699032608`, `39445-Y-6`, Mohamed Aziz) in Turso DB while preserving all historical payment ledgers and accident claims.
 - **Anti-Regression Guardrail**:
   - Never allow secondary identifier fallbacks (`cinMap`) in spreadsheet importers to bind rows whose normalized full name shares zero compatible tokens with the matched `DriverProfile`.
+
+### `MEM-2026-12-28-027` [RESOLVED] Evening Collection & Transactions Sync Latency (`4m44s → ~57s`)
+- **Date**: 2026-12-28 (Resolved 2026-12-29)
+- **Layer**: Backend API (`POST /api/collections/upload-balance`) / CLI Sync Scripts (`scripts/sync-transactions-xlsx.ts`)
+- **Symptom**:
+  Scheduled 11:00 PM sync (`task-52414`, exit `0`, exact `+2,800 MAD` parity) took **`4m44s` (`284s`)**:
+  - `sync-collection-xlsx.ts` (`102` rows): `~77s` — **17s over** `upload-balance/route.ts`'s `export const maxDuration = 60`. Also reported `totalMorningTargetMAD: 0` in `EVENING` mode.
+  - `sync-transactions-xlsx.ts` (`532` matched driver-days): `~3m27s` (`207s`), rewriting `updatedCount: 531`.
+- **Applied Solution (2026-12-29)**:
+  1. `scripts/sync-transactions-xlsx.ts`: added field-equality diff check across `(expectedMAD, clearedMAD, calculatedDelta, eveningBalance, notes)` before queuing updates, switched to strongly typed `Prisma.PrismaPromise<unknown>[]` executed in chunked non-interactive `prisma.$transaction(chunk, { timeout: 25000 })` batches of `25` (with logged fallback), added `unchangedCount` to summary, and flushed `flushTouchSyncState()` before exit.
+  2. `src/app/api/collections/upload-balance/route.ts`: moved `driverProfile`/`vehicle` sync writes outside `resolveDriverAndVehicle()` into 2-phase batched `prisma.$transaction(chunk, { timeout: 25000 })` pipelines (Phase A: phone conflict frees + vehicle unlinks; Phase B: profile meta + vehicle sync updates), incremented `newDriversCreated`/`newVehiclesCreated` and `EVENING` `totalMorningTargetMAD`, typed `ledgerOps` as `Prisma.PrismaPromise<unknown>[]`, and added `{ timeout: 25000 }` + fallback logging on driver arrears batches (eliminating `P2028` 5000ms timeouts).
+- **Verified Runtimes (Before → After)**:
+  - `sync-transactions-xlsx.ts`: **`207.0s → 11.0s`** (`18.8×` faster; `0` updated, `446` unchanged, exact totals preserved).
+  - `sync-collection-xlsx.ts --mode MORNING`: **`77.0s → 45.7s`** (zero `P2028` warnings, `102/102` matched, exact `75,450 MAD` preserved, safely under `maxDuration = 60`).
+- **Anti-Regression Guardrail**:
+  - Scheduled sync scripts scanning multi-day windows must skip unchanged rows before writing and batch mutations with `prisma.$transaction(chunk, { timeout: 25000 })` over remote Turso HTTP transport.
+
+### `MEM-2026-12-28-028` [RESOLVED] Fleet Vehicles Sync (`87s → 8.8s`) & Fire-and-Forget `process.exit(0)`
+- **Date**: 2026-12-28 (Resolved 2026-12-29)
+- **Layer**: Backend Service (`src/lib/services/vehicleImportService.ts`, `driverVehicleReconciliation.ts`) / Sync (`src/lib/sync.ts`) / CLI (`scripts/sync-fleet-xlsx.ts`)
+- **Symptom**:
+  3h Fleet Vehicles sync (`task-52433`, `127` rows) took **`87s`** directly against remote **Turso Cloud** (`27s` over `POST /api/upload-vehicles` `maxDuration = 60`), silently swallowed `$transaction` fallbacks, typed bulk arrays as `any[]`, and exited before fire-and-forget `touchSyncState("all")` committed.
+- **Applied Solution (2026-12-29)**:
+  1. `src/lib/services/vehicleImportService.ts`: diff-skip unchanged vehicles (`unchanged` added to summary), only unlink occupied non-`"Actif"` vehicles, strongly type all bulk arrays with `Prisma.*CreateManyInput[]` / `*UncheckedUpdateInput` / `PrismaPromise<unknown>[]`, log `$transaction` fallback errors, and persist `vehicles_last_sync_at` Setting before `touchSyncState("all")`.
+  2. `src/lib/services/driverVehicleReconciliation.ts`: diff-skip unchanged `currentWorkingCar` updates and skip `unlinkOps` when no other profile references the vehicle.
+  3. `scripts/executive-watchdog.ts`: check the newer of `vehicles_last_sync_at` and `Vehicle.updated_at` so unchanged 3h syncs stay `ON_TIME`.
+  4. `src/lib/sync.ts`: track in-flight `pendingSyncUpsert` promise and export `flushTouchSyncState()`, awaited in all CLI `sync-*.ts` scripts before `prisma.$disconnect()`.
+- **Verified Runtimes**: **`87.0s → 8.8s`** (`9.9×` faster; `0` updated, `127` unchanged, watchdog **`ON_TIME · HEALTHY`**).
+- **Anti-Regression Guardrail**:
+  - CLI scripts calling `touchSyncState()` must call `await flushTouchSyncState()` before `prisma.$disconnect()` / `process.exit()`; never swallow `$transaction` fallback errors silently.
+
+### `MEM-2026-12-29-029` [RESOLVED] `sync-indrive-perf.ts` CLI Hang (`>90s → 5.0s`) on Referenced Google Drive Backup Timer
+- **Date**: 2026-12-29 (Resolved 2026-12-29)
+- **Layer**: CLI (`scripts/sync-indrive-perf.ts`) / Sync (`src/lib/sync.ts`) / Backup (`src/lib/services/googleDriveBackup.ts`)
+- **Symptom**:
+  After printing `SYNC STATUS: 200`, `scripts/sync-indrive-perf.ts` hung `>1m31s` until manually killed because `scheduleGoogleDriveSync()` held a referenced 10s `setTimeout` and Drive/webhook `fetch()` calls had no timeout.
+- **Applied Solution (2026-12-29)**:
+  1. `src/lib/services/googleDriveBackup.ts`: called `backupDebounceTimer.unref?.()`, exported `cancelScheduledGoogleDriveSync()`, and added `AbortSignal.timeout(15000–25000)` to all 7 external Drive/OAuth/webhook `fetch()` calls.
+  2. `src/lib/sync.ts`: `flushTouchSyncState()` cancels debounced Drive timers and awaits in-flight `data_sync_state` upserts.
+  3. All 4 CLI scripts (`sync-indrive-perf.ts`, `sync-fleet-xlsx.ts`, `sync-collection-xlsx.ts`, `sync-transactions-xlsx.ts`) now call `await flushTouchSyncState()`, `await prisma.$disconnect()`, and `process.exit(exitCode)` without clobbering non-zero exit codes.
+- **Verified Runtimes**: **`>90s hang → 5.0s`** (`EXIT=0`, `270/270` matched vehicles & drivers).
+- **Anti-Regression Guardrail**:
+  - Background debounce timers inside shared server libs must call `.unref?.()`, external `fetch()` calls must specify `AbortSignal.timeout(...)`, and CLI scripts must call `flushTouchSyncState()` before exiting with preserved `exitCode`.
 
 ---
 
