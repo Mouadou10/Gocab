@@ -10,6 +10,7 @@ import { isRabatOrKenitraCity } from "@/lib/whatsapp";
 const MOROCCAN_CITIES = [
   "Casablanca",
   "Rabat",
+  "Salé",
   "Marrakech",
   "Tangier",
   "Agadir",

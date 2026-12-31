@@ -43,6 +43,7 @@ const TRAINING_STATUS_OPTIONS = [
 const MOROCCAN_CITIES = [
   "Casablanca",
   "Rabat",
+  "Salé",
   "Marrakech",
   "Tangier",
   "Fez",
