@@ -148,6 +148,13 @@ export const DEFAULT_INDRIVE_PHONE_ALIASES: Record<string, InDrivePhoneAliasEntr
     driverName: "AYOUB ZDID",
     plateNumber: "26604-Y-6",
   },
+  "774788100": {
+    inFleetPhoneKey: "774788100",
+    inFleetPhone: "+212774788100",
+    gocabPhoneKey: "663170883",
+    driverName: "RAYAN ABDEL-ALI",
+    plateNumber: "WW77795",
+  },
 };
 
 export async function loadInDrivePhoneAliases(): Promise<Record<string, InDrivePhoneAliasEntry>> {
