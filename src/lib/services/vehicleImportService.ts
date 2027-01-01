@@ -16,26 +16,68 @@ import { isMehdiPlate, normalizeFleetManagerName } from "@/lib/fleet-managers";
 import { invalidateDriverCache } from "@/lib/driverCache";
 
 
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const curr = [i];
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    prev = curr;
+  }
+  return prev[n];
+}
+
+function tokensMatchFuzzy(tA: string, tB: string): boolean {
+  if (tA === tB) return true;
+  const minLen = Math.min(tA.length, tB.length);
+  const maxLen = Math.max(tA.length, tB.length);
+  if (minLen < 4) return false;
+  const dist = levenshtein(tA, tB);
+  if (maxLen >= 7) return dist <= 2;
+  return dist <= 1;
+}
+
 function areDriverNamesCompatible(nameA?: string | null, nameB?: string | null): boolean {
   const normA = (nameA || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
   const normB = (nameB || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
   if (!normA || !normB) return false;
   const compactA = normA.replace(/\s+/g, "");
   const compactB = normB.replace(/\s+/g, "");
-  if (compactA === compactB || compactA.includes(compactB) || compactB.includes(compactA)) {
+  if (compactA === compactB) return true;
+  if (
+    Math.min(compactA.length, compactB.length) >= 6 &&
+    (compactA.includes(compactB) || compactB.includes(compactA))
+  ) {
     return true;
   }
   const wA = normA.split(" ").filter((w) => w.length >= 3);
   const wB = normB.split(" ").filter((w) => w.length >= 3);
   if (wA.length >= 2 && wB.length >= 2) {
-    if (wA.every((w) => normB.includes(w)) || wB.every((w) => normA.includes(w))) {
-      return true;
+    const shorter = wA.length <= wB.length ? wA : wB;
+    const longer = wA.length <= wB.length ? wB : wA;
+    const used = new Set<number>();
+    let allMatched = true;
+    for (const tok of shorter) {
+      let foundIdx = -1;
+      for (let i = 0; i < longer.length; i++) {
+        if (!used.has(i) && tokensMatchFuzzy(tok, longer[i])) {
+          foundIdx = i;
+          break;
+        }
+      }
+      if (foundIdx === -1) {
+        allMatched = false;
+        break;
+      }
+      used.add(foundIdx);
     }
-    const lastA = wA[wA.length - 1];
-    const lastB = wB[wB.length - 1];
-    if (wA[0] === wB[0] && (lastA.startsWith(lastB.slice(0, 4)) || lastB.startsWith(lastA.slice(0, 4)))) {
-      return true;
-    }
+    if (allMatched) return true;
   }
   return false;
 }
@@ -788,14 +830,8 @@ export async function ingestVehiclesFile(file: File): Promise<{ status: number; 
           // Check existing driver assigned to this vehicle
           if (!matchedDriver && driverByAssignedVehicleId.has(vehicleId)) {
             const currentAssigned = driverByAssignedVehicleId.get(vehicleId)!;
-            if (!item.driverName) {
+            if (!item.driverName || areDriverNamesCompatible(currentAssigned.fullName, item.driverName)) {
               matchedDriver = currentAssigned;
-            } else {
-              const curNorm = currentAssigned.fullName.toLowerCase().replace(/[^a-z0-9]/g, "");
-              const targetNorm = item.driverName.toLowerCase().replace(/[^a-z0-9]/g, "");
-              if (curNorm === targetNorm || curNorm.includes(targetNorm) || targetNorm.includes(curNorm)) {
-                matchedDriver = currentAssigned;
-              }
             }
           }
 

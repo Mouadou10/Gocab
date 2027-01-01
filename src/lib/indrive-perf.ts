@@ -162,6 +162,13 @@ export const DEFAULT_INDRIVE_PHONE_ALIASES: Record<string, InDrivePhoneAliasEntr
     driverName: "Abdelhakim  charaf",
     plateNumber: "WW77792",
   },
+  "612889116": {
+    inFleetPhoneKey: "612889116",
+    inFleetPhone: "+212612889116",
+    gocabPhoneKey: "788238775",
+    driverName: "aitougni yassine",
+    plateNumber: "WW77793",
+  },
 };
 
 export async function loadInDrivePhoneAliases(): Promise<Record<string, InDrivePhoneAliasEntry>> {

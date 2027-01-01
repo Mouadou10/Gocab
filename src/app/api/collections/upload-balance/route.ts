@@ -35,6 +35,72 @@ function normalizeName(name: string): string {
     .trim();
 }
 
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const curr = [i];
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    prev = curr;
+  }
+  return prev[n];
+}
+
+function tokensMatchFuzzy(tA: string, tB: string): boolean {
+  if (tA === tB) return true;
+  const minLen = Math.min(tA.length, tB.length);
+  const maxLen = Math.max(tA.length, tB.length);
+  if (minLen < 4) return false;
+  const dist = levenshtein(tA, tB);
+  if (maxLen >= 7) return dist <= 2;
+  return dist <= 1;
+}
+
+function areDriverNamesSimilar(nameA?: string | null, nameB?: string | null): boolean {
+  const normA = normalizeName(nameA || "");
+  const normB = normalizeName(nameB || "");
+  if (!normA || !normB) return false;
+  const compactA = normA.replace(/\s+/g, "");
+  const compactB = normB.replace(/\s+/g, "");
+  if (compactA === compactB) return true;
+  if (
+    Math.min(compactA.length, compactB.length) >= 6 &&
+    (compactA.includes(compactB) || compactB.includes(compactA))
+  ) {
+    return true;
+  }
+  const wA = normA.split(" ").filter((w) => w.length >= 3);
+  const wB = normB.split(" ").filter((w) => w.length >= 3);
+  if (wA.length >= 2 && wB.length >= 2) {
+    const shorter = wA.length <= wB.length ? wA : wB;
+    const longer = wA.length <= wB.length ? wB : wA;
+    const used = new Set<number>();
+    let allMatched = true;
+    for (const tok of shorter) {
+      let foundIdx = -1;
+      for (let i = 0; i < longer.length; i++) {
+        if (!used.has(i) && tokensMatchFuzzy(tok, longer[i])) {
+          foundIdx = i;
+          break;
+        }
+      }
+      if (foundIdx === -1) {
+        allMatched = false;
+        break;
+      }
+      used.add(foundIdx);
+    }
+    if (allMatched) return true;
+  }
+  return false;
+}
+
 /**
  * Normalizes vehicle license plate number.
  * Strips parenthesized city/hub info (e.g. "(Casablanca1)"), converts Arabic characters (ي -> Y, etc.),
@@ -590,6 +656,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Auto-link driver to vehicle if plate is present in spreadsheet
+      const canonicalPortalName = rawName || driver?.fullName || "";
       if (driver && vehicle && driver.assignedVehicleId !== vehicle.id) {
         const hasOtherDriverOnVehicle = allDrivers.some(
           (d) => d.assignedVehicleId === vehicle.id && d.id !== driver!.id
@@ -625,21 +692,34 @@ export async function POST(request: NextRequest) {
         ];
         const shouldUpdateStatus = !IMMOBILIZED_OR_GARAGE_STATUSES.includes(vehicle.status);
 
+        const vehPhoneNorm = normalizePhone(vehicle.assigned_driver_phone || "");
+        const drvPhoneNorm = normalizePhone(driver.phoneSanitized || "");
+        const samePhone = Boolean(vehPhoneNorm && drvPhoneNorm && vehPhoneNorm === drvPhoneNorm);
+        const sameName =
+          Boolean(vehicle.assigned_driver_name) &&
+          (normalizeName(vehicle.assigned_driver_name || "") === normalizeName(driver.fullName) ||
+            (rawName ? normalizeName(vehicle.assigned_driver_name || "") === normalizeName(rawName) : false) ||
+            areDriverNamesSimilar(vehicle.assigned_driver_name, driver.fullName) ||
+            (rawName ? areDriverNamesSimilar(vehicle.assigned_driver_name, rawName) : false));
+        const isLinkRepair = samePhone || sameName;
+
         queueVehicleSync(vehicle.id, {
-          assigned_driver_name: driver.fullName,
+          assigned_driver_name: canonicalPortalName,
           assigned_driver_phone: driver.phoneSanitized,
           ...(shouldUpdateStatus ? { status: "Actif" } : {}),
         });
 
-        reassignedVehicles.push({
-          plate: vehicle.plate_number,
-          previousDriver: vehicle.assigned_driver_name || "Non assigné",
-          newDriver: driver.fullName,
-        });
+        if (!isLinkRepair) {
+          reassignedVehicles.push({
+            plate: vehicle.plate_number,
+            previousDriver: vehicle.assigned_driver_name || "Non assigné",
+            newDriver: canonicalPortalName,
+          });
+        }
 
         driver.assignedVehicleId = vehicle.id;
         driver.is_archived = false;
-        vehicle.assigned_driver_name = driver.fullName;
+        vehicle.assigned_driver_name = canonicalPortalName;
         vehicle.assigned_driver_phone = driver.phoneSanitized;
         if (shouldUpdateStatus) vehicle.status = "Actif";
       } else {
@@ -647,14 +727,23 @@ export async function POST(request: NextRequest) {
           queueDriverMeta(driver.id, { is_archived: false });
           driver.is_archived = false;
         }
-        if (
-          driver &&
-          vehicle &&
-          driver.assignedVehicleId === vehicle.id &&
-          vehicle.assigned_driver_phone !== driver.phoneSanitized
-        ) {
-          queueVehicleSync(vehicle.id, { assigned_driver_phone: driver.phoneSanitized });
-          vehicle.assigned_driver_phone = driver.phoneSanitized;
+        if (driver && vehicle && driver.assignedVehicleId === vehicle.id) {
+          const vehPatch: Prisma.VehicleUncheckedUpdateInput = {};
+          if (vehicle.assigned_driver_phone !== driver.phoneSanitized) {
+            vehPatch.assigned_driver_phone = driver.phoneSanitized;
+            vehicle.assigned_driver_phone = driver.phoneSanitized;
+          }
+          if (
+            rawName &&
+            vehicle.assigned_driver_name !== rawName &&
+            (!vehicle.assigned_driver_name || areDriverNamesSimilar(vehicle.assigned_driver_name, rawName))
+          ) {
+            vehPatch.assigned_driver_name = rawName;
+            vehicle.assigned_driver_name = rawName;
+          }
+          if (Object.keys(vehPatch).length > 0) {
+            queueVehicleSync(vehicle.id, vehPatch);
+          }
         }
       }
 
@@ -1139,14 +1228,40 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const resolvedMode = isDualFiles ? "DUAL" : reqMode;
+    if (resolvedMode === "EVENING" || resolvedMode === "DUAL") {
+      await prisma.setting
+        .upsert({
+          where: { key: "evening_collection_last_sync" },
+          create: {
+            key: "evening_collection_last_sync",
+            value: JSON.stringify({
+              date: dateParam,
+              mode: resolvedMode,
+              syncedAt: new Date().toISOString(),
+              matchedCount: matchedDriversList.length,
+            }),
+          },
+          update: {
+            value: JSON.stringify({
+              date: dateParam,
+              mode: resolvedMode,
+              syncedAt: new Date().toISOString(),
+              matchedCount: matchedDriversList.length,
+            }),
+          },
+        })
+        .catch((err) => console.warn("evening_collection_last_sync upsert warn:", err));
+    }
+
     // Non-blocking cloud flush and sync touch so API response returns instantly
-    void flushDatabaseSync().catch(() => {});
-    await touchSyncState("collections").catch(() => {});
+    void flushDatabaseSync().catch((err) => console.warn("flushDatabaseSync warn:", err));
+    await touchSyncState("collections").catch((err) => console.warn("touchSyncState warn:", err));
     invalidateDriverCache();
 
     return NextResponse.json({
       success: true,
-      mode: isDualFiles ? "DUAL" : reqMode,
+      mode: resolvedMode,
       date: dateParam,
       summary: {
         totalRows: isDualFiles ? eveningRows.length : singleRows.length,

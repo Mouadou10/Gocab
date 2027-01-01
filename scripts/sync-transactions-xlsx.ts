@@ -293,7 +293,7 @@ async function main() {
   }
 
   await touchSyncState("collections");
-  await flushDatabaseSync().catch(() => {});
+  await flushDatabaseSync().catch((err) => console.warn("Transactions flushDatabaseSync warn:", err));
 
   console.log(
     JSON.stringify(
@@ -325,7 +325,7 @@ main()
     console.error(e);
   })
   .finally(async () => {
-    await flushTouchSyncState().catch(() => {});
-    await prisma.$disconnect().catch(() => {});
+    await flushTouchSyncState().catch((err) => console.warn("Transactions flushTouchSyncState warn:", err));
+    await prisma.$disconnect().catch((err) => console.warn("Transactions prisma.$disconnect warn:", err));
     process.exit(exitCode);
   });

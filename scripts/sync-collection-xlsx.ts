@@ -60,7 +60,7 @@ async function main() {
   }
 
   // Ensure Cloud WAL snapshot is flushed before exiting CLI script
-  await flushDatabaseSync().catch(() => {});
+  await flushDatabaseSync().catch((err) => console.warn("Collection flushDatabaseSync warn:", err));
 }
 
 let exitCode = 0;
@@ -70,7 +70,7 @@ main()
     console.error("Collection sync failed:", err);
   })
   .finally(async () => {
-    await flushTouchSyncState().catch(() => {});
-    await prisma.$disconnect().catch(() => {});
+    await flushTouchSyncState().catch((err) => console.warn("Collection flushTouchSyncState warn:", err));
+    await prisma.$disconnect().catch((err) => console.warn("Collection prisma.$disconnect warn:", err));
     process.exit(exitCode);
   });

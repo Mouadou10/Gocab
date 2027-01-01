@@ -34,6 +34,8 @@
 - [`MEM-2026-12-29-031`](#mem-2026-12-29-031-resolved-indrive-fleet-m2m-api-v1-full-integration--tenders-kpi--live-audit--vercel-cron): [RESOLVED] inDrive Fleet M2M API v1 Full Integration (`tenders` KPI, Live Audit, Push Actions & Vercel Cron)
 - [`MEM-2026-12-29-032`](#mem-2026-12-29-032-resolved-indrive-septdec-backfill-96102-binding-sync--cron-fail-closed-hardening): [RESOLVED] inDrive Sept–Dec Backfill, `96/102` Binding Sync & Cron Fail-Closed Hardening
 - [`MEM-2026-12-29-033`](#mem-2026-12-29-033-resolved-guard-phone-fallback--driver-name-overwrite-in-fleet-sync--repair-19a10268-ww77798): [RESOLVED] Guard Phone-Fallback & Driver Name Overwrite in Fleet Sync + Repair `19a10268` (`WW77798`)
+- [`MEM-2026-12-31-034`](#mem-2026-12-31-034-indrive-alias-0608968226--m2m-post-create-identity-mismatch-guardrail): inDrive Alias `0608968226` & M2M Post-Create Identity Mismatch Guardrail
+- [`MEM-2027-01-01-035`](#mem-2027-01-01-035-resolved-yassine-0612889116-bind-rule-17-ping-pong-fix--rule-20-watchdog-hardening): [RESOLVED] Yassine `0612889116` Bind, `Rule #17` Ping-Pong Fix & `Rule #20` Watchdog Hardening
 
 ---
 
@@ -657,6 +659,41 @@
   - `sync-transactions-xlsx.ts` idempotent re-run (`export-9738-transactions.xlsx`, **`6.29s`**): `matchedDriverDays: 535, updatedCount: 0, unchangedCount: 534, createdCount: 0, skippedNonRentCount: 1, reconciledZeroCount: 0` (`2026-12-29`: `25` paid, `19,800 MAD`).
 - **Anti-Regression Guardrail**:
   - Never fall back to a vehicle's previous driver phone (always capture pre-mutation `prevAssignedDriverName`/`prevAssignedDriverPhone` before `Object.assign`) or overwrite `DriverProfile.fullName` across incompatible identities during XLSX imports; always match transactions by phone before name.
+
+### `MEM-2026-12-31-034` inDrive Alias `0608968226` & M2M Post-Create Identity Mismatch Guardrail
+- **Date**: 2026-12-31
+- **Layer**: Backend / External M2M Integration (`src/lib/indrive-perf.ts`, `indriveM2mClient.ts`, `Setting["indrive_phone_aliases"]`)
+- **Symptom**:
+  After mapping phone alias `608968226` (`+212608968226`) to `ELMOSTAFA ANAFLOUS` (`44193-Y-6`, commit `937e508`) and calling `createInDriveDriver("+212608968226", "49/193549")`, inDrive returned `driver_id: 01a2c832-4fde-7589-bb2f-00d81ea6b0b9` with **`name: "Yassine El assouli"`** and **`driver_license: "08/142401"`** (existing inDrive account with `0` rows in GoCab `DriverProfile` / `InDriveDailyPerf`). The sync script proceeded to bind it to `44193-Y-6` and delete the previous `_4410` binding (`01a279a6-1852-7467-8962-98b5f8f5a4d6`, `Youssef Inflas`, `49/193549`).
+- **Root Cause**:
+  1. When registering a phone number that already exists in inDrive, inDrive links/returns its existing account profile (`name` + `driver_license`) rather than overwriting them with the passed `driver_license`.
+  2. One-off sync script did not inspect returned `name`/`driver_license` before binding and removing the previous binding; it also touched `"collections"` only (omitting `touchSyncState("settings")` for the `Setting` upsert).
+  3. Audit also surfaced `22` DB-only keys in `Setting["indrive_phone_aliases"]` (`39` vs `17` in `DEFAULT_INDRIVE_PHONE_ALIASES`), including suspicious stale key `"104134410"` (looks like pre-strip `212674310413_4410`).
+- **Applied Solution**:
+  - Code commit `937e508` and 15-day M2M sync (`770` rows, `2026-12-16..2026-12-29`, `npx tsc --noEmit` exit `0`, `git status -s` clean) are preserved pending **explicit user confirmation** on whether `Yassine El assouli` (`+212608968226`) is intentionally used by `ELMOSTAFA ANAFLOUS` (just as `Youssef Inflas` was previously).
+  - Recorded `Rule #18` in `CRITIC_MEMORY.md` to gate future M2M bind/unbind flows on returned identity verification.
+- **Anti-Regression Guardrail**:
+  - Always inspect the returned M2M driver's `name` and `driver_license` (via `listInDriveDrivers()` or response payload) after `createInDriveDriver()` before calling `createInDriveBinding()` or `deleteInDriveBinding()` on an existing binding; pause and ask the user if they mismatch.
+  - Always call `touchSyncState("settings")` (alongside `"collections"` when relevant) whenever updating `Setting["indrive_phone_aliases"]`, log flush errors instead of silent `.catch(() => {})`, and periodically audit DB-only alias keys (`"104134410"`) and pre-existing unmatched drivers (`Nouaman Sabri`, `Omar Ouakki`, `` ` El mostafa Dalil ``).
+
+### `MEM-2027-01-01-035` [RESOLVED] Yassine `0612889116` Bind, `Rule #17` Ping-Pong Fix & `Rule #20` Watchdog Hardening
+- **Date**: 2027-01-01
+- **Layer**: Backend Sync / Watchdog / External M2M (`src/lib/indrive-perf.ts`, `src/lib/services/vehicleImportService.ts`, `src/app/api/collections/upload-balance/route.ts`, `scripts/executive-watchdog.ts`, `scripts/sync-collection-xlsx.ts`, `scripts/sync-transactions-xlsx.ts`)
+- **Symptoms**:
+  1. Confirmed user hold for `aitougni yassine` (`WW77793`) using inDrive account `Hassan Sabor` (`21/089206`) on `+212612889116` needed M2M binding + alias persistence.
+  2. `Rule #17` (5th recurring cycle): `upload-balance/route.ts` treated spelling-variant matches (`WW77786`, `WW77785`, `43984-Y-6`, `WW77778`, `26608-Y-6`) and returning driver link-repair (`21524-Y-6` `SOHAIB SAMHI`) as reassignments and clobbered `Vehicle.assigned_driver_name` with lowercase CRM names, causing infinite `VEH ↔ COL` ping-pong writes.
+  3. `Rule #20`: `scripts/executive-watchdog.ts` falsely reported `Evening Collection Sync: ON_TIME (94 evening records today)` at `12:53` after `sync-transactions-xlsx.ts` backfilled `null` `eveningBalance` values, and did not track `indrive_perf_last_sync` (`26h` SLA).
+- **Applied Solution**:
+  1. Added `"612889116"` → `aitougni yassine` (`WW77793`) to `DEFAULT_INDRIVE_PHONE_ALIASES` and `Setting["indrive_phone_aliases"]` (`43` total); bound `01a2cd5d-8d74-763d-b7f7-06d954c0e4a2` → `WW77793` (`01a2d161-e685-7199-a84e-a9c4e87dbfbc`), removed active old binding `01a2aa50-0c40-76e7-a8c3-20677912b930` (preserving expired history binding), and synced 7d inDrive Perf (`422/422` matched).
+  2. Replaced substring/prefix heuristics in `areDriverNamesCompatible` (`vehicleImportService.ts`) and added `areDriverNamesSimilar` (`upload-balance/route.ts`) using token-level Levenshtein matching (exact `<4`, `dist<=1` for `4..6`, `dist<=2` for `>=7`; compact substring guarded `>=6`). Preserved canonical portal `rawName` on `Vehicle.assigned_driver_name`, gated `reassignedVehicles` on `!isLinkRepair`, and self-healed clobbered lowercase names in the `else` branch.
+  3. Recorded `Setting["evening_collection_last_sync"]` on `EVENING`/`DUAL` runs in `upload-balance/route.ts`; hardened `executive-watchdog.ts` to require explicit evening marker OR `Rapprochement (soir|complet)` notes (showing `PENDING_WINDOW` / `Waiting (N tx-backfilled)` pre-18:00), added `inDrive Perf Daily Sync (M2M)` (`<= 26h` SLA), and replaced silent `.catch(() => {})` flush handlers with `console.warn`.
+- **Verification**:
+  - `npx tsc --noEmit`: exit `0` (0 errors).
+  - Live 4-pass zero-ping-pong proof on Jan 1 exports (`export-9913/9914/9915.xlsx`): Pass 1 (`Vehicles`) healed `5` plates → Pass 2 (`Morning`) `matchedCount: 107, vehiclesReassignedCount: 0` → Pass 3 (`Transactions`) restored exact ledgers (`updatedCount: 10`) → Pass 4 (`Vehicles` re-sync) **`updated: 0, unchanged: 127, tickets_created: 0, tickets_resolved: 0`**.
+  - Watchdog: `Evening Collection Sync = PENDING_WINDOW (Waiting (94 tx-backfilled))`, `inDrive Perf Daily Sync (M2M) = ON_TIME (422 rows (75 drivers) · 0.0h ago)`, `Overall Status: HEALTHY (0 overdue/error)`.
+- **Anti-Regression Guardrail**:
+  - Preserve canonical portal `rawName` on `Vehicle.assigned_driver_name` during collection imports and treat same-phone/fuzzy-same-name link repairs separately from true reassignments.
+  - Gate SLA completion checks on explicit mode/source markers rather than nullable columns shared with transaction backfills.
 
 ---
 

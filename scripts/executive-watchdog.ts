@@ -59,20 +59,41 @@ async function main() {
   // 2. Morning Collection (9:00 AM Mon-Sat) SLA Check
   const startOfDay = new Date(`${todayIso}T00:00:00.000Z`);
   const endOfDay = new Date(`${todayIso}T23:59:59.999Z`);
-  const todaysLedgers = await prisma.paymentLedger.findMany({
-    where: {
-      paymentDate: { gte: startOfDay, lte: endOfDay },
-    },
-    select: {
-      morningBalance: true,
-      eveningBalance: true,
-      calculatedDelta: true,
-      loggedAt: true,
-    },
-  });
+  const [todaysLedgers, eveningSyncSetting, indriveSyncSetting] = await Promise.all([
+    prisma.paymentLedger.findMany({
+      where: {
+        paymentDate: { gte: startOfDay, lte: endOfDay },
+      },
+      select: {
+        morningBalance: true,
+        eveningBalance: true,
+        calculatedDelta: true,
+        loggedAt: true,
+        notes: true,
+      },
+    }),
+    prisma.setting.findUnique({ where: { key: "evening_collection_last_sync" }, select: { value: true } }),
+    prisma.setting.findUnique({ where: { key: "indrive_perf_last_sync" }, select: { value: true } }),
+  ]);
 
   const morningEntries = todaysLedgers.filter((l) => l.morningBalance !== null);
   const eveningEntries = todaysLedgers.filter((l) => l.eveningBalance !== null);
+  const genuineEveningEntries = eveningEntries.filter((l) =>
+    /^Rapprochement (soir|complet)/i.test(l.notes || "")
+  );
+  const txBackfillCount = eveningEntries.length - genuineEveningEntries.length;
+
+  let eveningMeta: { date?: string; mode?: string; syncedAt?: string; matchedCount?: number } | null = null;
+  if (eveningSyncSetting?.value) {
+    try {
+      eveningMeta = JSON.parse(eveningSyncSetting.value);
+    } catch {
+      eveningMeta = null;
+    }
+  }
+  const hasExplicitEveningRun =
+    eveningMeta?.date === todayIso && Number(eveningMeta?.matchedCount || 0) > 0;
+  const eveningCompleted = hasExplicitEveningRun || genuineEveningEntries.length > 0;
 
   if (!isWorkDay) {
     results.push({
@@ -111,24 +132,32 @@ async function main() {
 
     const pastFirstEveningWindow = hour > 18 || (hour === 18 && minute >= 15);
     const pastFinalEveningWindow = hour > 23 || (hour === 23 && minute >= 15);
+    const eveningDisplayCount = hasExplicitEveningRun
+      ? Number(eveningMeta?.matchedCount || eveningEntries.length)
+      : genuineEveningEntries.length;
     results.push({
       task: "Evening Collection Sync",
       schedule: "18:00 & 23:00 Mon-Sat",
-      status:
-        eveningEntries.length > 0
-          ? "ON_TIME"
-          : pastFirstEveningWindow
-          ? "OVERDUE"
-          : "PENDING_WINDOW",
-      metric: `${eveningEntries.length} evening records today`,
-      detail:
-        eveningEntries.length > 0
-          ? `Evening collections computed (${eveningEntries.length} drivers).`
-          : pastFinalEveningWindow
-          ? "Evening 18:00 & 23:00 syncs missed for today — recovery required."
-          : pastFirstEveningWindow
-          ? "Evening 18:00 sync missed for today (next window 23:00) — recovery required."
-          : "Waiting for 18:00 / 23:00 window.",
+      status: eveningCompleted
+        ? "ON_TIME"
+        : pastFirstEveningWindow
+        ? "OVERDUE"
+        : "PENDING_WINDOW",
+      lastRunAt: hasExplicitEveningRun ? eveningMeta?.syncedAt || null : null,
+      metric: eveningCompleted
+        ? `${eveningDisplayCount} evening records today`
+        : txBackfillCount > 0
+        ? `Waiting (${txBackfillCount} tx-backfilled)`
+        : "0 evening records today",
+      detail: eveningCompleted
+        ? `Evening collections computed (${eveningDisplayCount} drivers).`
+        : pastFinalEveningWindow
+        ? "Evening 18:00 & 23:00 syncs missed for today — recovery required."
+        : pastFirstEveningWindow
+        ? "Evening 18:00 sync missed for today (next window 23:00) — recovery required."
+        : txBackfillCount > 0
+        ? `Waiting for 18:00 / 23:00 EVENING balance run (${txBackfillCount} rows currently backfilled from Transactions Flotte).`
+        : "Waiting for 18:00 / 23:00 window.",
     });
   }
 
@@ -174,7 +203,46 @@ async function main() {
         : `Missing evening uploads for [${missedDates.join(", ")}] — run sync-transactions-recovery.ts from /finances/transactions.`,
   });
 
-  // 3. Cloud WAL & Sync State Check
+  // 3. inDrive Perf Daily Sync (M2M Vercel Cron SLA <= 26h)
+  let indriveMeta: {
+    lastSyncedAt?: string;
+    syncedRecords?: number;
+    uniqueDrivers?: number;
+  } | null = null;
+  if (indriveSyncSetting?.value) {
+    try {
+      indriveMeta = JSON.parse(indriveSyncSetting.value);
+    } catch {
+      indriveMeta = null;
+    }
+  }
+  const indriveLastMs = indriveMeta?.lastSyncedAt ? new Date(indriveMeta.lastSyncedAt).getTime() : NaN;
+  if (!Number.isFinite(indriveLastMs)) {
+    results.push({
+      task: "inDrive Perf Daily Sync (M2M)",
+      schedule: "Daily 12:15 UTC (Vercel Cron)",
+      status: "ERROR",
+      metric: "MISSING / INVALID",
+      detail: "Setting indrive_perf_last_sync is missing or unparseable.",
+    });
+  } else {
+    const indriveHoursAgo = (now.getTime() - indriveLastMs) / (1000 * 60 * 60);
+    const syncedRecs = Number(indriveMeta?.syncedRecords || 0);
+    const uniqDrivers = Number(indriveMeta?.uniqueDrivers || 0);
+    results.push({
+      task: "inDrive Perf Daily Sync (M2M)",
+      schedule: "Daily 12:15 UTC (Vercel Cron)",
+      status: indriveHoursAgo <= 26 ? "ON_TIME" : "OVERDUE",
+      lastRunAt: indriveMeta?.lastSyncedAt || null,
+      metric: `${syncedRecs} rows (${uniqDrivers} drivers) · ${indriveHoursAgo.toFixed(1)}h ago`,
+      detail:
+        indriveHoursAgo <= 26
+          ? "inDrive M2M performance sync is fresh (within 26h SLA)."
+          : `inDrive M2M sync is ${indriveHoursAgo.toFixed(1)}h old (> 26h SLA threshold) — run sync-indrive-perf.ts --api 7.`,
+    });
+  }
+
+  // 4. Cloud WAL & Sync State Check
   const syncSetting = await prisma.setting.findUnique({
     where: { key: "data_sync_state" },
   });
@@ -202,7 +270,7 @@ async function main() {
     update: { value: JSON.stringify(report) },
     create: { key: "executive_watchdog_last_report", value: JSON.stringify(report) },
   });
-  await flushDatabaseSync().catch(() => {});
+  await flushDatabaseSync().catch((err) => console.warn("Watchdog flushDatabaseSync warn:", err));
 
   console.log("==================================================================");
   console.log(" 👔 GOCAB EXECUTIVE OPERATIONS WATCHDOG — SLA & EFFICIENCY REPORT");
